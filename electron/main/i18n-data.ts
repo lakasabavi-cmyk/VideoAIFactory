@@ -57,5 +57,15 @@ export const EN: Record<string, string> = {
   "Gói chữ Cổng A": "Gate A text package",
   "Nhân vật": "Character",
   "Bối cảnh": "Setting",
-  "Xưởng tạo video": "Video Workshop"
+  "Xưởng tạo video": "Video Workshop",
+  "API Agent": "Agent API",
+  "Agent thật — gợi ý ý tưởng, viết kịch bản và prompt": "Real agent — suggests ideas, writes scripts and prompts",
+  "Agent mẫu": "Sample agent",
+  "Dữ liệu giả để xem giao diện, không cần key": "Fake data for previewing the UI, no key needed",
+  "Lấy key miễn phí tại aistudio.google.com/apikey — key chỉ lưu trên máy này": "Get a free key at aistudio.google.com/apikey — the key stays on this machine",
+  "Model khác…": "Other model…",
+  "Kiểm tra kết nối": "Test connection",
+  "Đang kiểm tra…": "Testing…",
+  "Hiện": "Show",
+  "Ẩn": "Hide"
 }

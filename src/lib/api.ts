@@ -23,6 +23,7 @@ export interface SettingsDto {
 export interface VideoApi {
   getSettings(): Promise<SettingsDto>
   saveSettings(s: SettingsDto): Promise<SettingsDto>
+  testAgent(cfg: SettingsDto['agent']): Promise<{ ok: boolean; message: string }>
   suggestIdeas(params: ProjectParams): Promise<IdeaSuggestion[]>
   approveAndRun(params: ProjectParams, ideaText: string, source: 'agent' | 'user', grounded?: boolean): Promise<ProjectState>
   listProjects(): Promise<ProjectState[]>

@@ -10,6 +10,8 @@ const api = {
   getSettings: (): Promise<VideoAppSettings> => ipcRenderer.invoke('settings:get'),
   saveSettings: (s: VideoAppSettings): Promise<VideoAppSettings> =>
     ipcRenderer.invoke('settings:save', s),
+  testAgent: (cfg: VideoAppSettings['agent']): Promise<{ ok: boolean; message: string }> =>
+    ipcRenderer.invoke('agent:test', cfg),
   suggestIdeas: (params: ProjectParams): Promise<IdeaSuggestion[]> =>
     ipcRenderer.invoke('agent:suggest', params),
   approveAndRun: (

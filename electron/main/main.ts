@@ -43,6 +43,25 @@ function registerIpc() {
   })
   ipcMain.handle('app:version', () => app.getVersion())
 
+  ipcMain.handle('agent:test', async (_e, cfg: VideoAppSettings['agent']) => {
+    if (cfg.providerId === 'stub') return { ok: true, message: 'Agent mẫu sẵn sàng (không cần key).' }
+    if (!cfg.apiKey.trim()) return { ok: false, message: 'Chưa nhập API key.' }
+    try {
+      const res = await fetch(`${cfg.apiUrl.replace(/\/$/, '')}/models/${cfg.model}`, {
+        headers: { 'x-goog-api-key': cfg.apiKey },
+        signal: AbortSignal.timeout(15000),
+      })
+      if (res.ok) {
+        const data = (await res.json()) as { displayName?: string }
+        return { ok: true, message: `Kết nối OK — ${data.displayName ?? cfg.model}` }
+      }
+      const body = (await res.text()).slice(0, 200)
+      return { ok: false, message: `HTTP ${res.status}: ${body}` }
+    } catch (e) {
+      return { ok: false, message: e instanceof Error ? e.message : String(e) }
+    }
+  })
+
   ipcMain.handle('agent:suggest', async (_e, params: ProjectParams) => {
     const agent = createAgent(loadSettings().agent)
     return agent.suggestIdeas(params)
