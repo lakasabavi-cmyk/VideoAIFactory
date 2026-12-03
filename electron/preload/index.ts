@@ -1,0 +1,41 @@
+import { contextBridge, ipcRenderer } from 'electron'
+import type {
+  IdeaSuggestion,
+  ProjectParams,
+  ProjectState,
+} from '../../src/lib/pipeline/types'
+import type { VideoAppSettings } from '../main/settings'
+
+const api = {
+  getSettings: (): Promise<VideoAppSettings> => ipcRenderer.invoke('settings:get'),
+  saveSettings: (s: VideoAppSettings): Promise<VideoAppSettings> =>
+    ipcRenderer.invoke('settings:save', s),
+  suggestIdeas: (params: ProjectParams): Promise<IdeaSuggestion[]> =>
+    ipcRenderer.invoke('agent:suggest', params),
+  approveAndRun: (
+    params: ProjectParams,
+    ideaText: string,
+    source: 'agent' | 'user',
+    grounded?: boolean
+  ): Promise<ProjectState> =>
+    ipcRenderer.invoke('project:approve-run', params, ideaText, source, grounded),
+  listProjects: (): Promise<ProjectState[]> => ipcRenderer.invoke('project:list'),
+  pause: (projectId: string): Promise<ProjectState | null> =>
+    ipcRenderer.invoke('runner:pause', projectId),
+  stopNow: (projectId: string): Promise<ProjectState | null> =>
+    ipcRenderer.invoke('runner:stop', projectId),
+  resume: (projectId: string): Promise<ProjectState | null> =>
+    ipcRenderer.invoke('runner:resume', projectId),
+  onState: (cb: (s: ProjectState) => void) => {
+    const handler = (_e: unknown, s: ProjectState) => cb(s)
+    ipcRenderer.on('runner:state', handler)
+    return () => ipcRenderer.removeListener('runner:state', handler)
+  },
+  gpuStats: (): Promise<{ tempC: number; utilPercent: number } | null> =>
+    ipcRenderer.invoke('gpu:stats'),
+  comfyStatus: (): Promise<{ online: boolean; running: number; pending: number }> =>
+    ipcRenderer.invoke('comfy:status'),
+  appVersion: (): Promise<string> => ipcRenderer.invoke('app:version'),
+}
+
+contextBridge.exposeInMainWorld('videoApi', api)
