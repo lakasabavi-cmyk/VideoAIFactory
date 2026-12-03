@@ -75,3 +75,7 @@ ghi GIỮ VI thì giữ tiếng Việt.
 | Đang kiểm tra… | Testing… |
 | Hiện | Show |
 | Ẩn | Hide |
+| Trang chủ — Xưởng tạo video | Home — Video Workshop |
+| Tải GPU và nhiệt độ (nvidia-smi) | GPU load and temperature (nvidia-smi) |
+| Danh sách Task | Task list |
+| Kết quả | Result |

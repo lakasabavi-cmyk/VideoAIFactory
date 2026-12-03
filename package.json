@@ -68,6 +68,6 @@
     "type-check": "tsc --noEmit",
     "vite": "vite"
   },
-  "version": "0.2.2",
+  "version": "0.3.0",
   "type": "module"
 }

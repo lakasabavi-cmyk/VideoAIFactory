@@ -67,5 +67,8 @@ export const EN: Record<string, string> = {
   "Kiểm tra kết nối": "Test connection",
   "Đang kiểm tra…": "Testing…",
   "Hiện": "Show",
-  "Ẩn": "Hide"
+  "Ẩn": "Hide",
+  "Trang chủ — Xưởng tạo video": "Home — Video Workshop",
+  "Tải GPU và nhiệt độ (nvidia-smi)": "GPU load and temperature (nvidia-smi)",
+  "Danh sách Task": "Task list"
 }

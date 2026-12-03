@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { api } from '../lib/api'
 import { t } from '../lib/i18n'
+import { btnPrimary, chipOff, chipOn, hintCls, inputCls, labelCls } from '../lib/ui'
 import { estimateScale } from '../lib/pipeline/estimate'
 import {
   GENRE_PRESETS,
@@ -72,140 +73,144 @@ export function IdeaPage({
   }
 
   return (
-    <div className="space-y-4 p-4">
-      <section className="rounded-2xl bg-slate-900 p-5">
-        <h2 className="mb-4 text-lg font-semibold">{t('Thông số video')}</h2>
-        <div className="grid grid-cols-2 gap-4">
-          <label className="space-y-1">
-            <span className="text-sm text-slate-400">{t('Kiểu video')}</span>
-            <select
-              className="w-full rounded-lg bg-slate-800 p-2"
-              value={params.videoKind}
-              onChange={(e) => setKind(e.target.value as VideoKind)}
+    <section className="flex w-[340px] shrink-0 flex-col overflow-y-auto rounded-xl border border-slate-800 bg-slate-900 p-3">
+      <div className="mb-3">
+        <label className={labelCls}>{t('Kiểu video')}</label>
+        <select
+          className={inputCls}
+          value={params.videoKind}
+          onChange={(e) => setKind(e.target.value as VideoKind)}
+        >
+          <option value="short">{t('Short')}</option>
+          <option value="dai_tap">{t('Dài tập')}</option>
+          <option value="phim_ngan">{t('Phim ngắn')}</option>
+        </select>
+        <p className={hintCls}>{params.aspectRatio}</p>
+      </div>
+
+      <div className="mb-3">
+        <label className={labelCls}>{t('Thời lượng (giây)')}</label>
+        <input
+          type="number"
+          min={5}
+          className={inputCls}
+          value={params.durationSec}
+          onChange={(e) => setParams((p) => ({ ...p, durationSec: Number(e.target.value) }))}
+        />
+      </div>
+
+      <div className="mb-3">
+        <label className={labelCls}>{t('Nội dung video viết về cái gì')}</label>
+        <textarea
+          className={inputCls}
+          rows={2}
+          value={params.content}
+          onChange={(e) => setParams((p) => ({ ...p, content: e.target.value }))}
+          placeholder="Cô gái đạp xe ven hồ buổi sáng"
+        />
+      </div>
+
+      <div className="mb-3">
+        <label className={labelCls}>{t('Thể loại')}</label>
+        <div className="flex flex-wrap gap-1.5">
+          {GENRE_PRESETS.map((g) => (
+            <button
+              key={g}
+              onClick={() => toggleGenre(g)}
+              className={params.genres.includes(g) ? chipOn : chipOff}
             >
-              <option value="short">{t('Short')}</option>
-              <option value="dai_tap">{t('Dài tập')}</option>
-              <option value="phim_ngan">{t('Phim ngắn')}</option>
-            </select>
-          </label>
-          <label className="space-y-1">
-            <span className="text-sm text-slate-400">{t('Thời lượng (giây)')}</span>
-            <input
-              type="number"
-              min={5}
-              className="w-full rounded-lg bg-slate-800 p-2"
-              value={params.durationSec}
-              onChange={(e) => setParams((p) => ({ ...p, durationSec: Number(e.target.value) }))}
-            />
-          </label>
-        </div>
-        <label className="mt-4 block space-y-1">
-          <span className="text-sm text-slate-400">{t('Nội dung video viết về cái gì')}</span>
-          <textarea
-            className="w-full rounded-lg bg-slate-800 p-2"
-            rows={2}
-            value={params.content}
-            onChange={(e) => setParams((p) => ({ ...p, content: e.target.value }))}
-            placeholder="Cô gái đạp xe ven hồ buổi sáng"
-          />
-        </label>
-        <div className="mt-4">
-          <span className="text-sm text-slate-400">{t('Thể loại')}</span>
-          <div className="mt-2 flex flex-wrap gap-2">
-            {GENRE_PRESETS.map((g) => (
-              <button
-                key={g}
-                onClick={() => toggleGenre(g)}
-                className={`rounded-full px-3 py-1 text-sm ${params.genres.includes(g) ? 'bg-teal-600' : 'bg-slate-800'}`}
-              >
+              {g}
+            </button>
+          ))}
+          {params.genres
+            .filter((g) => !(GENRE_PRESETS as readonly string[]).includes(g))
+            .map((g) => (
+              <button key={g} onClick={() => toggleGenre(g)} className={chipOn}>
                 {g}
               </button>
             ))}
-            {params.genres
-              .filter((g) => !(GENRE_PRESETS as readonly string[]).includes(g))
-              .map((g) => (
-                <button key={g} onClick={() => toggleGenre(g)} className="rounded-full bg-teal-600 px-3 py-1 text-sm">
-                  {g}
-                </button>
-              ))}
-          </div>
-          <div className="mt-2 flex gap-2">
-            <input
-              className="rounded-lg bg-slate-800 p-2 text-sm"
-              value={newGenre}
-              onChange={(e) => setNewGenre(e.target.value)}
-              placeholder={t('Thêm thể loại')}
-            />
-            <button
-              className="rounded-lg bg-slate-700 px-3 text-sm"
-              onClick={() => {
-                if (newGenre.trim()) toggleGenre(newGenre.trim())
-                setNewGenre('')
-              }}
-            >
-              +
-            </button>
-          </div>
         </div>
-        <div className="mt-4 grid grid-cols-2 gap-4">
-          <label className="space-y-1">
-            <span className="text-sm text-slate-400">{t('Nhân vật chính (tùy chọn)')}</span>
-            <input className="w-full rounded-lg bg-slate-800 p-2" value={params.character} onChange={(e) => setParams((p) => ({ ...p, character: e.target.value }))} />
-          </label>
-          <label className="space-y-1">
-            <span className="text-sm text-slate-400">{t('Bối cảnh (tùy chọn)')}</span>
-            <input className="w-full rounded-lg bg-slate-800 p-2" value={params.setting} onChange={(e) => setParams((p) => ({ ...p, setting: e.target.value }))} />
-          </label>
+        <div className="mt-2 flex gap-2">
+          <input
+            className={inputCls}
+            value={newGenre}
+            onChange={(e) => setNewGenre(e.target.value)}
+            placeholder={t('Thêm thể loại')}
+          />
+          <button
+            className="shrink-0 rounded-lg border border-slate-700 px-3 text-sm hover:bg-slate-800"
+            onClick={() => {
+              if (newGenre.trim()) toggleGenre(newGenre.trim())
+              setNewGenre('')
+            }}
+          >
+            +
+          </button>
         </div>
-        <div className="mt-4 flex gap-2">
-          <span className="text-sm text-slate-400">{t('Âm thanh')}:</span>
-          <button onClick={() => setParams((p) => ({ ...p, audioMode: 'cam' }))} className={`rounded-lg px-3 py-1 text-sm ${params.audioMode === 'cam' ? 'bg-teal-600' : 'bg-slate-800'}`}>{t('Video câm')}</button>
-          <button onClick={() => setParams((p) => ({ ...p, audioMode: 'thoai' }))} className={`rounded-lg px-3 py-1 text-sm ${params.audioMode === 'thoai' ? 'bg-teal-600' : 'bg-slate-800'}`}>{t('Video có thoại')}</button>
-        </div>
-        <div className="mt-4 rounded-lg bg-slate-800 p-3 text-sm">
-          {t('Ước lượng quy mô')}: {estimate.estimatedShots} {t('shot dự kiến')} · {estimate.estimatedRenderMinutes} {t('phút render ước lượng')} · {estimate.estimatedBatches} {t('batch')}
-          {estimate.needsSplitWarning && <div className="mt-1 text-amber-400">{estimate.warningText}</div>}
-        </div>
-      </section>
+      </div>
 
-      <section className="rounded-2xl bg-slate-900 p-5">
-        <div className="mb-3 flex items-center justify-between">
-          <h2 className="text-lg font-semibold">{t('Gợi ý từ Agent')}</h2>
-          <button disabled={!valid || busy} onClick={suggest} className="rounded-lg bg-teal-600 px-4 py-2 disabled:opacity-40">
+      <div className="mb-3 grid grid-cols-2 gap-3">
+        <div>
+          <label className={labelCls}>{t('Nhân vật chính (tùy chọn)')}</label>
+          <input className={inputCls} value={params.character} onChange={(e) => setParams((p) => ({ ...p, character: e.target.value }))} />
+        </div>
+        <div>
+          <label className={labelCls}>{t('Bối cảnh (tùy chọn)')}</label>
+          <input className={inputCls} value={params.setting} onChange={(e) => setParams((p) => ({ ...p, setting: e.target.value }))} />
+        </div>
+      </div>
+
+      <div className="mb-3">
+        <label className={labelCls}>{t('Âm thanh')}</label>
+        <div className="flex gap-1.5">
+          <button onClick={() => setParams((p) => ({ ...p, audioMode: 'cam' }))} className={params.audioMode === 'cam' ? chipOn : chipOff}>{t('Video câm')}</button>
+          <button onClick={() => setParams((p) => ({ ...p, audioMode: 'thoai' }))} className={params.audioMode === 'thoai' ? chipOn : chipOff}>{t('Video có thoại')}</button>
+        </div>
+      </div>
+
+      <div className="mb-3 rounded-lg border border-slate-800 bg-slate-950/60 p-3 text-xs leading-relaxed text-slate-300">
+        {t('Ước lượng quy mô')}: {estimate.estimatedShots} {t('shot dự kiến')} · {estimate.estimatedRenderMinutes} {t('phút render ước lượng')} · {estimate.estimatedBatches} {t('batch')}
+        {estimate.needsSplitWarning && <div className="mt-1 text-amber-400">{estimate.warningText}</div>}
+      </div>
+
+      <div className="border-t border-slate-800 pt-3">
+        <div className="mb-2 flex items-center justify-between">
+          <h2 className="text-sm font-semibold">{t('Gợi ý từ Agent')}</h2>
+          <button disabled={!valid || busy} onClick={suggest} className="rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50">
             {busy ? t('Đang gọi Agent...') : t('Agent gợi ý ý tưởng')}
           </button>
         </div>
-        <div className="space-y-3">
+        <div className="space-y-2">
           {ideas.map((idea) => (
             <button
               key={idea.id}
               onClick={() => setSelected(idea)}
-              className={`block w-full rounded-xl border p-4 text-left ${selected?.id === idea.id ? 'border-teal-500 bg-slate-800' : 'border-slate-700 bg-slate-900'}`}
+              className={`block w-full rounded-lg border p-3 text-left ${selected?.id === idea.id ? 'border-indigo-500 bg-slate-800' : 'border-slate-700 bg-slate-900 hover:border-slate-500'}`}
             >
-              <div className="font-semibold">{idea.title}</div>
-              <div className="text-sm text-slate-300">{idea.summary}</div>
-              <div className="mt-1 text-xs text-slate-400">
+              <div className="text-sm font-semibold">{idea.title}</div>
+              <div className="text-xs text-slate-300">{idea.summary}</div>
+              <div className="mt-1 text-[11px] text-slate-500">
                 {idea.hook} · {idea.grounded ? t('Có nguồn tìm kiếm') : t('Chưa kiểm chứng ngày')}
               </div>
             </button>
           ))}
         </div>
         {selected && (
-          <button disabled={busy} onClick={() => approve(selected.summary, 'agent', selected.grounded)} className="mt-4 w-full rounded-lg bg-teal-600 px-4 py-3 font-semibold disabled:opacity-40">
+          <button disabled={busy} onClick={() => approve(selected.summary, 'agent', selected.grounded)} className={`mt-3 ${btnPrimary}`}>
             {t('Duyệt ý tưởng & chạy')}: {selected.title}
           </button>
         )}
-      </section>
+      </div>
 
-      <section className="rounded-2xl bg-slate-900 p-5">
-        <h2 className="mb-3 text-lg font-semibold">{t('Ý tưởng của bạn')}</h2>
-        <textarea className="w-full rounded-lg bg-slate-800 p-2" rows={3} value={ownIdea} onChange={(e) => setOwnIdea(e.target.value)} />
-        <button disabled={!valid || !ownIdea.trim() || busy} onClick={() => approve(ownIdea, 'user')} className="mt-3 w-full rounded-lg bg-teal-600 px-4 py-3 font-semibold disabled:opacity-40">
+      <div className="mt-4 border-t border-slate-800 pt-3">
+        <h2 className="mb-2 text-sm font-semibold">{t('Ý tưởng của bạn')}</h2>
+        <textarea className={inputCls} rows={3} value={ownIdea} onChange={(e) => setOwnIdea(e.target.value)} />
+        <button disabled={!valid || !ownIdea.trim() || busy} onClick={() => approve(ownIdea, 'user')} className={`mt-3 ${btnPrimary}`}>
           {t('Duyệt ý tưởng & chạy')}
         </button>
-      </section>
+      </div>
 
-      {error && <div className="rounded-lg bg-red-900 p-3 text-sm">{t('Lỗi')}: {error}</div>}
-    </div>
+      {error && <div className="mt-3 rounded-lg border border-red-800 bg-red-950/60 p-3 text-xs text-red-200">{t('Lỗi')}: {error}</div>}
+    </section>
   )
 }
