@@ -128,7 +128,7 @@ function createWindow() {
       nodeIntegration: false,
     },
   })
-  const devUrl = process.env.VITE_DEV_SERVER_URL
+  const devUrl = process.env.VITE_DEV_SERVER_URL ?? (!app.isPackaged ? 'http://localhost:5173' : undefined)
   if (devUrl) {
     void win.loadURL(devUrl)
   } else {
