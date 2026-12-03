@@ -23,7 +23,7 @@ export const DEFAULT_SETTINGS: VideoAppSettings = {
   workflowPath: '',
   language: 'vi',
   agent: {
-    providerId: 'stub',
+    providerId: 'gemini',
     apiKey: '',
     model: 'gemini-3.8-flash',
     apiUrl: 'https://generativelanguage.googleapis.com/v1beta',

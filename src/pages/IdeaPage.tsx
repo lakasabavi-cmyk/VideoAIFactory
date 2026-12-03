@@ -20,7 +20,7 @@ export function IdeaPage({
     videoKind: 'short',
     durationSec: 16,
     content: '',
-    genres: ['Đạp xe', 'Đời thường'],
+    genres: [],
     aspectRatio: '9:16',
     audioMode: 'cam',
     character: '',
@@ -106,7 +106,7 @@ export function IdeaPage({
           rows={2}
           value={params.content}
           onChange={(e) => setParams((p) => ({ ...p, content: e.target.value }))}
-          placeholder="Cô gái đạp xe ven hồ buổi sáng"
+          placeholder="Ví dụ: cô gái nhảy cùng mèo trong phòng khách"
         />
       </div>
 

@@ -230,3 +230,42 @@ test('prompt H3 không tả nhận diện, có đủ sáu trường', async () =
   assert.ok(!/mole|beauty mark|long black hair/i.test(p))
   assert.ok(p.includes('50mm'))
 })
+
+import { cleanIdea, ideaIssues, stripParentheticals } from '../src/lib/pipeline/ideas'
+
+test('ideas: bỏ ngoặc đơn nhét mô tả nhân vật khỏi summary', () => {
+  const dirty = 'Một cô gái đạp xe thong thả (Cô gấu trẻ người việt nam nhảy cùng một con mèo), gió hất mũ.'
+  assert.equal(stripParentheticals(dirty), 'Một cô gái đạp xe thong thả, gió hất mũ.')
+  const cleaned = cleanIdea({ id: 'i1', title: 'Gió trêu (bản 1)', hook: 'Khăn bay', summary: dirty, grounded: false } as never)
+  assert.ok(!cleaned.summary.includes('('))
+  assert.equal(cleaned.title, 'Gió trêu')
+})
+
+test('ideas: QC bắt ngoặc đơn, summary dài và cụm lặp', () => {
+  const bad = [1, 2, 3].map((n) => ({
+    id: `i${n}`,
+    title: `Ý ${n}`,
+    hook: 'hook',
+    summary: 'Cô gái (mô tả nhân vật bị nhét vào đây) đạp xe ven hồ buổi sáng sớm tinh mơ.',
+    grounded: false,
+  })) as never[]
+  const issues = ideaIssues(bad as never)
+  assert.ok(issues.some((x) => x.includes('ngoặc đơn')))
+  assert.ok(issues.some((x) => x.includes('lặp')))
+})
+
+test('stub: ý tưởng theo nội dung người dùng, không khóa đạp xe, không ngoặc đơn', async () => {
+  const { StubAgent } = await import('../electron/main/agent/stub')
+  const agent = new StubAgent()
+  const ideas = await agent.suggestIdeas({
+    videoKind: 'short', durationSec: 16,
+    content: 'Cô gái trẻ người Việt Nam nhảy cùng một con mèo',
+    genres: ['Nhảy', 'Hài hước'], aspectRatio: '9:16', audioMode: 'cam', character: '', setting: '',
+  } as never)
+  for (const i of ideas) {
+    assert.ok(!i.summary.includes('('), 'summary không có ngoặc đơn')
+    assert.ok(!i.summary.toLowerCase().includes('đạp xe'), 'không tự biến thành đạp xe')
+    assert.ok(i.summary.includes('nhảy cùng một con mèo'), 'giữ đúng nội dung người dùng nhập')
+  }
+  assert.deepEqual(ideaIssues(ideas as never), [])
+})

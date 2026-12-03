@@ -1,4 +1,5 @@
 import { buildH3Prompt } from '../../../src/lib/pipeline/prompt'
+import { cleanIdea, ideaIssues } from '../../../src/lib/pipeline/ideas'
 import type {
   IdeaSuggestion,
   ProjectParams,
@@ -95,9 +96,18 @@ export class GeminiAgent implements AgentProvider {
   }
 
   async suggestIdeas(params: ProjectParams): Promise<IdeaSuggestion[]> {
+    const rules = [
+      'LUẬT VĂN BẢN BẮT BUỘC:',
+      '- Viết tiếng Việt chuẩn, câu ngắn rõ nghĩa, không sai chính tả.',
+      '- "summary" chỉ kể câu chuyện trong 1-2 câu, tối đa 220 ký tự. TUYỆT ĐỐI không dùng ngoặc đơn, không nhét mô tả nhân vật vào summary.',
+      '- Mô tả nhân vật chỉ nằm ở "characterHint" (ngắn, dưới 10 chữ); bối cảnh chỉ nằm ở "settingHint".',
+      '- Không bịa thêm người, động vật hay vật thể ngoài thông số đã cho. Không lặp cùng một cụm chữ ở nhiều ý tưởng.',
+      '- Mỗi ý tưởng khác nhau rõ rệt về diễn biến, không chỉ đổi tên.',
+    ].join('\n')
     const prompt = [
       'Bạn là đạo diễn video ngắn. Hãy tìm xu hướng video ngắn hiện nay phù hợp với thông số dưới đây, rồi gợi ý 3-5 Ý TƯỞNG video gốc (không dựng lại video trend của ai).',
       this.paramsText(params),
+      rules,
       'Trả về DUY NHẤT một mảng JSON, mỗi phần tử: {"id":"idea-1","title":"...","hook":"...","summary":"...","whyTrend":"...","characterHint":"...","settingHint":"..."}',
     ].join('\n\n')
     let result: GeminiResult
@@ -107,7 +117,24 @@ export class GeminiAgent implements AgentProvider {
       log('warn', `Grounding không dùng được, lùi về không grounding: ${String(e).slice(0, 200)}`)
       result = await this.call(prompt, false)
     }
-    const ideas = extractJson<IdeaSuggestion[]>(result.text)
+    log('info', `Agent gợi ý ý tưởng (grounded=${result.grounded}): ${result.text.slice(0, 600)}`)
+    let ideas = extractJson<IdeaSuggestion[]>(result.text).map(cleanIdea)
+    const issues = ideaIssues(ideas)
+    if (issues.length > 0) {
+      log('warn', `Ý tưởng chưa đạt QC (${issues.join(' ')}), gọi lại một vòng sửa.`)
+      const fixPrompt = [
+        prompt,
+        `Bản trước bị loại vì: ${issues.join(' ')}`,
+        `Bản trước: ${JSON.stringify(ideas)}`,
+        'Viết lại toàn bộ mảng JSON, sửa hết các lỗi trên, giữ đúng luật văn bản.',
+      ].join('\n\n')
+      const retry = await this.call(fixPrompt, false)
+      log('info', `Agent viết lại ý tưởng: ${retry.text.slice(0, 600)}`)
+      ideas = extractJson<IdeaSuggestion[]>(retry.text).map(cleanIdea)
+      const retryIssues = ideaIssues(ideas)
+      if (retryIssues.length > 0) log('warn', `Ý tưởng viết lại vẫn còn lỗi: ${retryIssues.join(' ')}`)
+      return ideas.map((i) => ({ ...i, grounded: result.grounded }))
+    }
     return ideas.map((i) => ({ ...i, grounded: result.grounded }))
   }
 
