@@ -136,6 +136,11 @@ function registerIpc() {
   })
 }
 
+// Bài học từ PictureFactory/RoboCleaner: app tiện ích nhỏ, render phần mềm
+// là đủ; tắt tăng tốc phần cứng để loại hẳn tiến trình GPU của Chromium —
+// trên máy người dùng tiến trình đó từng crash liên tục. Gọi trước khi app ready.
+app.disableHardwareAcceleration()
+
 function createWindow() {
   win = new BrowserWindow({
     width: 1280,

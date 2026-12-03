@@ -67,15 +67,21 @@ export default function App() {
           <SettingsPage />
         </main>
       ) : (
-        <main className="grid min-h-0 flex-1 grid-cols-[20rem_minmax(0,1fr)_26rem]">
-          <section className="min-h-0 overflow-y-auto border-r border-slate-800">
-            <ProgressPage projectId={projectId} />
+        <main className="flex min-h-0 flex-1 gap-2 p-2">
+          <section className="flex w-60 shrink-0 flex-col overflow-hidden rounded-xl border border-slate-800 bg-slate-900">
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              <ProgressPage projectId={projectId} />
+            </div>
           </section>
-          <section className="min-h-0 overflow-y-auto">
-            <IdeaPage onStarted={(id) => setProjectId(id)} />
+          <section className="flex w-[340px] shrink-0 flex-col overflow-hidden rounded-xl border border-slate-800 bg-slate-900">
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              <IdeaPage onStarted={(id) => setProjectId(id)} />
+            </div>
           </section>
-          <section className="min-h-0 overflow-y-auto border-l border-slate-800">
-            <ResultPage projectId={projectId} />
+          <section className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-slate-800 bg-slate-900">
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              <ResultPage projectId={projectId} />
+            </div>
           </section>
         </main>
       )}
