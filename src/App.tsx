@@ -12,6 +12,7 @@ type Page = 'workshop' | 'settings'
 export default function App() {
   const [page, setPage] = useState<Page>('workshop')
   const [projectId, setProjectId] = useState<string | null>(null)
+  const [selectedStep, setSelectedStep] = useState<string | null>(null)
   const [version, setVersion] = useState('')
   const [gpu, setGpu] = useState<{ tempC: number; utilPercent: number } | null>(null)
   const [comfy, setComfy] = useState<{ online: boolean; running: number; pending: number } | null>(null)
@@ -94,9 +95,9 @@ export default function App() {
       <main className="min-h-0 flex-1">
         <div className={`h-full ${page === 'workshop' ? '' : 'hidden'}`}>
           <div className="flex h-full min-h-0 gap-3 p-3">
-            <ProgressPage projectId={projectId} onSelectProject={setProjectId} />
+            <ProgressPage projectId={projectId} onSelectProject={setProjectId} selectedStep={selectedStep} onSelectStep={setSelectedStep} />
             <IdeaPage onStarted={(id) => setProjectId(id)} />
-            <ResultPage projectId={projectId} />
+            <ResultPage projectId={projectId} selectedStep={selectedStep} />
           </div>
         </div>
         <div className={`h-full overflow-y-auto ${page === 'settings' ? '' : 'hidden'}`}>

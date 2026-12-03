@@ -110,7 +110,8 @@ export interface VideoShotJob {
   promptH3: string
   firstFrameName: string
   lastFrameName?: string
-  refmodFile: string
+  /** Bỏ trống khi video không dùng LoRA RefMod (Step 4 bypass). */
+  refmodFile?: string
   framesUsed: number
   seed: number
   aspectRatio: AspectRatio
@@ -172,9 +173,10 @@ export function prepareVideoGraph(
   }
 
   // RefMod slot 1: widget đầu của MiniMaxH3RefModsLoader trong subgraph.
+  // Không dùng RefMod thì đặt "(none)" để loader không nạp LoRA nào.
   for (const loader of innerNodes(def, 'MiniMaxH3RefModsLoader')) {
     const w = [...(loader.widgets_values ?? [])]
-    w[0] = job.refmodFile
+    w[0] = job.refmodFile ?? '(none)'
     loader.widgets_values = w
   }
 

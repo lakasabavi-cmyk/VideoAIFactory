@@ -164,7 +164,9 @@ test('e2e: project Short 16s câm chạy đầu-cuối đến master đúng 384 
     const uploaded = h.mock.uploads.get('prj-silent_S2_first.png')
     assert.ok(uploaded, 'first frame S2 đã upload')
     const checkPng = join(h.root, 'check-s2-first.png')
-    await extractFramePng(bins, join(projectDir('prj-silent'), s1Take!.file!), s1Shot.framesUsed - 3, checkPng)
+    const s1Start = final.shotStates['S1'].stitchStartFrame ?? 1
+    assert.equal(s1Start, 1, 'shot độc lập bỏ frame đầu (ảnh tham chiếu) khi ghép')
+    await extractFramePng(bins, join(projectDir('prj-silent'), s1Take!.file!), s1Start + s1Shot.framesUsed - 3, checkPng)
     const expected = await readFile(checkPng)
     const hash = (b: Buffer) => createHash('sha256').update(b).digest('hex')
     assert.equal(hash(uploaded), hash(expected), 'first frame S2 = frame N-3 thật của take S1')

@@ -2,7 +2,55 @@ import { useEffect, useState } from 'react'
 import { api } from '../lib/api'
 import { t } from '../lib/i18n'
 import { panelCls, panelHeadCls, panelTitleCls } from '../lib/ui'
-import { progressPercent } from '../lib/pipeline/state'
+import {
+  STEP_TASKS,
+  currentPipelineStage,
+  currentStepTask,
+  progressPercent,
+  stepTaskStatus,
+  type StepTaskId,
+} from '../lib/pipeline/state'
+
+const STEP_LABELS: Record<StepTaskId, string> = {
+  step1: 'Step 1 · Kịch bản',
+  step2: 'Step 2 · Prompt & shot quay',
+  step3: 'Step 3 · Ảnh first/last + dataset',
+  step4: 'Step 4 · LoRA RefMod',
+  step5: 'Step 5 · Render shot',
+  step6: 'Step 6 · Nối shot',
+  final: 'Final · Ghép video',
+}
+
+function stepSummary(state: ProjectState, step: StepTaskId): string {
+  const shotsDone = Object.values(state.shotStates).filter(
+    (s) => s.status === 'done' || s.status === 'warning'
+  ).length
+  switch (step) {
+    case 'step1':
+      return state.script
+        ? `${state.script.title} · khả thi ${state.script.feasibility.score}/16`
+        : ''
+    case 'step2':
+      return state.shots.length > 0 ? `${state.shots.length} shot · ${state.batches.length} batch` : ''
+    case 'step3': {
+      const ds = state.datasheet?.length ?? 0
+      const kf = Object.keys(state.keyframes ?? {}).length
+      if (state.needsCharacter && !state.needsCharacter.value) return kf > 0 ? `${kf} ảnh frame · không cần dataset` : ''
+      return ds > 0 || kf > 0 ? `dataset ${ds}/6 · ${kf} ảnh frame` : ''
+    }
+    case 'step4':
+      return state.refmodStep?.message ?? ''
+    case 'step5':
+      return state.shots.length > 0 ? `${shotsDone}/${state.shots.length} shot xong` : ''
+    case 'step6': {
+      const cont = state.shots.filter((s) => s.join === 'CONTINUE').length
+      const fresh = state.shots.filter((s) => s.join === 'NEW_ANGLE').length
+      return state.shots.length > 0 ? `${cont} nối tiếp · ${fresh} cảnh mới` : ''
+    }
+    case 'final':
+      return state.qcReport ? `${state.qcReport.totalFrames} frame · ${state.qcReport.durationSec}s` : ''
+  }
+}
 import type { ProjectState } from '../lib/pipeline/types'
 
 function statusLabel(s: ProjectState): string {
@@ -53,9 +101,13 @@ function shotChipCls(status?: string): string {
 export function ProgressPage({
   projectId,
   onSelectProject,
+  selectedStep,
+  onSelectStep,
 }: {
   projectId: string | null
   onSelectProject: (id: string) => void
+  selectedStep: string | null
+  onSelectStep: (step: string) => void
 }) {
   const [projects, setProjects] = useState<ProjectState[]>([])
   const [state, setState] = useState<ProjectState | null>(null)
@@ -135,8 +187,49 @@ export function ProgressPage({
               <div className="h-full bg-indigo-500" style={{ width: `${progressPercent(state)}%` }} />
             </div>
             <div className="mt-2 text-xs text-slate-400">
-              {progressPercent(state)}% · Batch {Math.min(state.currentBatchIndex + 1, Math.max(1, state.batches.length))}/{state.batches.length}
+              {progressPercent(state)}% · {t(STEP_LABELS[currentStepTask(state)])}
+              {(state.stage === 'render' || state.stage === 'stitch' || state.stage === 'done') &&
+                ` · Batch ${Math.min(state.currentBatchIndex + 1, Math.max(1, state.batches.length))}/${state.batches.length}`}
               {gpu && ` · GPU ${gpu.tempC}°C · ${gpu.utilPercent}%`}
+            </div>
+            <div className="mt-3 space-y-1.5">
+              {STEP_TASKS.map((step) => {
+                const st = stepTaskStatus(state, step)
+                const selected = (selectedStep ?? currentStepTask(state)) === step
+                const summary = stepSummary(state, step)
+                return (
+                  <button
+                    key={step}
+                    onClick={() => onSelectStep(step)}
+                    className={`block w-full rounded-lg border px-2.5 py-2 text-left ${
+                      selected
+                        ? 'border-indigo-500 bg-indigo-950/60'
+                        : st === 'done'
+                          ? 'border-emerald-900 bg-emerald-950/30 hover:bg-emerald-950/50'
+                          : st === 'current'
+                            ? 'border-indigo-800 bg-indigo-950/30 hover:bg-indigo-950/50'
+                            : 'border-slate-800 bg-slate-900/60 hover:bg-slate-900'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className={`text-[11px] font-semibold ${st === 'pending' ? 'text-slate-500' : 'text-slate-200'}`}>
+                        {t(STEP_LABELS[step])}
+                      </span>
+                      <span
+                        className={`shrink-0 text-[10px] font-medium ${
+                          st === 'done' ? 'text-emerald-400' : st === 'current' ? 'text-indigo-300' : 'text-slate-500'
+                        }`}
+                      >
+                        {st === 'done' ? t('Hoàn thành') : st === 'current' ? t('Đang chạy') : t('Chưa chạy')}
+                      </span>
+                    </div>
+                    {summary && <div className="mt-0.5 truncate text-[11px] text-slate-400">{summary}</div>}
+                    {st === 'current' && state.stageProgress && (
+                      <div className="mt-0.5 truncate text-[11px] text-indigo-300">{state.stageProgress}</div>
+                    )}
+                  </button>
+                )
+              })}
             </div>
             {state.stageProgress && state.runStatus === 'running' && (
               <div className="mt-1 text-xs text-indigo-300">{state.stageProgress}</div>
@@ -159,7 +252,8 @@ export function ProgressPage({
               <button onClick={() => api.openProjectFolder(state.projectId)} className="rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-300 hover:bg-slate-700">{t('Mở thư mục project')}</button>
             </div>
 
-            {state.batches.map((b, bi) => (
+            {(state.stage === 'render' || state.stage === 'stitch' || state.stage === 'done') &&
+              state.batches.map((b, bi) => (
               <div key={b.id} className="mt-3">
                 <div className="text-xs font-semibold text-slate-300">Batch {bi + 1} · {b.estimatedMinutes} {t('phút render ước lượng')}</div>
                 <div className="mt-1 flex flex-wrap gap-1.5">

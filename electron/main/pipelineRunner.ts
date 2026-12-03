@@ -370,6 +370,25 @@ export class PipelineRunner {
       warnings: [...cur.warnings, ...issues.map((i) => i.message)],
     }
     this.emit(cur)
+    // Step 3/4 rẽ nhánh theo kịch bản: có người/sinh vật cần nhất quán mới tạo dataset + LoRA RefMod.
+    if (!cur.needsCharacter) {
+      const hasCharacterRefs = (cur.params.referenceImages ?? []).some((r) => r.role === 'character')
+      if (cur.params.existingRefmod || hasCharacterRefs) {
+        cur = {
+          ...cur,
+          needsCharacter: {
+            value: true,
+            reason: cur.params.existingRefmod
+              ? 'Người dùng chọn LoRA RefMod có sẵn.'
+              : 'Người dùng cung cấp ảnh nhân vật/KOC tham chiếu.',
+          },
+        }
+      } else {
+        const needs = await this.deps.agent.needsConsistentCharacter(script, cur.params)
+        cur = { ...cur, needsCharacter: needs }
+      }
+      this.emit(cur)
+    }
     return cur
   }
 
@@ -401,7 +420,7 @@ export class PipelineRunner {
     let cur = state
     const existing = new Map((cur.datasheet ?? []).map((d) => [d.angle, d]))
     if (DATASHEET_ANGLES.every((a) => existing.has(a) && fs.existsSync(this.abs(cur, existing.get(a)!.file)))) {
-      return { ...cur, stage: 'refmod' }
+      return this.stageStep3Frames(cur)
     }
     if (!cur.characterBrief) {
       cur = this.progress(cur, 'Thiết kế nhân vật')
@@ -409,8 +428,32 @@ export class PipelineRunner {
       cur = { ...cur, characterBrief: brief }
       this.emit(cur)
     }
+    if (cur.needsCharacter && !cur.needsCharacter.value) {
+      // Không có người/sinh vật cần nhất quán: bỏ qua dataset, Step 3 chỉ tạo ảnh first/last frame.
+      cur = { ...cur, datasheet: [], stage: 'datasheet' }
+      this.emit(cur)
+      return this.stageStep3Frames(cur)
+    }
     const brief = cur.characterBrief!
     const datasheet: DatasheetImage[] = [...(cur.datasheet ?? [])]
+    // Ảnh nhân vật/KOC người dùng tải lên làm dataset sẵn: gán theo thứ tự góc,
+    // góc còn thiếu mới sinh bằng H3 Image từ ảnh mặt người dùng đưa.
+    const characterRefs = (cur.params.referenceImages ?? []).filter((r) => r.role === 'character')
+    for (const [i, ref] of characterRefs.entries()) {
+      const angle = DATASHEET_ANGLES[i]
+      if (!angle) break
+      if (datasheet.some((d) => d.angle === angle)) continue
+      const src = this.abs(cur, ref.file)
+      if (!fs.existsSync(src)) continue
+      const file = this.dir(cur, 'datasheet', `${angle}.png`)
+      fs.copyFileSync(src, file)
+      datasheet.push({ angle, file: this.rel(cur, file), score: 10, attempts: 0, seed: 0 })
+    }
+    if (characterRefs.length > 0) {
+      cur = { ...cur, datasheet: [...datasheet] }
+      this.emit(cur)
+      for (const d of datasheet) existing.set(d.angle, d)
+    }
 
     // Ảnh tham chiếu trống cho ảnh đầu tiên (giữ conditioning sửa mặt).
     const blank = await uploadImage(this.comfyUrl(), 'blank-reference.png', makeBlankPng())
@@ -489,9 +532,9 @@ export class PipelineRunner {
       cur = { ...cur, datasheet: [...datasheet] }
       this.emit(cur)
     }
-    cur = { ...cur, datasheet, stage: 'refmod' }
+    cur = { ...cur, datasheet, stage: 'datasheet' }
     this.emit(cur)
-    return cur
+    return this.stageStep3Frames(cur)
   }
 
   // -------------------------------------------------------------------------
@@ -523,7 +566,41 @@ export class PipelineRunner {
 
   private async stageRefmod(state: ProjectState): Promise<ProjectState> {
     let cur = state
-    if (cur.refmod?.file && cur.refmod.identityScore !== undefined) return { ...cur, stage: 'render' }
+    // Step 4 dùng LoRA có sẵn người dùng chọn: không trích mới.
+    if (cur.params.existingRefmod) {
+      const file = cur.params.existingRefmod
+      const objectInfo = await this.getObjectInfoCached(true)
+      const warnings = refmodInLoaderCombo(objectInfo, file)
+        ? []
+        : [`Chưa thấy LoRA "${file}" trong danh sách RefMod của ComfyUI — vẫn gán vào workflow, ComfyUI sẽ báo lỗi rõ nếu file chưa vào models/refmods`]
+      const loraName = file.replace(/\.safetensors$/i, '')
+      cur = {
+        ...cur,
+        refmod: { file },
+        refmodStep: { mode: 'created', loraName, message: `Đã chọn LoRA có sẵn "${loraName}"` },
+        warnings: [...cur.warnings, ...warnings],
+        stage: 'render',
+      }
+      this.emit(cur)
+      return cur
+    }
+    // Step 4 bypass: kịch bản không có người/sinh vật cần nhất quán.
+    if (cur.needsCharacter && !cur.needsCharacter.value) {
+      cur = {
+        ...cur,
+        refmodStep: { mode: 'bypass', message: 'Video không sử dụng lora Refmod' },
+        stage: 'render',
+      }
+      this.emit(cur)
+      return cur
+    }
+    if (cur.refmod?.file && cur.refmod.identityScore !== undefined) {
+      if (!cur.refmodStep) {
+        const loraName = cur.refmod.file.replace(/\.safetensors$/i, '')
+        cur = { ...cur, refmodStep: { mode: 'created', loraName, message: `Đã tạo LoRA "${loraName}"` } }
+      }
+      return { ...cur, stage: 'render' }
+    }
     const objectInfo = await this.getObjectInfoCached()
     const { video } = this.loadGraphs()
 
@@ -592,83 +669,126 @@ export class PipelineRunner {
         cur = { ...cur, warnings: [...cur.warnings, `RefMod vẫn chưa đạt nhận diện sau vòng sửa (điểm ${qc.score}/10) — chạy tiếp với bản hiện có`] }
       }
     }
-    cur = { ...cur, stage: 'render' }
+    const loraName = (cur.refmod?.file ?? '').replace(/\.safetensors$/i, '')
+    cur = {
+      ...cur,
+      refmodStep: { mode: 'created', loraName, message: `Đã tạo LoRA "${loraName}"` },
+      stage: 'render',
+    }
     this.emit(cur)
     return cur
   }
 
   // -------------------------------------------------------------------------
-  // Giai đoạn 4: keyframe first/last cho NEW_ANGLE + FL2VA_LOCK
+  // Step 3/6: sinh ảnh first/last frame bằng H3 Image
   // -------------------------------------------------------------------------
-  private async stageKeyframes(state: ProjectState): Promise<ProjectState> {
-    let cur = state
-    const brief = cur.characterBrief!
-    const front = (cur.datasheet ?? []).find((d) => d.angle === 'front')!
+  /** Ảnh tham chiếu dataset cho sinh frame: front + full_body nếu có nhân vật, ngược lại ảnh trống giữ conditioning. */
+  private async frameReferenceNames(cur: ProjectState): Promise<{ names: string[]; frontJpegB64: string | null }> {
+    const front = (cur.datasheet ?? []).find((d) => d.angle === 'front')
     const fullBody = (cur.datasheet ?? []).find((d) => d.angle === 'full_body')
-    const refNames: string[] = []
+    const names: string[] = []
     for (const rec of [front, fullBody].filter(Boolean) as DatasheetImage[]) {
       const up = await uploadImage(
         this.comfyUrl(),
         `${cur.projectId}_ref_${rec.angle}.png`,
         fs.readFileSync(this.abs(cur, rec.file))
       )
-      refNames.push(up.name)
+      names.push(up.name)
     }
-    const frontJpeg = await imageJpegBuffer(this.bins, this.abs(cur, front.file), 512)
-    const keyframes = { ...(cur.keyframes ?? {}) }
+    // Ảnh sản phẩm/bối cảnh người dùng tải lên cũng vào tham chiếu sinh frame.
+    for (const ref of (cur.params.referenceImages ?? []).filter((r) => r.role !== 'character')) {
+      const src = this.abs(cur, ref.file)
+      if (!fs.existsSync(src)) continue
+      const up = await uploadImage(this.comfyUrl(), `${cur.projectId}_ref_${ref.role}_${path.basename(ref.file)}`, fs.readFileSync(src))
+      names.push(up.name)
+    }
+    if (names.length === 0) {
+      const blank = await uploadImage(this.comfyUrl(), 'blank-reference.png', makeBlankPng())
+      names.push(blank.name)
+    }
+    const frontJpegB64 = front
+      ? (await imageJpegBuffer(this.bins, this.abs(cur, front.file), 512)).toString('base64')
+      : null
+    return { names, frontJpegB64 }
+  }
 
-    for (const shot of cur.shots) {
-      if (shot.join === 'CONTINUE') continue
-      const kinds: ('first' | 'last')[] = shot.join === 'FL2VA_LOCK' ? ['first', 'last'] : ['first']
-      for (const kind of kinds) {
-        this.checkpoint(cur)
-        if (keyframes[shot.id]?.[kind] && fs.existsSync(this.abs(cur, keyframes[shot.id][kind]!))) continue
-        cur = this.progress(cur, `Sinh keyframe ${shot.id} (${kind === 'first' ? 'đầu' : 'cuối'})`)
-        cur = await this.healthGate(cur, 'between_shots')
-        let best: { buffer: Buffer; score: number; pass: boolean } | null = null
-        for (let attempt = 0; attempt < 2; attempt++) {
-          try {
-            const { buffer, busySec } = await this.generateImage(cur, {
-              prompt: keyframePrompt(shot, cur.params, brief, kind),
-              aspectRatio: cur.params.aspectRatio,
-              megapixels: 16,
-              seed: randomSeed(),
-              referenceFiles: refNames,
-              filenamePrefix: `video_factory/${cur.projectId}/kf_${shot.id}_${kind}`,
-            })
-            cur = { ...cur, gpuBusySecThisSession: cur.gpuBusySecThisSession + busySec }
-            const tmp = this.dir(cur, 'keyframes', `${shot.id}_${kind}_try${attempt}.png`)
-            fs.writeFileSync(tmp, buffer)
-            const jpeg = await imageJpegBuffer(this.bins, tmp, 768)
-            const qc = await this.deps.agent.scoreKeyframe({
-              imageBase64: jpeg.toString('base64'),
-              mime: 'image/jpeg',
-              referenceBase64: [frontJpeg.toString('base64')],
-              shotDescription: kind === 'first' ? shot.firstFrame : shot.lastFrame,
-            })
-            if (!best || qc.score > best.score) best = { buffer, score: qc.score, pass: qc.pass }
-            if (qc.pass) break
-          } catch (e) {
-            if (e instanceof HealthInterruptError) {
-              cur = await this.healthGate(cur, 'between_shots')
-              attempt--
-              continue
-            }
-            if (e instanceof PromptCancelledError || this.stopRequested) throw new HaltError('stopped')
-            log('warn', `Keyframe ${shot.id} ${kind} lỗi: ${e instanceof Error ? e.message : String(e)}`)
-          }
+  /** Sinh một ảnh first/last frame cho shot bằng H3 Image (dùng ở Step 3 và Step 6 cảnh mới). */
+  private async generateKeyframe(
+    state: ProjectState,
+    shot: Shot,
+    kind: 'first' | 'last'
+  ): Promise<ProjectState> {
+    let cur = state
+    if (cur.keyframes?.[shot.id]?.[kind] && fs.existsSync(this.abs(cur, cur.keyframes[shot.id][kind]!))) return cur
+    const brief = cur.characterBrief!
+    const { names: refNames, frontJpegB64 } = await this.frameReferenceNames(cur)
+    cur = this.progress(cur, `Sinh ảnh ${kind === 'first' ? 'first' : 'last'} frame ${shot.id}`)
+    cur = await this.healthGate(cur, 'between_shots')
+    let best: { buffer: Buffer; score: number; pass: boolean } | null = null
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const { buffer, busySec } = await this.generateImage(cur, {
+          prompt: keyframePrompt(shot, cur.params, brief, kind),
+          aspectRatio: cur.params.aspectRatio,
+          megapixels: 16,
+          seed: randomSeed(),
+          referenceFiles: refNames,
+          filenamePrefix: `video_factory/${cur.projectId}/kf_${shot.id}_${kind}`,
+        })
+        cur = { ...cur, gpuBusySecThisSession: cur.gpuBusySecThisSession + busySec }
+        const tmp = this.dir(cur, 'keyframes', `${shot.id}_${kind}_try${attempt}.png`)
+        fs.writeFileSync(tmp, buffer)
+        const jpeg = await imageJpegBuffer(this.bins, tmp, 768)
+        const qc = await this.deps.agent.scoreKeyframe({
+          imageBase64: jpeg.toString('base64'),
+          mime: 'image/jpeg',
+          referenceBase64: frontJpegB64 ? [frontJpegB64] : [],
+          shotDescription: kind === 'first' ? shot.firstFrame : shot.lastFrame,
+        })
+        if (!best || qc.score > best.score) best = { buffer, score: qc.score, pass: qc.pass }
+        if (qc.pass) break
+      } catch (e) {
+        if (e instanceof HealthInterruptError) {
+          cur = await this.healthGate(cur, 'between_shots')
+          attempt--
+          continue
         }
-        if (!best) throw new Error(`Không sinh được keyframe ${kind} cho shot ${shot.id}`)
-        const file = this.dir(cur, 'keyframes', `${shot.id}_${kind}.png`)
-        fs.writeFileSync(file, best.buffer)
-        keyframes[shot.id] = { ...keyframes[shot.id], [kind]: this.rel(cur, file), score: best.score }
-        if (!best.pass) {
-          cur = { ...cur, warnings: [...cur.warnings, `Keyframe ${shot.id} (${kind}) chưa đạt QC (điểm ${best.score}/10)`] }
-        }
-        cur = { ...cur, keyframes: { ...keyframes } }
-        this.emit(cur)
+        if (e instanceof PromptCancelledError || this.stopRequested) throw new HaltError('stopped')
+        log('warn', `Keyframe ${shot.id} ${kind} lỗi: ${e instanceof Error ? e.message : String(e)}`)
       }
     }
+    if (!best) throw new Error(`Không sinh được ảnh ${kind} frame cho shot ${shot.id}`)
+    const file = this.dir(cur, 'keyframes', `${shot.id}_${kind}.png`)
+    fs.writeFileSync(file, best.buffer)
+    const keyframes = { ...(cur.keyframes ?? {}) }
+    keyframes[shot.id] = { ...keyframes[shot.id], [kind]: this.rel(cur, file), score: best.score }
+    if (!best.pass) {
+      cur = { ...cur, warnings: [...cur.warnings, `Ảnh ${kind} frame ${shot.id} chưa đạt QC (điểm ${best.score}/10)`] }
+    }
+    cur = { ...cur, keyframes }
+    this.emit(cur)
+    return cur
+  }
+
+  /**
+   * Step 3 (phần frame): Agent tạo batch prompt ảnh từ kịch bản, H3 Image sinh
+   * first frame shot mở đầu + first/last frame các shot khóa FL2VA.
+   * First frame của cảnh mới (NEW_ANGLE) sinh ở Step 6 trong vòng render.
+   */
+  private async stageStep3Frames(state: ProjectState): Promise<ProjectState> {
+    let cur: ProjectState = { ...state, stage: 'datasheet' }
+    this.emit(cur)
+    for (const [idx, shot] of cur.shots.entries()) {
+      this.checkpoint(cur)
+      if (shot.join === 'FL2VA_LOCK') {
+        cur = await this.generateKeyframe(cur, shot, 'first')
+        cur = await this.generateKeyframe(cur, shot, 'last')
+      } else if (idx === 0 && shot.join !== 'CONTINUE') {
+        cur = await this.generateKeyframe(cur, shot, 'first')
+      }
+    }
+    cur = { ...cur, stage: 'refmod' }
+    this.emit(cur)
     return cur
   }
 
@@ -727,10 +847,12 @@ export class PipelineRunner {
     let cur = state
     const objectInfo = await this.getObjectInfoCached()
     const { video } = this.loadGraphs()
-    const front = (cur.datasheet ?? []).find((d) => d.angle === 'front')!
-    const frontJpegB64 = (await imageJpegBuffer(this.bins, this.abs(cur, front.file), 512)).toString('base64')
+    const front = (cur.datasheet ?? []).find((d) => d.angle === 'front')
 
-    // First frame: CONTINUE trích frame (framesUsed-3) từ take đã chọn của shot trước.
+    // Step 6 — nối shot:
+    // CONTINUE: ffmpeg cắt frame cách frame cuối của shot trước 3 frame làm first frame.
+    // Cảnh mới hoàn toàn (NEW_ANGLE): dùng dataset Step 3 gọi H3 Image tạo first frame,
+    // rồi quay lại Step 4 (áp LoRA RefMod cho cảnh mới) trước khi render.
     let firstFrameFile: string
     if (shot.join === 'CONTINUE') {
       const order = cur.batches.flatMap((b) => b.shotIds)
@@ -739,13 +861,33 @@ export class PipelineRunner {
       const prevTake = prevState?.takes.find((t) => t.id === prevState.selectedTakeId)
       const prevShot = cur.shots.find((s) => s.id === prevId)
       if (!prevTake?.file || !prevShot) throw new Error(`Shot CONTINUE ${shot.id} thiếu take của shot trước`)
+      const prevStart = prevState?.stitchStartFrame ?? 1
+      cur = this.progress(cur, `Step 6: cắt frame nối cho ${shot.id}`)
       firstFrameFile = this.dir(cur, 'frames', `${shot.id}_first.png`)
-      await extractFramePng(this.bins, this.abs(cur, prevTake.file), Math.max(0, prevShot.framesUsed - 3), firstFrameFile)
+      await extractFramePng(
+        this.bins,
+        this.abs(cur, prevTake.file),
+        Math.max(0, prevStart + prevShot.framesUsed - 3),
+        firstFrameFile
+      )
+    } else if (shot.join === 'NEW_ANGLE') {
+      cur = this.progress(cur, `Step 6: cảnh mới ${shot.id} — tạo first frame từ dataset`)
+      cur = await this.generateKeyframe(cur, shot, 'first')
+      cur = this.progress(
+        cur,
+        cur.refmodStep?.mode === 'created'
+          ? `Step 4: áp LoRA "${cur.refmodStep.loraName}" cho cảnh mới ${shot.id}`
+          : `Step 4: video không sử dụng lora Refmod (${shot.id})`
+      )
+      firstFrameFile = this.abs(cur, cur.keyframes![shot.id].first!)
     } else {
       const kf = cur.keyframes?.[shot.id]?.first
-      if (!kf) throw new Error(`Shot ${shot.id} thiếu keyframe đầu`)
+      if (!kf) throw new Error(`Shot ${shot.id} thiếu ảnh first frame`)
       firstFrameFile = this.abs(cur, kf)
     }
+    const frontJpegB64 = front
+      ? (await imageJpegBuffer(this.bins, this.abs(cur, front.file), 512)).toString('base64')
+      : (await imageJpegBuffer(this.bins, firstFrameFile, 512)).toString('base64')
     const firstUp = await uploadImage(this.comfyUrl(), `${cur.projectId}_${shot.id}_first.png`, fs.readFileSync(firstFrameFile))
     let lastUpName: string | undefined
     let lastFrameFile: string | undefined
@@ -774,12 +916,14 @@ export class PipelineRunner {
     let selected: TakeRecord | null = null
 
     const runTake = async (takeNo: number): Promise<TakeRecord | null> => {
+      // Luôn check tình trạng hệ thống trước mỗi step dùng GPU.
+      cur = await this.healthGate(cur, 'between_shots')
       const seed = randomSeed()
       const prepared = prepareVideoGraph(video, objectInfo, {
         promptH3,
         firstFrameName: firstUp.name,
         lastFrameName: lastUpName,
-        refmodFile: cur.refmod!.file,
+        refmodFile: cur.refmodStep?.mode === 'created' ? cur.refmod?.file : undefined,
         framesUsed: shot.framesUsed,
         seed,
         aspectRatio: cur.params.aspectRatio,
@@ -887,6 +1031,33 @@ export class PipelineRunner {
 
     const finalSt = { ...cur.shotStates[shot.id] }
     const best = selected ?? chooseBestTake(finalSt.takes)
+    if (best?.file) {
+      // Step final (chuẩn bị ghép): frame đầu của shot luôn là ảnh tham chiếu nên bỏ frame đầu;
+      // CONTINUE đối chiếu last frame của shot trước để bỏ frame trùng.
+      if (shot.join === 'CONTINUE') {
+        const order = cur.batches.flatMap((b) => b.shotIds)
+        const prevId = order[order.indexOf(shot.id) - 1]
+        const prevState = cur.shotStates[prevId]
+        const prevTake = prevState?.takes.find((t) => t.id === prevState.selectedTakeId)
+        const prevShot = cur.shots.find((s) => s.id === prevId)
+        if (prevTake?.file && prevShot) {
+          const prevStart = prevState?.stitchStartFrame ?? 1
+          const measured = await measureJoinOverlap(
+            this.bins,
+            { video: this.abs(cur, prevTake.file), framesUsed: prevStart + prevShot.framesUsed },
+            { video: this.abs(cur, best.file) }
+          )
+          finalSt.stitchStartFrame = Math.max(1, measured?.overlap ?? 3)
+          if (!measured) {
+            cur = { ...cur, warnings: [...cur.warnings, `Khớp nối ${prevId}->${shot.id}: không đo được tương đồng, dự phòng bỏ 3 frame đầu`] }
+          }
+        } else {
+          finalSt.stitchStartFrame = 1
+        }
+      } else {
+        finalSt.stitchStartFrame = 1
+      }
+    }
     if (best) {
       finalSt.selectedTakeId = best.id
       finalSt.status = selected ? 'done' : 'warning'
@@ -963,32 +1134,34 @@ export class PipelineRunner {
       const takeFile = this.abs(cur, take.file)
       const probe = await probeVideo(this.bins, takeFile)
       masterDims = { width: probe.width || masterDims.width, height: probe.height || masterDims.height }
-      let startFrame = 0
+      // Step final: bỏ frame đầu (ảnh tham chiếu) ở mọi shot; CONTINUE bỏ thêm frame trùng
+      // đã đo ở Step 6 khi take được chọn (stitchStartFrame).
+      let startFrame = st?.stitchStartFrame ?? 1
+      const headroom = Math.max(0, probe.frames - shot.framesUsed)
+      if (startFrame > headroom) {
+        cur = { ...cur, warnings: [...cur.warnings, `Shot ${shot.id}: cần bỏ ${startFrame} frame đầu nhưng take chỉ dư ${headroom} frame — bỏ tối đa ${headroom}`] }
+        startFrame = headroom
+      }
       if (shot.join === 'CONTINUE' && prevSeg) {
         const measured = await measureJoinOverlap(
           this.bins,
-          { video: prevSeg.file, framesUsed: prevSeg.shot.framesUsed },
+          { video: prevSeg.file, framesUsed: (cur.shotStates[prevSeg.shot.id]?.stitchStartFrame ?? 1) + prevSeg.shot.framesUsed },
           { video: takeFile }
         )
-        let overlap = measured?.overlap ?? 3
-        if (!measured) {
-          cur = { ...cur, warnings: [...cur.warnings, `Khớp nối ${prevSeg.shot.id}->${shot.id}: không đo được tương đồng, dự phòng bỏ 3 frame đầu`] }
-        }
-        const headroom = Math.max(0, probe.frames - shot.framesUsed)
-        if (overlap > headroom) {
-          cur = { ...cur, warnings: [...cur.warnings, `Khớp nối ${prevSeg.shot.id}->${shot.id}: trùng ${overlap} frame nhưng take chỉ dư ${headroom} frame — bỏ tối đa ${headroom}`] }
-          overlap = headroom
-        }
-        startFrame = overlap
         joins.push({
           fromShot: prevSeg.shot.id,
           toShot: shot.id,
-          overlapDropped: overlap,
+          overlapDropped: startFrame,
           similarity: measured?.similarities[0],
         })
         // Chấm khớp nối bằng Agent vision (ghi cảnh báo nếu yếu).
         try {
-          const prevLast = await extractFrameJpeg(this.bins, prevSeg.file, prevSeg.shot.framesUsed - 1, 384)
+          const prevLast = await extractFrameJpeg(
+            this.bins,
+            prevSeg.file,
+            (cur.shotStates[prevSeg.shot.id]?.stitchStartFrame ?? 1) + prevSeg.shot.framesUsed - 1,
+            384
+          )
           const nextFirst = await extractFrameJpeg(this.bins, takeFile, 0, 384)
           const joinQc = await this.deps.agent.scoreJoin({
             prevLastBase64: prevLast.toString('base64'),
@@ -1075,8 +1248,6 @@ export class PipelineRunner {
       cur = await this.stageDatasheet(cur)
       this.checkpoint(cur)
       cur = await this.stageRefmod(cur)
-      this.checkpoint(cur)
-      cur = await this.stageKeyframes(cur)
       this.checkpoint(cur)
       cur = await this.stageRender(cur)
       this.checkpoint(cur)

@@ -4,8 +4,12 @@ import { t } from '../lib/i18n'
 import { panelCls, panelHeadCls, panelTitleCls } from '../lib/ui'
 import type { ProjectState } from '../lib/pipeline/types'
 
-export function ResultPage({ projectId }: { projectId: string | null }) {
+export function ResultPage({ projectId, selectedStep }: { projectId: string | null; selectedStep: string | null }) {
   const [state, setState] = useState<ProjectState | null>(null)
+  useEffect(() => {
+    if (!selectedStep) return
+    document.getElementById(`result-${selectedStep}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }, [selectedStep, state?.stage])
   useEffect(() => {
     api.listProjects().then((list) => {
       const found = projectId ? list.find((p) => p.projectId === projectId) : list[0]
@@ -37,7 +41,7 @@ export function ResultPage({ projectId }: { projectId: string | null }) {
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto p-3">
         {state.masterFile && (
-          <section>
+          <section id="result-final" className={selectedStep === 'final' ? 'rounded-lg ring-1 ring-indigo-500/60 p-2 -m-2' : ''}>
             <div className="flex items-center justify-between">
               <h3 className="font-semibold">{t('Video master')}</h3>
               <div className="flex gap-1.5">
@@ -122,9 +126,39 @@ export function ResultPage({ projectId }: { projectId: string | null }) {
           </section>
         )}
 
-        {state.datasheet && state.datasheet.length > 0 && (
-          <section className="mt-4">
-            <h3 className="mb-2 font-semibold">Datasheet</h3>
+        {state.refmodStep && (
+          <section id="result-step4" className={`mt-4 rounded-lg border p-3 ${selectedStep === 'step4' ? 'border-indigo-500 bg-indigo-950/40' : 'border-slate-800 bg-slate-950/60'}`}>
+            <h3 className="font-semibold">{t('Step 4 · LoRA RefMod')}</h3>
+            <p className="mt-1 text-sm text-slate-200">{state.refmodStep.message}</p>
+            {state.refmodStep.mode === 'created' && state.refmod?.identityScore !== undefined && (
+              <p className="mt-1 text-xs text-slate-400">
+                {t('Điểm nhận diện clip test')}: {state.refmod.identityScore}/10
+              </p>
+            )}
+          </section>
+        )}
+
+        {((state.datasheet && state.datasheet.length > 0) || (state.keyframes && Object.keys(state.keyframes).length > 0)) && (
+          <section id="result-step3" className={`mt-4 ${selectedStep === 'step3' ? 'rounded-lg ring-1 ring-indigo-500/60 p-2 -m-2' : ''}`}>
+            <h3 className="mb-2 font-semibold">{t('Step 3 · Ảnh first/last + dataset')}</h3>
+            {state.keyframes && Object.keys(state.keyframes).length > 0 && (
+              <div className="mb-3 grid grid-cols-4 gap-2">
+                {Object.entries(state.keyframes).flatMap(([shotId, kf]) =>
+                  (['first', 'last'] as const)
+                    .filter((kind) => kf[kind])
+                    .map((kind) => (
+                      <figure key={`${shotId}-${kind}`} className="overflow-hidden rounded-lg border border-slate-800">
+                        <img src={mediaUrl(state.projectId, kf[kind]!)} alt={`${shotId} ${kind}`} className="aspect-[9/16] w-full object-cover" />
+                        <figcaption className="px-1.5 py-1 text-[10px] text-slate-400">
+                          {shotId} · {kind} frame{kf.score !== undefined ? ` · ${kf.score}/10` : ''}
+                        </figcaption>
+                      </figure>
+                    ))
+                )}
+              </div>
+            )}
+            {state.datasheet && state.datasheet.length > 0 && (<>
+            <h4 className="mb-2 text-sm font-medium text-slate-300">Datasheet</h4>
             <div className="grid grid-cols-6 gap-2">
               {state.datasheet.map((d) => (
                 <figure key={d.angle} className="overflow-hidden rounded-lg border border-slate-800">
@@ -135,12 +169,17 @@ export function ResultPage({ projectId }: { projectId: string | null }) {
                 </figure>
               ))}
             </div>
+            </>)}
           </section>
         )}
 
         {state.script && (
-          <section className="mt-4">
-            <h3 className="font-semibold">{t('Kịch bản')}: {state.script.title}</h3>
+          <section id="result-step1" className={`mt-4 ${selectedStep === 'step1' ? 'rounded-lg ring-1 ring-indigo-500/60 p-2 -m-2' : ''}`}>
+            <h3 className="font-semibold">{t('Step 1 · Kịch bản')}: {state.script.title}</h3>
+            <p className="mt-1 text-xs text-slate-400">
+              {t('Khả thi')}: {state.script.feasibility.score}/16 · {state.script.feasibility.verdict}
+              {state.script.feasibility.notes.length > 0 && ` · ${state.script.feasibility.notes.join(' ')}`}
+            </p>
             <p className="text-sm text-slate-300">{state.script.logline}</p>
             <ol className="mt-2 list-decimal space-y-1.5 pl-5 text-sm">
               {state.script.beats.map((b) => (
@@ -154,8 +193,8 @@ export function ResultPage({ projectId }: { projectId: string | null }) {
         )}
 
         {state.shots.length > 0 && (
-          <section className="mt-4">
-            <h3 className="mb-2 font-semibold">{t('Shot plan')}</h3>
+          <section id="result-step2" className={`mt-4 ${selectedStep === 'step2' || selectedStep === 'step5' || selectedStep === 'step6' ? 'rounded-lg ring-1 ring-indigo-500/60 p-2 -m-2' : ''}`}>
+            <h3 className="mb-2 font-semibold">{t('Step 2 · Prompt & shot quay')}</h3>
             <div className="space-y-3">
               {state.shots.map((shot) => {
                 const st = state.shotStates[shot.id]
@@ -177,6 +216,14 @@ export function ResultPage({ projectId }: { projectId: string | null }) {
                         src={mediaUrl(state.projectId, kf.first)}
                         alt={`${shot.id} first frame`}
                         className="mt-2 max-h-40 rounded-md border border-slate-800 object-contain"
+                      />
+                    )}
+                    {take?.file && (
+                      <video
+                        key={take.file}
+                        controls
+                        className="mt-2 max-h-56 w-full rounded-md bg-black"
+                        src={mediaUrl(state.projectId, take.file)}
                       />
                     )}
                     <div className="mt-2 grid grid-cols-2 gap-2 text-xs text-slate-400">

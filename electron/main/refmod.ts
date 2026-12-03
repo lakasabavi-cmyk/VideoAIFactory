@@ -140,6 +140,25 @@ export function buildRefmodGraph(
   return { api, extractExecId: extractId, expectedFile: `${name}.safetensors`, warnings }
 }
 
+/** Danh sách LoRA RefMod có sẵn trong ComfyUI (combo của loader), bỏ "(none)". */
+export function refmodLoaderOptions(objectInfo: ObjectInfo): string[] {
+  const loaderType = Object.keys(objectInfo).find((t) => /refmodsloader/i.test(t))
+  if (!loaderType) return []
+  const spec = objectInfo[loaderType]?.input
+  const all = { ...(spec?.required ?? {}), ...(spec?.optional ?? {}) } as Record<string, unknown>
+  const out = new Set<string>()
+  for (const s of Object.values(all)) {
+    if (!Array.isArray(s)) continue
+    const options = Array.isArray(s[0])
+      ? (s[0] as string[])
+      : s[0] === 'COMBO' && s[1] && typeof s[1] === 'object'
+        ? ((s[1] as { options?: string[] }).options ?? [])
+        : []
+    for (const o of options) if (/\.safetensors$/i.test(o)) out.add(o)
+  }
+  return [...out].sort()
+}
+
 /** Kiểm tra file RefMod đã xuất hiện trong combo của loader chưa. */
 export function refmodInLoaderCombo(objectInfo: ObjectInfo, file: string): boolean {
   const loaderType = Object.keys(objectInfo).find((t) => /refmodsloader/i.test(t))

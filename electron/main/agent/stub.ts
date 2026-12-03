@@ -191,6 +191,15 @@ export class StubAgent implements AgentProvider {
     return shots.map((s) => ({ ...s, promptH3: buildH3Prompt(s, params) }))
   }
 
+  async needsConsistentCharacter(script: ScriptDoc, params: ProjectParams) {
+    if (params.character?.trim()) return { value: true, reason: 'Người dùng đã khai nhân vật chính.' }
+    const text = `${script.title} ${script.logline} ${script.beats.map((b) => `${b.title} ${b.action}`).join(' ')}`.toLowerCase()
+    const hit = /(cô gái|chàng trai|người phụ nữ|người đàn ông|nhân vật|con mèo|con chó|em bé|cậu bé|cô bé|chú mèo|chú chó|người mẫu|vũ công|người đạp|người chơi)/.test(text)
+    return hit
+      ? { value: true, reason: 'Kịch bản có nhân vật/sinh vật chính lặp lại qua các shot.' }
+      : { value: false, reason: 'Kịch bản không có người/sinh vật cần giữ nhất quán.' }
+  }
+
   async designCharacter(params: ProjectParams, _script: ScriptDoc): Promise<CharacterBrief> {
     return {
       description:

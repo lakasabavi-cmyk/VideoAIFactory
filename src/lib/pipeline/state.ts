@@ -102,11 +102,113 @@ export function previousSelectedTake(
   return { shotId: prevId, takeId: st.selectedTakeId }
 }
 
-export function progressPercent(state: ProjectState): number {
-  const total = state.batches.reduce((a, b) => a + b.shotIds.length, 0)
-  if (total === 0) return 0
-  const done = Object.values(state.shotStates).filter(
+/** Các bước pipeline theo đúng thứ tự Hung dựng: duyệt ý tưởng xong mới vào từng bước. */
+export const PIPELINE_STAGES = [
+  'idea',
+  'script',
+  'shots',
+  'datasheet',
+  'refmod',
+  'render',
+  'stitch',
+] as const
+
+export type PipelineStage = (typeof PIPELINE_STAGES)[number]
+
+export function currentPipelineStage(state: ProjectState): PipelineStage {
+  switch (state.stage) {
+    case 'idea':
+      return 'idea'
+    case 'script':
+      return 'script'
+    case 'shots':
+    case 'prompts':
+      return 'shots'
+    case 'datasheet':
+      return 'datasheet'
+    case 'refmod':
+      return 'refmod'
+    case 'render':
+      return 'render'
+    case 'stitch':
+    case 'done':
+      return 'stitch'
+  }
+}
+
+export function stageStatus(state: ProjectState, stage: PipelineStage): 'done' | 'current' | 'pending' {
+  if (state.stage === 'done') return 'done'
+  const cur = PIPELINE_STAGES.indexOf(currentPipelineStage(state))
+  const idx = PIPELINE_STAGES.indexOf(stage)
+  if (idx < cur) return 'done'
+  if (idx === cur) return 'current'
+  return 'pending'
+}
+
+/** Mỗi step pipeline là một task riêng ở cột trái. */
+export const STEP_TASKS = ['step1', 'step2', 'step3', 'step4', 'step5', 'step6', 'final'] as const
+export type StepTaskId = (typeof STEP_TASKS)[number]
+
+export function stepTaskStatus(state: ProjectState, step: StepTaskId): 'done' | 'current' | 'pending' {
+  const stage = currentPipelineStage(state)
+  const shotsDone = Object.values(state.shotStates).filter(
     (s) => s.status === 'done' || s.status === 'warning'
   ).length
-  return Math.round((done / total) * 100)
+  switch (step) {
+    case 'step1':
+      return state.script ? 'done' : stage === 'script' ? 'current' : 'pending'
+    case 'step2':
+      if (state.shots.length > 0 && stage !== 'script' && stage !== 'shots') return 'done'
+      return stage === 'shots' ? 'current' : state.shots.length > 0 ? 'done' : 'pending'
+    case 'step3':
+      if (stage === 'refmod' || stage === 'render' || stage === 'stitch') return 'done'
+      return stage === 'datasheet' ? 'current' : 'pending'
+    case 'step4':
+      if (state.refmodStep) return 'done'
+      return stage === 'refmod' ? 'current' : 'pending'
+    case 'step5':
+      if (stage === 'stitch') return 'done'
+      return stage === 'render' ? 'current' : 'pending'
+    case 'step6':
+      if (stage === 'stitch') return 'done'
+      return stage === 'render' && shotsDone > 0 ? 'current' : 'pending'
+    case 'final':
+      if (state.stage === 'done') return 'done'
+      return stage === 'stitch' ? 'current' : 'pending'
+  }
+}
+
+export function currentStepTask(state: ProjectState): StepTaskId {
+  for (const step of STEP_TASKS) {
+    if (stepTaskStatus(state, step) === 'current') return step
+  }
+  return state.stage === 'done' ? 'final' : 'step1'
+}
+
+/** Tiến độ theo bước pipeline: render chiếm phần lớn thời gian thật. */
+export function progressPercent(state: ProjectState): number {
+  if (state.stage === 'done') return 100
+  const stage = currentPipelineStage(state)
+  const base: Record<PipelineStage, number> = {
+    idea: 2,
+    script: 8,
+    shots: 16,
+    datasheet: 28,
+    refmod: 42,
+    render: 50,
+    stitch: 94,
+  }
+  if (stage === 'datasheet') {
+    const have = state.datasheet?.length ?? 0
+    return Math.round(16 + (Math.min(have, 6) / 6) * 14)
+  }
+  if (stage === 'render') {
+    const total = state.batches.reduce((a, b) => a + b.shotIds.length, 0)
+    if (total === 0) return base.render
+    const done = Object.values(state.shotStates).filter(
+      (s) => s.status === 'done' || s.status === 'warning'
+    ).length
+    return Math.round(50 + (done / total) * 42)
+  }
+  return base[stage]
 }

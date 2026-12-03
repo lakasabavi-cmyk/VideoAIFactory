@@ -2,6 +2,7 @@ import type {
   IdeaSuggestion,
   ProjectParams,
   ProjectState,
+  ReferenceImage,
 } from './pipeline/types'
 
 export interface SettingsDto {
@@ -30,6 +31,8 @@ export interface VideoApi {
   saveSettings(s: SettingsDto): Promise<SettingsDto>
   testAgent(cfg: SettingsDto['agent']): Promise<{ ok: boolean; message: string }>
   suggestIdeas(params: ProjectParams): Promise<IdeaSuggestion[]>
+  uploadReference(name: string, base64: string, role: ReferenceImage['role']): Promise<ReferenceImage>
+  listRefmods(): Promise<string[]>
   approveAndRun(params: ProjectParams, ideaText: string, source: 'agent' | 'user', grounded?: boolean): Promise<ProjectState>
   listProjects(): Promise<ProjectState[]>
   getProject(projectId: string): Promise<ProjectState | null>

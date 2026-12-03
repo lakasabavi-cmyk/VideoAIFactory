@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../lib/api'
 import { t } from '../lib/i18n'
 import { btnPrimary, chipOff, chipOn, hintCls, inputCls, labelCls } from '../lib/ui'
@@ -25,7 +25,42 @@ export function IdeaPage({
     audioMode: 'cam',
     character: '',
     setting: '',
+    referenceImages: [],
+    existingRefmod: '',
   })
+  const [refmods, setRefmods] = useState<string[]>([])
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  const [uploadRole, setUploadRole] = useState<'character' | 'product' | 'setting'>('character')
+
+  useEffect(() => {
+    api.listRefmods().then(setRefmods).catch(() => setRefmods([]))
+  }, [])
+
+  async function onUploadFiles(files: FileList | null) {
+    if (!files) return
+    setBusy(true)
+    setError('')
+    try {
+      for (const f of Array.from(files)) {
+        const base64 = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader()
+          reader.onload = () => {
+            const s = String(reader.result)
+            resolve(s.slice(s.indexOf(',') + 1))
+          }
+          reader.onerror = () => reject(new Error('Không đọc được file ảnh'))
+          reader.readAsDataURL(f)
+        })
+        const ref = await api.uploadReference(f.name, base64, uploadRole)
+        setParams((p) => ({ ...p, referenceImages: [...(p.referenceImages ?? []), ref] }))
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
+      if (fileInputRef.current) fileInputRef.current.value = ''
+    }
+  }
   const [ideas, setIdeas] = useState<IdeaSuggestion[]>([])
   const [selected, setSelected] = useState<IdeaSuggestion | null>(null)
   const [ownIdea, setOwnIdea] = useState('')
@@ -160,6 +195,68 @@ export function IdeaPage({
         </div>
       </div>
 
+      <div className="mb-3 rounded-lg border border-slate-800 bg-slate-950/60 p-3">
+        <label className={labelCls}>{t('Ảnh tham chiếu của bạn')}</label>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <select
+            className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-slate-200"
+            value={uploadRole}
+            onChange={(e) => setUploadRole(e.target.value as typeof uploadRole)}
+          >
+            <option value="character">{t('Nhân vật / KOC')}</option>
+            <option value="product">{t('Sản phẩm')}</option>
+            <option value="setting">{t('Bối cảnh')}</option>
+          </select>
+          <button
+            disabled={busy}
+            onClick={() => fileInputRef.current?.click()}
+            className="rounded-md border border-indigo-700 bg-indigo-900/40 px-2.5 py-1.5 text-xs text-indigo-200 hover:bg-indigo-900/70 disabled:opacity-50"
+          >
+            {t('Tải ảnh lên')}
+          </button>
+          <input ref={fileInputRef} type="file" accept="image/*" multiple className="hidden" onChange={(e) => void onUploadFiles(e.target.files)} />
+        </div>
+        {(params.referenceImages ?? []).length > 0 && (
+          <div className="mt-2 space-y-1">
+            {(params.referenceImages ?? []).map((r) => (
+              <div key={r.id} className="flex items-center justify-between gap-2 text-[11px] text-slate-300">
+                <span className="truncate">
+                  {r.name} · {r.role === 'character' ? t('Nhân vật / KOC') : r.role === 'product' ? t('Sản phẩm') : t('Bối cảnh')}
+                </span>
+                <button
+                  className="shrink-0 text-red-400 hover:text-red-300"
+                  onClick={() => setParams((p) => ({ ...p, referenceImages: (p.referenceImages ?? []).filter((x) => x.id !== r.id) }))}
+                >
+                  {t('Xóa')}
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+        <label className={`${labelCls} mt-3`}>{t('LoRA RefMod có sẵn')}</label>
+        <div className="flex gap-1.5">
+          <select
+            className="min-w-0 flex-1 rounded-md border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-slate-200"
+            value={params.existingRefmod ?? ''}
+            onChange={(e) => setParams((p) => ({ ...p, existingRefmod: e.target.value }))}
+          >
+            <option value="">{t('Không dùng LoRA có sẵn')}</option>
+            {refmods.map((m) => (
+              <option key={m} value={m}>{m}</option>
+            ))}
+          </select>
+          <button
+            className="shrink-0 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-300 hover:bg-slate-700"
+            onClick={() => api.listRefmods().then(setRefmods).catch(() => setRefmods([]))}
+          >
+            {t('Tải lại')}
+          </button>
+        </div>
+        {refmods.length === 0 && (
+          <p className="mt-1 text-[11px] text-slate-500">{t('Chưa thấy LoRA RefMod nào trong ComfyUI (mở ComfyUI rồi bấm Tải lại)')}</p>
+        )}
+      </div>
+
       <div className="mb-3">
         <label className={labelCls}>{t('Âm thanh')}</label>
         <div className="flex gap-1.5">
@@ -197,7 +294,7 @@ export function IdeaPage({
         </div>
         {selected && (
           <button disabled={busy} onClick={() => approve(selected.summary, 'agent', selected.grounded)} className={`mt-3 ${btnPrimary}`}>
-            {t('Duyệt ý tưởng & chạy')}: {selected.title}
+            {t('Duyệt ý tưởng')}: {selected.title}
           </button>
         )}
       </div>
@@ -205,8 +302,9 @@ export function IdeaPage({
       <div className="mt-4 border-t border-slate-800 pt-3">
         <h2 className="mb-2 text-sm font-semibold">{t('Ý tưởng của bạn')}</h2>
         <textarea className={inputCls} rows={3} value={ownIdea} onChange={(e) => setOwnIdea(e.target.value)} />
+        <p className="mt-2 text-[11px] leading-relaxed text-slate-500">{t('App chạy pipeline: Step 1 kịch bản → Step 2 prompt & shot → Step 3 ảnh & dataset → Step 4 LoRA RefMod → Step 5 render → Step 6 nối shot → Final ghép')}</p>
         <button disabled={!valid || !ownIdea.trim() || busy} onClick={() => approve(ownIdea, 'user')} className={`mt-3 ${btnPrimary}`}>
-          {t('Duyệt ý tưởng & chạy')}
+          {t('Duyệt ý tưởng')}
         </button>
       </div>
 

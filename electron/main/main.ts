@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, net, protocol, shell } from 'electron'
+import { app, BrowserWindow, ipcMain, nativeImage, net, protocol, shell } from 'electron'
 import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -77,17 +77,31 @@ function registerIpc() {
   ipcMain.handle('agent:test', async (_e, cfg: VideoAppSettings['agent']) => {
     if (cfg.providerId === 'stub') return { ok: true, message: 'Agent mẫu sẵn sàng (không cần key).' }
     if (!cfg.apiKey.trim()) return { ok: false, message: 'Chưa nhập API key.' }
-    try {
-      const res = await fetch(`${cfg.apiUrl.replace(/\/$/, '')}/models/${cfg.model}`, {
+    const tryModel = async (model: string) => {
+      const res = await fetch(`${cfg.apiUrl.replace(/\/$/, '')}/models/${model}`, {
         headers: { 'x-goog-api-key': cfg.apiKey },
         signal: AbortSignal.timeout(15000),
       })
       if (res.ok) {
         const data = (await res.json()) as { displayName?: string }
-        return { ok: true, message: `Kết nối OK — ${data.displayName ?? cfg.model}` }
+        return { ok: true as const, name: data.displayName ?? model }
       }
-      const body = (await res.text()).slice(0, 200)
-      return { ok: false, message: `HTTP ${res.status}: ${body}` }
+      return { ok: false as const, status: res.status, body: (await res.text()).slice(0, 200) }
+    }
+    try {
+      const primary = await tryModel(cfg.model)
+      if (primary.ok) return { ok: true, message: `Kết nối OK — ${primary.name}` }
+      if (primary.status === 503 || primary.status === 404 || primary.status === 429) {
+        const fallback = await tryModel('gemini-3.5-flash-lite')
+        if (fallback.ok) {
+          return {
+            ok: true,
+            message: `Model chính đang quá tải (HTTP ${primary.status}), model dự phòng OK — ${fallback.name}. App sẽ tự dùng dự phòng khi cần.`,
+          }
+        }
+        return { ok: false, message: `HTTP ${primary.status}: ${primary.body}` }
+      }
+      return { ok: false, message: `HTTP ${primary.status}: ${primary.body}` }
     } catch (e) {
       return { ok: false, message: e instanceof Error ? e.message : String(e) }
     }
@@ -96,6 +110,25 @@ function registerIpc() {
   ipcMain.handle('agent:suggest', async (_e, params: ProjectParams) => {
     const agent = createAgent(loadSettings().agent)
     return agent.suggestIdeas(params)
+  })
+
+  ipcMain.handle(
+    'ref:upload',
+    async (_e, name: string, base64: string, role: 'character' | 'product' | 'setting') => {
+      const dir = path.join(app.getPath('userData'), 'ref-staging')
+      fs.mkdirSync(dir, { recursive: true })
+      const safe = name.replace(/[^\w.\-]+/g, '_')
+      const file = path.join(dir, `${Date.now()}-${safe}`)
+      fs.writeFileSync(file, Buffer.from(base64, 'base64'))
+      return { id: `ref-${Date.now()}`, name, role, file }
+    }
+  )
+
+  ipcMain.handle('comfy:refmods', async () => {
+    const { getObjectInfo } = await import('./comfy')
+    const { refmodLoaderOptions } = await import('./refmod')
+    const info = await getObjectInfo(loadSettings().comfyUrl)
+    return refmodLoaderOptions(info)
   })
 
   ipcMain.handle(
@@ -108,8 +141,22 @@ function registerIpc() {
       grounded?: boolean
     ) => {
       const now = new Date().toISOString()
+      const projectId = newProjectId()
+      // Ảnh tham chiếu người dùng tải lên: chép từ staging vào thư mục project.
+      if (params.referenceImages?.length) {
+        const refsDir = path.join(projectDir(projectId), 'refs')
+        fs.mkdirSync(refsDir, { recursive: true })
+        params = {
+          ...params,
+          referenceImages: params.referenceImages.map((r) => {
+            const dest = path.join(refsDir, path.basename(r.file))
+            if (fs.existsSync(r.file)) fs.copyFileSync(r.file, dest)
+            return { ...r, file: `refs/${path.basename(r.file)}` }
+          }),
+        }
+      }
       const state: ProjectState = {
-        projectId: newProjectId(),
+        projectId,
         createdAt: now,
         updatedAt: now,
         params,
@@ -180,11 +227,29 @@ protocol.registerSchemesAsPrivileged([
   { scheme: 'media', privileges: { standard: true, secure: true, stream: true } },
 ])
 
+/** Icon app + taskbar: đọc assets/icon3.ico (bản LED) hoặc icon.png/icon2.png nếu có. */
+function appIcon(): Electron.NativeImage | undefined {
+  const candidates = ['icon3.ico', 'icon-v3.ico', 'icon.png', 'icon-v3.png', 'icon2.png', 'icon.ico']
+  for (const name of candidates) {
+    const p = path.join(app.getAppPath(), 'assets', name)
+    try {
+      if (!fs.existsSync(p)) continue
+      const img = nativeImage.createFromBuffer(fs.readFileSync(p))
+      if (!img.isEmpty()) return img
+    } catch {
+      // thử ứng viên tiếp theo
+    }
+  }
+  return undefined
+}
+
 function createWindow() {
   win = new BrowserWindow({
     width: 1280,
     height: 860,
     backgroundColor: '#020617',
+    icon: appIcon(),
+    autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.cjs'),
       contextIsolation: true,

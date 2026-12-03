@@ -16,6 +16,18 @@ export interface ProjectParams {
   character?: string
   setting?: string
   note?: string
+  /** Ảnh tham chiếu người dùng tải lên (KOC/KOL, sản phẩm, bối cảnh). */
+  referenceImages?: ReferenceImage[]
+  /** LoRA RefMod có sẵn người dùng chọn (Step 4 dùng luôn, không trích mới). */
+  existingRefmod?: string
+}
+
+export interface ReferenceImage {
+  id: string
+  name: string
+  role: 'character' | 'product' | 'setting'
+  /** Đường dẫn file đã lưu (staging trước khi có project; trong project sau khi duyệt). */
+  file: string
 }
 
 export const GENRE_PRESETS = [
@@ -166,6 +178,8 @@ export interface ShotState {
   revisedPrompt?: string
   /** Tổng giây render của shot (mọi take). */
   renderSecTotal?: number
+  /** Frame bắt đầu lấy khi ghép: luôn bỏ frame đầu (ảnh tham chiếu); CONTINUE bỏ thêm frame trùng. */
+  stitchStartFrame?: number
 }
 
 /** Mô tả nhân vật Agent thiết kế cho datasheet (nhận diện tạo từ chữ). */
@@ -230,8 +244,12 @@ export interface ProjectState {
   /** Nhãn bước đang chạy cho UI (vd "Sinh datasheet 3/6"). */
   stageProgress?: string
   characterBrief?: CharacterBrief
+  /** Step 3/4: kịch bản có người/sinh vật cần giữ nhất quán hay không. */
+  needsCharacter?: { value: boolean; reason: string }
   datasheet?: DatasheetImage[]
   refmod?: { file: string; testClipFile?: string; identityScore?: number }
+  /** Kết quả Step 4 trả về cột phải: đã tạo LoRA RefMod hoặc bypass. */
+  refmodStep?: { mode: 'created' | 'bypass'; loraName?: string; message: string }
   keyframes?: Record<string, { first?: string; last?: string; score?: number }>
   masterFile?: string
   qcReport?: QcReport

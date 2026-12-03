@@ -269,3 +269,21 @@ test('stub: ý tưởng theo nội dung người dùng, không khóa đạp xe, 
   }
   assert.deepEqual(ideaIssues(ideas as never), [])
 })
+
+import { currentPipelineStage, progressPercent, stageStatus } from '../src/lib/pipeline/state'
+
+test('pipeline: duyệt ý tưởng vào bước kịch bản trước, chưa render', () => {
+  const base = { batches: [], shotStates: {}, datasheet: [] } as never
+  const scriptStage = { ...(base as object), stage: 'script' } as never
+  assert.equal(currentPipelineStage(scriptStage), 'script')
+  assert.equal(stageStatus(scriptStage, 'idea'), 'done')
+  assert.equal(stageStatus(scriptStage, 'render'), 'pending')
+  assert.ok(progressPercent(scriptStage) < 20)
+  const renderStage = {
+    ...(base as object), stage: 'render',
+    batches: [{ id: 'b1', shotIds: ['S1', 'S2'], estimatedMinutes: 10 }],
+    shotStates: { S1: { shotId: 'S1', status: 'done', takes: [] }, S2: { shotId: 'S2', status: 'pending', takes: [] } },
+  } as never
+  assert.equal(progressPercent(renderStage), 71)
+  assert.equal(stageStatus(renderStage, 'datasheet'), 'done')
+})

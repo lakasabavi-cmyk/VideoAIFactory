@@ -19,7 +19,7 @@
     },
     "productName": "LAFDEV AI VIDEO TOOL",
     "win": {
-      "icon": "assets/icon.ico",
+      "icon": "assets/icon3.ico",
       "target": "nsis"
     }
   },
@@ -68,6 +68,6 @@
     "type-check": "tsc --noEmit",
     "vite": "vite"
   },
-  "version": "1.0.0",
+  "version": "1.0.4",
   "type": "module"
 }

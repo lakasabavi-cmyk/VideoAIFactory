@@ -3,6 +3,7 @@ import type {
   IdeaSuggestion,
   ProjectParams,
   ProjectState,
+  ReferenceImage,
 } from '../../src/lib/pipeline/types'
 import type { VideoAppSettings } from '../main/settings'
 
@@ -14,6 +15,9 @@ const api = {
     ipcRenderer.invoke('agent:test', cfg),
   suggestIdeas: (params: ProjectParams): Promise<IdeaSuggestion[]> =>
     ipcRenderer.invoke('agent:suggest', params),
+  uploadReference: (name: string, base64: string, role: ReferenceImage['role']): Promise<ReferenceImage> =>
+    ipcRenderer.invoke('ref:upload', name, base64, role),
+  listRefmods: (): Promise<string[]> => ipcRenderer.invoke('comfy:refmods'),
   approveAndRun: (
     params: ProjectParams,
     ideaText: string,

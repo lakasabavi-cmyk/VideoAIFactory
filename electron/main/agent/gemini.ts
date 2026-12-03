@@ -35,13 +35,21 @@ export class GeminiAgent implements AgentProvider {
   id = 'gemini'
   label = 'Gemini'
 
-  constructor(private cfg: AgentConfig) {}
+  constructor(
+    private cfg: AgentConfig,
+    private opts: { sleep?: (ms: number) => Promise<void> } = {},
+  ) {}
 
   private async call(prompt: string, useGrounding: boolean): Promise<GeminiResult> {
     if (!this.cfg.apiKey) throw new Error('Chưa nhập API key của Agent trong Cài đặt.')
-    const models = [this.cfg.model || 'gemini-3.8-flash', FALLBACK_MODEL]
+    const primary = this.cfg.model || 'gemini-3.8-flash'
+    // Model chính hay quá tải 503 lúc cao điểm: luân phiên model chính/dự phòng
+    // với chờ tăng dần thay vì bỏ cuộc sau một vòng.
+    const attempts = [primary, FALLBACK_MODEL, primary, FALLBACK_MODEL, primary]
+    const waitsMs = [5_000, 15_000, 30_000, 60_000]
+    const sleep = this.opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)))
     let lastErr: Error | null = null
-    for (const model of models) {
+    for (const [idx, model] of attempts.entries()) {
       try {
         const url = `${this.cfg.apiUrl.replace(/\/$/, '')}/models/${model}:generateContent`
         const body: Record<string, unknown> = {
@@ -75,11 +83,14 @@ export class GeminiAgent implements AgentProvider {
         lastErr = e instanceof Error ? e : new Error(String(e))
         const msg = lastErr.message
         const retryable = /HTTP (404|503|429)/.test(msg) || /timeout/i.test(msg)
-        log('warn', `Gemini model ${model} lỗi: ${msg.slice(0, 200)}`)
+        log('warn', `Gemini model ${model} lỗi (lần ${idx + 1}/${attempts.length}): ${msg.slice(0, 200)}`)
         if (!retryable) break
+        if (idx < waitsMs.length) await sleep(waitsMs[idx])
       }
     }
-    throw lastErr ?? new Error('Gemini không phản hồi.')
+    throw new Error(
+      `Gemini đang quá tải (đã thử ${attempts.length} lần cả model chính và dự phòng). ${lastErr?.message ?? ''} Chờ vài phút rồi thử lại.`,
+    )
   }
 
   private paramsText(params: ProjectParams): string {
@@ -92,6 +103,16 @@ export class GeminiAgent implements AgentProvider {
       `Âm thanh: ${params.audioMode === 'thoai' ? 'có thoại tiếng Việt' : 'câm'}`,
       params.character ? `Nhân vật: ${params.character}` : '',
       params.setting ? `Bối cảnh: ${params.setting}` : '',
+      (params.referenceImages ?? []).some((r) => r.role === 'character')
+        ? 'Người dùng cung cấp ảnh nhân vật/KOC thật: kịch bản và prompt phải dùng đúng nhân vật này, không bịa nhân vật khác.'
+        : '',
+      (params.referenceImages ?? []).some((r) => r.role === 'product')
+        ? 'Người dùng cung cấp ảnh sản phẩm: sản phẩm phải xuất hiện nguyên vẹn, đúng hình dáng/màu sắc trong các shot.'
+        : '',
+      (params.referenceImages ?? []).some((r) => r.role === 'setting')
+        ? 'Người dùng cung cấp ảnh bối cảnh: dùng bối cảnh này làm nền chính.'
+        : '',
+      params.existingRefmod ? `Dùng LoRA RefMod có sẵn "${params.existingRefmod}" cho nhân vật.` : '',
     ]
       .filter(Boolean)
       .join('\n')
@@ -236,6 +257,21 @@ export class GeminiAgent implements AgentProvider {
       media
     )
     return parseVisionScore(extractJson<unknown>(text))
+  }
+
+  async needsConsistentCharacter(script: ScriptDoc, params: ProjectParams) {
+    const prompt = [
+      'Đọc kịch bản video sau và trả lời: video có NGƯỜI hoặc SINH VẬT (thú cưng, nhân vật hoạt hình...) xuất hiện lặp lại qua nhiều shot, cần giữ nguyên nhận diện nhất quán hay không?',
+      'Chỉ trả true khi có một nhân vật/sinh vật chính cụ thể phải giống nhau ở mọi shot. Phong cảnh, đồ vật, xe cộ, thiên nhiên thuần túy thì false.',
+      params.character ? `Người dùng đã khai nhân vật chính: ${params.character}` : '',
+      `Kịch bản: ${JSON.stringify(script)}`,
+      'Trả về DUY NHẤT JSON: {"value":true,"reason":"một câu ngắn"}',
+    ]
+      .filter(Boolean)
+      .join('\n\n')
+    const r = await this.call(prompt, false)
+    const parsed = extractJson<{ value: boolean; reason: string }>(r.text)
+    return { value: Boolean(parsed.value) || Boolean(params.character?.trim()), reason: parsed.reason ?? '' }
   }
 
   async designCharacter(params: ProjectParams, script: ScriptDoc): Promise<CharacterBrief> {

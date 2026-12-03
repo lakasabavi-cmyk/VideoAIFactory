@@ -18,6 +18,8 @@ export interface AgentProvider {
   breakdownShots(script: ScriptDoc, params: ProjectParams): Promise<Shot[]>
   writePrompts(shots: Shot[], script: ScriptDoc, params: ProjectParams): Promise<Shot[]>
 
+  /** Kịch bản có người/sinh vật cần giữ nhất quán qua các shot hay không (quyết định Step 3/4). */
+  needsConsistentCharacter(script: ScriptDoc, params: ProjectParams): Promise<{ value: boolean; reason: string }>
   /** Thiết kế nhân vật (mô tả + trang phục) cho datasheet, bám ý tưởng/kịch bản. */
   designCharacter(params: ProjectParams, script: ScriptDoc): Promise<CharacterBrief>
   /** Chấm một ảnh datasheet: mắt, tỷ lệ, nốt ruồi, trang phục. */
