@@ -123,5 +123,9 @@ export const EN: Record<string, string> = {
   "Task mới": "New task",
   "Clear task": "Clear task",
   "Xóa hẳn": "Delete",
-  "Hủy": "Cancel"
+  "Hủy": "Cancel",
+  "Gemini đang chậm hoặc quá tải, app đang tự thử lại bằng model dự phòng. Nếu quá 2 phút chưa xong, kiểm tra API key trong Cài đặt.": "Gemini is slow or overloaded; the app is retrying with the fallback model. If it takes over 2 minutes, check the API key in Settings.",
+  "Câu chuyện": "The story",
+  "Chân dung chính diện · Picture 1": "Front portrait · Picture 1",
+  "Prompt tạo ảnh": "Image prompt"
 }

@@ -141,6 +141,19 @@ export function ResultPage({ projectId, selectedStep }: { projectId: string | nu
         {((state.datasheet && state.datasheet.length > 0) || (state.keyframes && Object.keys(state.keyframes).length > 0)) && (
           <section id="result-step3" className={`mt-4 ${selectedStep === 'step3' ? 'rounded-lg ring-1 ring-indigo-500/60 p-2 -m-2' : ''}`}>
             <h3 className="mb-2 font-semibold">{t('Step 3 · Ảnh first/last + dataset')}</h3>
+            {state.datasheet && state.datasheet.length > 0 && (<>
+            <h4 className="mb-2 text-sm font-medium text-slate-300">Datasheet</h4>
+            <div className="grid grid-cols-6 gap-2">
+              {[...state.datasheet].sort((a, b) => (a.angle === 'front' ? -1 : b.angle === 'front' ? 1 : 0)).map((d) => (
+                <figure key={d.angle} className={`overflow-hidden rounded-lg border ${d.angle === 'front' ? 'border-indigo-500/70' : 'border-slate-800'}`}>
+                  <img src={mediaUrl(state.projectId, d.file)} alt={d.angle} className="aspect-[3/4] w-full object-cover" />
+                  <figcaption className="px-1.5 py-1 text-[10px] text-slate-400">
+                    {d.angle === 'front' ? t('Chân dung chính diện · Picture 1') : d.angle} · {d.score}/10
+                  </figcaption>
+                </figure>
+              ))}
+            </div>
+            </>)}
             {state.keyframes && Object.keys(state.keyframes).length > 0 && (
               <div className="mb-3 grid grid-cols-4 gap-2">
                 {Object.entries(state.keyframes).flatMap(([shotId, kf]) =>
@@ -152,36 +165,31 @@ export function ResultPage({ projectId, selectedStep }: { projectId: string | nu
                         <figcaption className="px-1.5 py-1 text-[10px] text-slate-400">
                           {shotId} · {kind} frame{kf.score !== undefined ? ` · ${kf.score}/10` : ''}
                         </figcaption>
+                        {(kind === 'first' ? kf.firstPrompt : kf.lastPrompt) && (
+                          <details className="px-1.5 pb-1.5">
+                            <summary className="cursor-pointer text-[10px] text-indigo-300">{t('Prompt tạo ảnh')}</summary>
+                            <p className="mt-1 whitespace-pre-wrap text-[10px] leading-relaxed text-slate-400">
+                              {kind === 'first' ? kf.firstPrompt : kf.lastPrompt}
+                            </p>
+                          </details>
+                        )}
                       </figure>
                     ))
                 )}
               </div>
             )}
-            {state.datasheet && state.datasheet.length > 0 && (<>
-            <h4 className="mb-2 text-sm font-medium text-slate-300">Datasheet</h4>
-            <div className="grid grid-cols-6 gap-2">
-              {state.datasheet.map((d) => (
-                <figure key={d.angle} className="overflow-hidden rounded-lg border border-slate-800">
-                  <img src={mediaUrl(state.projectId, d.file)} alt={d.angle} className="aspect-[3/4] w-full object-cover" />
-                  <figcaption className="px-1.5 py-1 text-[10px] text-slate-400">
-                    {d.angle} · {d.score}/10
-                  </figcaption>
-                </figure>
-              ))}
-            </div>
-            </>)}
+
           </section>
         )}
 
         {state.script && (
           <section id="result-step1" className={`mt-4 ${selectedStep === 'step1' ? 'rounded-lg ring-1 ring-indigo-500/60 p-2 -m-2' : ''}`}>
             <h3 className="font-semibold">{t('Step 1 · Kịch bản')}: {state.script.title}</h3>
-            <p className="mt-1 text-xs text-slate-400">
-              {t('Khả thi')}: {state.script.feasibility.score}/16 · {state.script.feasibility.verdict}
-              {state.script.feasibility.notes.length > 0 && ` · ${state.script.feasibility.notes.join(' ')}`}
+            <p className="mt-1 text-sm leading-relaxed text-slate-200">
+              <span className="font-medium text-slate-400">{t('Câu chuyện')}: </span>
+              {state.script.logline}
             </p>
-            <p className="text-sm text-slate-300">{state.script.logline}</p>
-            <ol className="mt-2 list-decimal space-y-1.5 pl-5 text-sm">
+            <ol className="mt-2 list-decimal space-y-1.5 pl-5 text-sm leading-relaxed">
               {state.script.beats.map((b) => (
                 <li key={b.id}>
                   <b>{b.title}</b> — {b.action}
@@ -189,6 +197,10 @@ export function ResultPage({ projectId, selectedStep }: { projectId: string | nu
                 </li>
               ))}
             </ol>
+            <p className="mt-2 text-xs text-slate-500">
+              {t('Khả thi')}: {state.script.feasibility.score}/16 · {state.script.feasibility.verdict}
+              {state.script.feasibility.notes.length > 0 && ` · ${state.script.feasibility.notes.join(' ')}`}
+            </p>
           </section>
         )}
 
@@ -234,8 +246,9 @@ export function ResultPage({ projectId, selectedStep }: { projectId: string | nu
                       <div>Blocking: {shot.blocking}</div>
                       <div>{t('Trục hành động')}: {shot.actionAxis.axis}; {shot.actionAxis.cameraSide}; {shot.actionAxis.movementDirection}</div>
                     </div>
-                    <details className="mt-2">
+                    <details className="mt-2" open>
                       <summary className="cursor-pointer text-xs text-indigo-300">{t('Prompt từng shot')}</summary>
+                      {/* prompt mở sẵn ở Step 2: đây là kết quả chính của step */}
                       <pre className="mt-2 whitespace-pre-wrap rounded bg-slate-900 p-3 text-xs">{st?.revisedPrompt ?? shot.promptH3}</pre>
                     </details>
                   </div>

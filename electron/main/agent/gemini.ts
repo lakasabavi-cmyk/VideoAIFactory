@@ -45,8 +45,8 @@ export class GeminiAgent implements AgentProvider {
     const primary = this.cfg.model || 'gemini-3.8-flash'
     // Model chính hay quá tải 503 lúc cao điểm: luân phiên model chính/dự phòng
     // với chờ tăng dần thay vì bỏ cuộc sau một vòng.
-    const attempts = [primary, FALLBACK_MODEL, primary, FALLBACK_MODEL, primary]
-    const waitsMs = [5_000, 15_000, 30_000, 60_000]
+    const attempts = [primary, FALLBACK_MODEL, primary]
+    const waitsMs = [3_000, 8_000]
     const sleep = this.opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)))
     let lastErr: Error | null = null
     for (const [idx, model] of attempts.entries()) {
@@ -63,7 +63,7 @@ export class GeminiAgent implements AgentProvider {
             'x-goog-api-key': this.cfg.apiKey,
           },
           body: JSON.stringify(body),
-          signal: AbortSignal.timeout(120_000),
+          signal: AbortSignal.timeout(45_000),
         })
         if (!res.ok) {
           const txt = await res.text().catch(() => '')
@@ -89,7 +89,7 @@ export class GeminiAgent implements AgentProvider {
       }
     }
     throw new Error(
-      `Gemini đang quá tải (đã thử ${attempts.length} lần cả model chính và dự phòng). ${lastErr?.message ?? ''} Chờ vài phút rồi thử lại.`,
+      `Agent chưa trả lời được (đã thử ${attempts.length} lần cả model chính và dự phòng). ${lastErr?.message ?? ''} Kiểm tra API key trong Cài đặt → API Agent, hoặc chờ vài phút rồi thử lại.`,
     )
   }
 
@@ -175,6 +175,7 @@ export class GeminiAgent implements AgentProvider {
   async writeScript(ideaText: string, analysis: string, params: ProjectParams): Promise<ScriptDoc> {
     const prompt = [
       'Viết kịch bản video đầy đủ từ ý tưởng và phân tích dưới đây. Cấu trúc theo kiểu video, độ dài khớp thời lượng mục tiêu, tông theo thể loại.',
+      'Kịch bản phải đọc là hiểu ngay chuyện gì xảy ra, như kể một câu chuyện ngắn: logline là 1-2 câu tiếng Việt đời thường kể trọn câu chuyện (ai/cái gì, chuyện gì xảy ra, kết ra sao). Mỗi beat: title ngắn gọn; action viết bằng câu chuyện đời thường — khán giả nhìn thấy gì, chuyện gì đang xảy ra, và vì sao nó dẫn sang beat tiếp theo. Các beat nối nhau nhân-quả thành một mạch mở đầu → diễn biến → cao trào → kết, không liệt kê cảnh rời rạc. Tuyệt đối không dùng thuật ngữ máy quay/kỹ thuật trong logline và action (góc máy, tiêu cự, quỹ đạo... thuộc bước shot quay sau).',
       params.audioMode === 'thoai'
         ? 'Video CÓ THOẠI: mỗi nhịp có thể có dialogue {"speaker":"...","line":"..."} — mỗi câu tối đa 15 chữ tiếng Việt, một nhịp một người nói.'
         : 'Video CÂM: không viết thoại.',
@@ -193,6 +194,7 @@ export class GeminiAgent implements AgentProvider {
       'Phân cảnh kịch bản sau thành shot plan cho AI video H3. Luật bắt buộc:',
       '- Mỗi shot một góc quay, timeline dưới 5 giây (framesUsed < 120 ở 24fps), độ dài theo nhịp kịch bản; tổng framesUsed khớp thời lượng mục tiêu.',
       '- Mỗi shot đủ sáu trường: shotSize (can_mat|can_nguc|ban_than|toan_than|toan_canh), framingAngles, cameraMovements (một chuyển động máy), compositionLens {focalMm, aperture, composition} (cận mặt 85-105mm, bán/toàn thân 50mm, môi trường 35mm), lightingColor, blocking, actionAxis {axis, cameraSide, movementDirection, eyeline, axisChangeDeclared}.',
+      '- Shot dưới 5 giây: chuyển động máy phải vừa thời lượng — quỹ đạo chỉ dùng cung một phần tối đa 90 độ, không orbital 360 độ; hướng di chuyển của trục phải khớp chuyển động trong blocking (blocking có rót/chảy/di chuyển thì hướng không được ghi tĩnh).',
       '- join: CONTINUE (nối liền, thừa hưởng trục shot trước), NEW_ANGLE (đổi góc, khai báo trục mới), FL2VA_LOCK (khóa first+last frame).',
       '- Mỗi shot có beatId trỏ đúng nhịp kịch bản, firstFrame, lastFrame, sceneBlock (cùng bối cảnh+sáng+trục thì cùng khối).',
       params.audioMode === 'thoai'
@@ -206,10 +208,27 @@ export class GeminiAgent implements AgentProvider {
     return extractJson<Shot[]>(r.text)
   }
 
-  async writePrompts(shots: Shot[], _script: ScriptDoc, params: ProjectParams): Promise<Shot[]> {
-    // Prompt dựng xác định từ sáu trường (buildH3Prompt) để không lệ thuộc
-    // văn phong từng lần gọi; Agent vẫn là người phân cảnh ở bước trước.
-    return shots.map((s) => ({ ...s, promptH3: buildH3Prompt(s, params) }))
+  async writePrompts(shots: Shot[], script: ScriptDoc, params: ProjectParams): Promise<Shot[]> {
+    // Prompt video do Agent viết (app không phải AI, không tự sáng tạo nội dung).
+    // Mẫu dựng xác định buildH3Prompt chỉ là dự phòng khi Agent không trả prompt cho shot nào.
+    const prompt = [
+      'Viết prompt video MiniMax H3 (tiếng Anh) cho từng shot dưới đây, bám đúng kịch bản và sáu trường quay của shot. Viết như đạo diễn hình ảnh chỉ đạo một cảnh quay liên tục: hành động nối nhau nhân-quả, chuyển động tả theo quỹ đạo, máy quay và ánh sáng theo đúng thông số của shot.',
+      'Quy tắc bắt buộc: nhận diện nhân vật nằm ở RefMod/tham chiếu nên prompt chỉ gọi "<Subject 1>", TUYỆT ĐỐI không tả mặt/tóc/nốt ruồi; chỉ ghi trang phục mới của cảnh nếu có. Mỗi shot đúng một chuyển động máy theo cameraMovements. Shot có thoại: giữ nguyên văn câu thoại trong ngoặc kép, một người nói, thấy rõ miệng. Shot CONTINUE: hành động nối tiếp liền mạch từ shot trước, không reset tư thế.',
+      `Kịch bản: ${script.title} — ${script.logline}`,
+      this.paramsText(params),
+      `Các shot: ${JSON.stringify(shots)}`,
+      'Trả về DUY NHẤT JSON: {"<shotId>":"prompt H3 tiếng Anh"}',
+    ].join('\n\n')
+    try {
+      const r = await this.call(prompt, false)
+      const map = extractJson<Record<string, string>>(r.text)
+      return shots.map((s) => ({
+        ...s,
+        promptH3: map[s.id]?.trim() ? map[s.id] : buildH3Prompt(s, params),
+      }))
+    } catch {
+      return shots.map((s) => ({ ...s, promptH3: buildH3Prompt(s, params) }))
+    }
   }
 
   /** Gọi Gemini đa phương thức (text + ảnh/audio inline base64). */
@@ -279,7 +298,8 @@ export class GeminiAgent implements AgentProvider {
       'Thiết kế nhân vật chính cho video AI từ kịch bản dưới đây. Nhân vật phải hợp nội dung, thể loại và bối cảnh; mô tả đủ để sinh ảnh nhất quán nhiều góc.',
       `Kịch bản: ${script.title} — ${script.logline}`,
       this.paramsText(params),
-      'Trả về DUY NHẤT JSON: {"description":"mô tả ngoại hình tiếng Anh: tuổi, dáng người, khuôn mặt, tóc, da","outfit":"trang phục chuẩn tiếng Anh, một bộ duy nhất dùng xuyên suốt","moleSide":"none|left|right"} — moleSide là phía màn hình của nốt ruồi dưới mắt khi nhìn thẳng, mặc định "none" trừ khi nhân vật cần nốt ruồi nhận diện.',
+      'Trả về DUY NHẤT JSON: {"kind":"human|creature","description":"mô tả ngoại hình tiếng Anh","outfit":"trang phục chuẩn tiếng Anh, một bộ duy nhất dùng xuyên suốt (sinh vật không mặc đồ thì để trống)","moleSide":"none|left|right","frontPrompt":"prompt tiếng Anh hoàn chỉnh tạo ảnh chân dung chính diện nhân vật"} — moleSide là phía màn hình của nốt ruồi dưới mắt khi nhìn thẳng, mặc định "none" trừ khi nhân vật cần nốt ruồi nhận diện.',
+      'frontPrompt do bạn viết vì bạn hiểu ngữ cảnh kịch bản: ảnh chân dung chính diện dùng làm Picture 1 cho toàn bộ dataset. Người: editorial portrait photography, mặt thẳng về ống kính, hai mắt rõ, 85mm f/1.8, nền studio mềm đơn giản, ánh sáng cửa sổ tự nhiên, da mịn đều màu (smooth clear skin, soft even complexion — tuyệt đối không viết "natural skin texture"), kết thúc bằng "Photorealistic, hyper-realistic, 8k resolution". Sinh vật: chân dung chính diện rõ mặt và đặc điểm loài, nền đơn giản, cùng đuôi chất lượng. Trang phục/đặc điểm trong frontPrompt phải khớp description và outfit.',
     ].join('\n\n')
     const r = await this.call(prompt, false)
     const brief = extractJson<CharacterBrief>(r.text)
@@ -287,7 +307,48 @@ export class GeminiAgent implements AgentProvider {
       description: String(brief.description ?? ''),
       outfit: String(brief.outfit ?? ''),
       moleSide: brief.moleSide === 'left' || brief.moleSide === 'right' ? brief.moleSide : 'none',
+      kind: brief.kind === 'creature' ? 'creature' : 'human',
+      frontPrompt: brief.frontPrompt ? String(brief.frontPrompt) : undefined,
     }
+  }
+
+  async writeKeyframePrompts(
+    shots: Shot[],
+    script: ScriptDoc,
+    params: ProjectParams,
+    brief: CharacterBrief | null,
+  ): Promise<Record<string, { first: string; last?: string }>> {
+    const hasProduct = (params.referenceImages ?? []).some((r) => r.role === 'product')
+    const prompt = [
+      'Viết prompt tiếng Anh tạo ảnh first frame (và last frame cho shot FL2VA_LOCK) cho từng shot dưới đây. Bạn hiểu ngữ cảnh kịch bản nên prompt phải bám đúng câu chuyện, bối cảnh, ánh sáng và bố cục của shot, không viết chung chung.',
+      brief
+        ? `Nhân vật đã có ảnh chân dung chính diện làm Picture 1: prompt gọi nhân vật là "the character from Picture 1", TUYỆT ĐỐI không tả lại mặt/tóc/nốt ruồi (nhận diện nằm ở Picture 1), chỉ tả trang phục của cảnh nếu khác trang phục chuẩn. Trang phục chuẩn: ${brief.outfit}`
+        : 'Video không có nhân vật: prompt phải ghi rõ no people, no human faces, no hands.',
+      hasProduct
+        ? 'Có ảnh sản phẩm tham chiếu: prompt phải khóa sản phẩm đúng nguyên mẫu trong ảnh tham chiếu — identical shape, identical label artwork and label text, do not redesign or alter the label; sản phẩm đứng tự nhiên đúng tỉ lệ, có bóng tiếp xúc và phản chiếu như ảnh quảng cáo thật.'
+        : '',
+      'Mỗi prompt: mở đầu bằng thể loại ảnh (cinematic film still / editorial product photography...), tả đúng khoảnh khắc của frame, cỡ cảnh và tiêu cự hợp shot, ánh sáng và màu theo shot, kết thúc "Photorealistic, hyper-realistic, 8k resolution".',
+      `Kịch bản: ${script.title} — ${script.logline}`,
+      this.paramsText(params),
+      `Các shot: ${JSON.stringify(
+        shots.map((s) => ({
+          id: s.id,
+          join: s.join,
+          shotSize: s.shotSize,
+          framingAngles: s.framingAngles,
+          compositionLens: s.compositionLens,
+          lightingColor: s.lightingColor,
+          blocking: s.blocking,
+          firstFrame: s.firstFrame,
+          lastFrame: s.lastFrame,
+        })),
+      )}`,
+      'Trả về DUY NHẤT JSON: {"<shotId>":{"first":"...","last":"..."}} — shot không phải FL2VA_LOCK chỉ cần "first".',
+    ]
+      .filter(Boolean)
+      .join('\n\n')
+    const r = await this.call(prompt, false)
+    return extractJson<Record<string, { first: string; last?: string }>>(r.text)
   }
 
   async scoreDatasheetImage(input: {

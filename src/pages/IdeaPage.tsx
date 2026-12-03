@@ -80,6 +80,17 @@ export function IdeaPage({
       genres: p.genres.includes(g) ? p.genres.filter((x) => x !== g) : [...p.genres, g],
     }))
 
+  const [busySec, setBusySec] = useState(0)
+  useEffect(() => {
+    if (!busy) {
+      setBusySec(0)
+      return
+    }
+    const t0 = Date.now()
+    const iv = setInterval(() => setBusySec(Math.floor((Date.now() - t0) / 1000)), 1000)
+    return () => clearInterval(iv)
+  }, [busy])
+
   async function suggest() {
     setBusy(true)
     setError('')
@@ -274,9 +285,14 @@ export function IdeaPage({
         <div className="mb-2 flex items-center justify-between">
           <h2 className="text-sm font-semibold">{t('Gợi ý từ Agent')}</h2>
           <button disabled={!valid || busy} onClick={suggest} className="rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50">
-            {busy ? t('Đang gọi Agent...') : t('Agent gợi ý ý tưởng')}
+            {busy ? `${t('Đang gọi Agent...')} ${busySec}s` : t('Agent gợi ý ý tưởng')}
           </button>
         </div>
+        {busy && busySec >= 20 && (
+          <p className="mb-2 text-[11px] text-amber-400">
+            {t('Gemini đang chậm hoặc quá tải, app đang tự thử lại bằng model dự phòng. Nếu quá 2 phút chưa xong, kiểm tra API key trong Cài đặt.')}
+          </p>
+        )}
         <div className="space-y-2">
           {ideas.map((idea) => (
             <button

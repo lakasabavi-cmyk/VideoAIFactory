@@ -342,13 +342,35 @@ export class PipelineRunner {
         cur = { ...cur, warnings: [...cur.warnings, 'Kịch bản bị Agent chấm khó khả thi — vẫn chạy tiếp với bản tốt nhất'] }
       }
     }
+    // Video câm: bỏ dialogue giữ chỗ kiểu "Không có thoại" Agent hay chèn.
+    script = {
+      ...script,
+      beats: script.beats.map((b) => ({
+        ...b,
+        dialogue:
+          cur.params.audioMode === 'cam' || /không có thoại/i.test(b.dialogue?.line ?? '')
+            ? undefined
+            : b.dialogue,
+      })),
+    }
     cur = this.progress({ ...cur, script, stage: 'shots' }, 'Phân cảnh')
     this.checkpoint(cur)
 
-    let shots = await this.deps.agent.breakdownShots(script, cur.params)
+    // Chuẩn hóa: Agent có thể trả shot thiếu id (file keyframe thành kf_undefined)
+    // hoặc dialogue giữ chỗ "Không có thoại" ở video câm.
+    const normalizeShots = (list: Shot[]): Shot[] =>
+      list.map((s, i) => ({
+        ...s,
+        id: s.id && s.id !== 'undefined' ? s.id : `S${i + 1}`,
+        dialogue:
+          cur.params.audioMode === 'cam' || /không có thoại/i.test(s.dialogue?.line ?? '')
+            ? undefined
+            : s.dialogue,
+      }))
+    let shots = normalizeShots(await this.deps.agent.breakdownShots(script, cur.params))
     let issues = validateShotPlan(shots, script, cur.params)
     if (issues.length > 0) {
-      const retry = await this.deps.agent.breakdownShots(script, cur.params)
+      const retry = normalizeShots(await this.deps.agent.breakdownShots(script, cur.params))
       const retryIssues = validateShotPlan(retry, script, cur.params)
       if (retryIssues.length < issues.length) {
         shots = retry
@@ -385,7 +407,34 @@ export class PipelineRunner {
         }
       } else {
         const needs = await this.deps.agent.needsConsistentCharacter(script, cur.params)
-        cur = { ...cur, needsCharacter: needs }
+        // Chốt chặn cứng: Agent hay coi sản phẩm/đồ vật là "nhân vật chính".
+        // Kịch bản không nhắc người/sinh vật nào thì không tạo dataset nhân vật —
+        // sản phẩm giữ nhất quán bằng ảnh tham chiếu ở Step 3.
+        const scriptText = [
+          script.title,
+          script.logline,
+          ...script.beats.flatMap((b) => [b.title, b.action]),
+        ]
+          .join(' ')
+          .toLowerCase()
+        const PERSON_WORDS =
+          /(người|cô gái|chàng trai|thiếu nữ|quý cô|quý ông|nàng|chàng|nhân vật|diễn viên|người mẫu|ca sĩ|vũ công|vận động viên|koc|kol|mèo|chó|thú cưng|gấu|thỏ|sinh vật|woman|man\b|girl|boy|person|character|model|cat\b|dog\b|animal)/
+        if (needs.value && !cur.params.character?.trim() && !PERSON_WORDS.test(scriptText)) {
+          cur = {
+            ...cur,
+            needsCharacter: {
+              value: false,
+              reason:
+                'Kịch bản không có người/sinh vật (kiểm tra tự động) — sản phẩm/đồ vật giữ nhất quán bằng ảnh tham chiếu ở Step 3, không tạo dataset nhân vật.',
+            },
+            warnings: [
+              ...cur.warnings,
+              `Agent đề xuất tạo dataset nhân vật (${needs.reason}) nhưng kịch bản không có người/sinh vật — app đã chuyển sang không tạo dataset.`,
+            ],
+          }
+        } else {
+          cur = { ...cur, needsCharacter: needs }
+        }
       }
       this.emit(cur)
     }
@@ -471,7 +520,12 @@ export class PipelineRunner {
     for (const [idx, angle] of DATASHEET_ANGLES.entries()) {
       this.checkpoint(cur)
       if (existing.has(angle) && fs.existsSync(this.abs(cur, existing.get(angle)!.file))) continue
-      cur = this.progress(cur, `Sinh datasheet ${idx + 1}/${DATASHEET_ANGLES.length}`)
+      cur = this.progress(
+        cur,
+        angle === 'front'
+          ? 'Tạo ảnh chân dung chính diện nhân vật (Picture 1)'
+          : `Dataset góc ${idx + 1}/${DATASHEET_ANGLES.length} từ chân dung chính diện`,
+      )
       cur = await this.healthGate(cur, 'between_shots')
       const refs = angle === 'front' ? [blank.name] : [frontUploadName ?? blank.name]
       let best: { buffer: Buffer; score: number; seed: number; pass: boolean } | null = null
@@ -481,7 +535,12 @@ export class PipelineRunner {
         const seed = randomSeed()
         try {
           const { buffer, busySec } = await this.generateImage(cur, {
-            prompt: datasheetPrompt(brief, angle),
+            // Chân dung chính diện: prompt do Agent viết (hiểu ngữ cảnh).
+            // Các góc dataset còn lại: mẫu cố định của app (người/sinh vật riêng).
+            prompt:
+              angle === 'front' && brief.frontPrompt
+                ? brief.frontPrompt
+                : datasheetPrompt(brief, angle),
             aspectRatio: angle === 'full_body' ? cur.params.aspectRatio : '3:4',
             megapixels: 16,
             seed,
@@ -532,6 +591,13 @@ export class PipelineRunner {
       cur = { ...cur, datasheet: [...datasheet] }
       this.emit(cur)
     }
+    // Thứ tự bắt buộc: chân dung chính diện (Picture 1) phải có trước,
+    // dataset đủ góc rồi mới tới first frame. Thiếu chân dung chính diện
+    // thì dừng rõ ràng thay vì sinh first frame ngược đời.
+    const frontDone = datasheet.some(
+      (d) => d.angle === 'front' && fs.existsSync(this.abs(cur, d.file)),
+    )
+    if (!frontDone) throw new Error('Chưa tạo được ảnh chân dung chính diện nhân vật (Picture 1) — dừng trước khi tạo first frame')
     cur = { ...cur, datasheet, stage: 'datasheet' }
     this.emit(cur)
     return this.stageStep3Frames(cur)
@@ -720,7 +786,29 @@ export class PipelineRunner {
   ): Promise<ProjectState> {
     let cur = state
     if (cur.keyframes?.[shot.id]?.[kind] && fs.existsSync(this.abs(cur, cur.keyframes[shot.id][kind]!))) return cur
-    const brief = cur.characterBrief!
+    const brief = cur.needsCharacter?.value ? (cur.characterBrief ?? null) : null
+    // Prompt của Agent đã lưu ở Step 3; shot cảnh mới (Step 6) chưa có thì
+    // gọi Agent viết riêng cho shot này, lỗi thì dùng mẫu cố định dự phòng.
+    let agentPrompt =
+      kind === 'first' ? cur.keyframes?.[shot.id]?.firstPrompt : cur.keyframes?.[shot.id]?.lastPrompt
+    if (!agentPrompt && cur.script) {
+      try {
+        const prompts = await this.deps.agent.writeKeyframePrompts([shot], cur.script, cur.params, brief)
+        agentPrompt = kind === 'first' ? prompts[shot.id]?.first : prompts[shot.id]?.last
+        if (agentPrompt) {
+          const keyframes = { ...(cur.keyframes ?? {}) }
+          keyframes[shot.id] = {
+            ...keyframes[shot.id],
+            [kind === 'first' ? 'firstPrompt' : 'lastPrompt']: agentPrompt,
+          }
+          cur = { ...cur, keyframes }
+          this.emit(cur)
+        }
+      } catch (e) {
+        log('warn', `Agent viết prompt ${kind} frame ${shot.id} lỗi, dùng mẫu dự phòng: ${e instanceof Error ? e.message : String(e)}`)
+      }
+    }
+    const framePrompt = agentPrompt ?? keyframePrompt(shot, cur.params, brief, kind)
     const { names: refNames, frontJpegB64 } = await this.frameReferenceNames(cur)
     cur = this.progress(cur, `Sinh ảnh ${kind === 'first' ? 'first' : 'last'} frame ${shot.id}`)
     cur = await this.healthGate(cur, 'between_shots')
@@ -728,7 +816,7 @@ export class PipelineRunner {
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         const { buffer, busySec } = await this.generateImage(cur, {
-          prompt: keyframePrompt(shot, cur.params, brief, kind),
+          prompt: framePrompt,
           aspectRatio: cur.params.aspectRatio,
           megapixels: 16,
           seed: randomSeed(),
@@ -739,11 +827,19 @@ export class PipelineRunner {
         const tmp = this.dir(cur, 'keyframes', `${shot.id}_${kind}_try${attempt}.png`)
         fs.writeFileSync(tmp, buffer)
         const jpeg = await imageJpegBuffer(this.bins, tmp, 768)
+        const qcReqs: string[] = []
+        if (!brief) qcReqs.push('Ảnh KHÔNG được có người, mặt người, tay hay bộ phận cơ thể người nào.')
+        if ((cur.params.referenceImages ?? []).some((r) => r.role === 'product'))
+          qcReqs.push(
+            'Sản phẩm phải khớp ảnh tham chiếu sản phẩm: đúng hình dáng, đúng nhãn và chữ trên nhãn không biến dạng/không bịa chữ; sản phẩm đứng tự nhiên đúng tỉ lệ, không chồng chéo thô lên vật khác.',
+          )
         const qc = await this.deps.agent.scoreKeyframe({
           imageBase64: jpeg.toString('base64'),
           mime: 'image/jpeg',
           referenceBase64: frontJpegB64 ? [frontJpegB64] : [],
-          shotDescription: kind === 'first' ? shot.firstFrame : shot.lastFrame,
+          shotDescription:
+            (kind === 'first' ? shot.firstFrame : shot.lastFrame) +
+            (qcReqs.length ? ` Yêu cầu bắt buộc: ${qcReqs.join(' ')}` : ''),
         })
         if (!best || qc.score > best.score) best = { buffer, score: qc.score, pass: qc.pass }
         if (qc.pass) break
@@ -761,7 +857,12 @@ export class PipelineRunner {
     const file = this.dir(cur, 'keyframes', `${shot.id}_${kind}.png`)
     fs.writeFileSync(file, best.buffer)
     const keyframes = { ...(cur.keyframes ?? {}) }
-    keyframes[shot.id] = { ...keyframes[shot.id], [kind]: this.rel(cur, file), score: best.score }
+    keyframes[shot.id] = {
+      ...keyframes[shot.id],
+      [kind]: this.rel(cur, file),
+      score: best.score,
+      [kind === 'first' ? 'firstPrompt' : 'lastPrompt']: framePrompt,
+    }
     if (!best.pass) {
       cur = { ...cur, warnings: [...cur.warnings, `Ảnh ${kind} frame ${shot.id} chưa đạt QC (điểm ${best.score}/10)`] }
     }
@@ -777,7 +878,43 @@ export class PipelineRunner {
    */
   private async stageStep3Frames(state: ProjectState): Promise<ProjectState> {
     let cur: ProjectState = { ...state, stage: 'datasheet' }
+    const hasUploads = (cur.params.referenceImages ?? []).length > 0
+    cur = this.progress(
+      cur,
+      cur.needsCharacter?.value
+        ? 'Tạo first frame từ chân dung chính diện (Picture 1)'
+        : hasUploads
+          ? 'Tạo first frame từ ảnh bạn tải lên'
+          : 'Tự tạo first frame',
+    )
     this.emit(cur)
+    // Prompt first/last frame do Agent viết (Agent hiểu ngữ cảnh kịch bản);
+    // app chỉ dùng mẫu cố định dự phòng khi Agent không trả prompt.
+    const frameShots = cur.shots.filter(
+      (s, i) => s.join === 'FL2VA_LOCK' || (i === 0 && s.join !== 'CONTINUE'),
+    )
+    if (frameShots.length > 0 && cur.script) {
+      try {
+        const prompts = await this.deps.agent.writeKeyframePrompts(
+          frameShots,
+          cur.script,
+          cur.params,
+          cur.needsCharacter?.value ? (cur.characterBrief ?? null) : null,
+        )
+        const keyframes = { ...(cur.keyframes ?? {}) }
+        for (const [shotId, p] of Object.entries(prompts)) {
+          keyframes[shotId] = {
+            ...keyframes[shotId],
+            ...(p.first ? { firstPrompt: p.first } : {}),
+            ...(p.last ? { lastPrompt: p.last } : {}),
+          }
+        }
+        cur = { ...cur, keyframes }
+        this.emit(cur)
+      } catch (e) {
+        log('warn', `Agent viết prompt first/last frame lỗi, dùng mẫu dự phòng: ${e instanceof Error ? e.message : String(e)}`)
+      }
+    }
     for (const [idx, shot] of cur.shots.entries()) {
       this.checkpoint(cur)
       if (shot.join === 'FL2VA_LOCK') {

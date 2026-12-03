@@ -22,6 +22,17 @@ export interface AgentProvider {
   needsConsistentCharacter(script: ScriptDoc, params: ProjectParams): Promise<{ value: boolean; reason: string }>
   /** Thiết kế nhân vật (mô tả + trang phục) cho datasheet, bám ý tưởng/kịch bản. */
   designCharacter(params: ProjectParams, script: ScriptDoc): Promise<CharacterBrief>
+  /**
+   * Agent viết prompt tạo ảnh first/last frame cho các shot (Agent hiểu ngữ cảnh
+   * kịch bản). Trả về map shotId -> {first, last?}. Prompt dataset KHÔNG qua đây:
+   * dataset dùng mẫu cố định của app (người/sinh vật riêng).
+   */
+  writeKeyframePrompts(
+    shots: Shot[],
+    script: ScriptDoc,
+    params: ProjectParams,
+    brief: CharacterBrief | null,
+  ): Promise<Record<string, { first: string; last?: string }>>
   /** Chấm một ảnh datasheet: mắt, tỷ lệ, nốt ruồi, trang phục. */
   scoreDatasheetImage(input: {
     imageBase64: string

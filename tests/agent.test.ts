@@ -62,9 +62,9 @@ test('gemini: cả hai model 503 thì thử lại nhiều vòng rồi báo quá 
         videoKind: 'short', durationSec: 16, content: 'x',
         genres: ['Nhảy'], aspectRatio: '9:16', audioMode: 'cam', character: '', setting: '',
       } as never),
-      /quá tải/,
+      /chưa trả lời được/,
     )
-    assert.ok(count >= 5, `phải thử ít nhất 5 lần, thực tế ${count}`)
+    assert.ok(count >= 3, `phải thử ít nhất 3 lần (chính, dự phòng, chính), thực tế ${count}`)
   } finally {
     globalThis.fetch = orig
   }

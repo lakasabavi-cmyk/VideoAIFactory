@@ -349,7 +349,29 @@ const ANGLE_TEXT: Record<DatasheetAngle, string> = {
   full_body: 'full body shot head to shoes, standing in a relaxed natural pose with weight on one leg, camera at knee height, 50mm lens, natural proportions with long legs',
 }
 
+const CREATURE_ANGLE_TEXT: Record<DatasheetAngle, string> = {
+  front: 'front-facing portrait, face straight to camera, both eyes clearly visible, 85mm lens at f/1.8',
+  three_quarter_right: 'three-quarter portrait turned to its right, eyes toward the lens, 85mm lens at f/1.8',
+  three_quarter_left: 'three-quarter portrait turned to its left, eyes toward the lens, 85mm lens at f/1.8',
+  profile: 'side profile portrait looking to the left of frame, 85mm lens at f/2.0',
+  back: 'view from behind showing the back of the head and body, 85mm lens at f/2.0',
+  full_body: 'full body shot showing the whole creature in a natural standing pose, camera at body height, 50mm lens, natural proportions',
+}
+
+/**
+ * Mẫu prompt dataset CỐ ĐỊNH của app (không qua Agent): người và sinh vật
+ * hai mẫu riêng. Ảnh chân dung chính diện (Picture 1) là tham chiếu nhận diện;
+ * các góc còn lại chỉ đổi góc chụp trên cùng mẫu.
+ */
 export function datasheetPrompt(brief: CharacterBrief, angle: DatasheetAngle): string {
+  if (brief.kind === 'creature') {
+    return [
+      `Editorial animal portrait photography, ${CREATURE_ANGLE_TEXT[angle]}.`,
+      `${brief.description}. The same creature as in Picture 1, identical markings, fur and features.`,
+      'Plain soft studio background, soft natural window sunlight casting gentle shadows, sharp detailed fur texture, consistent features with the reference.',
+      'Photorealistic, hyper-realistic, 8k resolution.',
+    ].join(' ')
+  }
   const mole =
     brief.moleSide === 'none'
       ? ''
@@ -373,15 +395,31 @@ const SHOT_SIZE_TEXT: Record<Shot['shotSize'], string> = {
 export function keyframePrompt(
   shot: Shot,
   params: ProjectParams,
-  brief: CharacterBrief,
+  brief: CharacterBrief | null,
   kind: 'first' | 'last'
 ): string {
   const frameDesc = kind === 'first' ? shot.firstFrame : shot.lastFrame
-  return [
+  const hasProduct = (params.referenceImages ?? []).some((r) => r.role === 'product')
+  const lines = [
     `Cinematic film still, ${SHOT_SIZE_TEXT[shot.shotSize]}, ${shot.framingAngles}.`,
-    `${frameDesc}. Setting: ${params.setting || shot.blocking}. Wearing ${brief.outfit}, same outfit as the reference images.`,
+    `${frameDesc}. Setting: ${params.setting || shot.blocking}.`,
     `Lighting and color: ${shot.lightingColor}. Composition: ${shot.compositionLens.composition}.`,
-    'Smooth clear skin, soft even complexion, consistent facial features with the reference.',
-    'Photorealistic, hyper-realistic, 8k resolution.',
-  ].join(' ')
+  ]
+  if (brief) {
+    lines.push(
+      `Wearing ${brief.outfit}, same outfit as the reference images.`,
+      'Smooth clear skin, soft even complexion, consistent facial features with the reference.',
+    )
+  } else {
+    // Không nhân vật: tuyệt đối không để model tự thêm người vào khung hình.
+    lines.push('No people, no human faces, no hands, no body parts anywhere in the frame.')
+  }
+  if (hasProduct) {
+    lines.push(
+      'The product is exactly the product in the reference image: identical shape, identical label artwork and label text, identical colors. Do not redesign the product, do not alter or invent label text, do not add extra products overlapping it.',
+      'The product stands naturally in the scene with correct scale, contact shadow and reflections, professionally staged like a real advertising photograph.',
+    )
+  }
+  lines.push('Photorealistic, hyper-realistic, 8k resolution.')
+  return lines.join(' ')
 }

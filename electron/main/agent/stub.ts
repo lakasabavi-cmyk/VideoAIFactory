@@ -201,13 +201,34 @@ export class StubAgent implements AgentProvider {
   }
 
   async designCharacter(params: ProjectParams, _script: ScriptDoc): Promise<CharacterBrief> {
+    const description =
+      params.character?.trim() ||
+      'A young Vietnamese woman in her mid-twenties, natural proportions, long dark hair, fresh natural makeup'
+    const outfit = 'Casual everyday outfit in soft neutral tones, clean and simple'
     return {
-      description:
-        params.character?.trim() ||
-        'A young Vietnamese woman in her mid-twenties, natural proportions, long dark hair, fresh natural makeup',
-      outfit: 'Casual everyday outfit in soft neutral tones, clean and simple',
+      description,
+      outfit,
       moleSide: 'none',
+      kind: 'human',
+      frontPrompt: `Editorial portrait photography, front-facing close-up portrait, face straight to camera, eyes locked on the lens, 85mm lens at f/1.8. ${description}. Wearing ${outfit}. Plain soft studio background, soft natural window sunlight casting gentle shadows, smooth clear skin, soft even complexion. Photorealistic, hyper-realistic, 8k resolution.`,
     }
+  }
+
+  async writeKeyframePrompts(
+    shots: Shot[],
+    _script: ScriptDoc,
+    params: ProjectParams,
+    brief: CharacterBrief | null,
+  ): Promise<Record<string, { first: string; last?: string }>> {
+    const { keyframePrompt } = await import('../workflows')
+    const out: Record<string, { first: string; last?: string }> = {}
+    for (const s of shots) {
+      out[s.id] = {
+        first: keyframePrompt(s, params, brief, 'first'),
+        ...(s.join === 'FL2VA_LOCK' ? { last: keyframePrompt(s, params, brief, 'last') } : {}),
+      }
+    }
+    return out
   }
 
   async scoreDatasheetImage(): Promise<VisionScore> {

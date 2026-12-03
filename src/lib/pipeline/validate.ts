@@ -70,6 +70,29 @@ export function validateShot(shot: Shot, params: ProjectParams): ValidationIssue
   if (params.audioMode === 'cam' && shot.dialogue)
     add('dialogue', 'Project câm nhưng shot có thoại.')
 
+  if (isBlank(shot.promptH3)) add('promptH3', 'Thiếu prompt H3 của shot.')
+
+  // Quay quỹ đạo trọn vòng trong shot dưới 5 giây là quá nhanh, hình sẽ quét mờ:
+  // chỉ dùng cung quỹ đạo một phần (tối đa ~90 độ).
+  const cam = (shot.cameraMovements || '').toLowerCase()
+  if (/(orbital|quỹ đạo|orbit)/.test(cam) && /(360|trọn vòng|full)/.test(cam))
+    add(
+      'cameraMovements',
+      'Quỹ đạo 360 độ trong shot dưới 5 giây quá nhanh — đổi thành cung quỹ đạo một phần (tối đa 90 độ) hoặc chia shot dài hơn.',
+    )
+
+  // Blocking có chuyển động mà trục ghi tĩnh là mâu thuẫn (vd rót rượu mà hướng "tĩnh").
+  const blocking = (shot.blocking || '').toLowerCase()
+  const dir = (shot.actionAxis?.movementDirection || '').toLowerCase()
+  if (
+    /(rót|chảy|đổ|di chuyển|bước|chạy|xoay|quay|nâng|hạ|bay|rơi|trượt)/.test(blocking) &&
+    /(tĩnh|static|đứng yên)/.test(dir)
+  )
+    add(
+      'actionAxis',
+      'Blocking có chuyển động nhưng hướng di chuyển của trục ghi tĩnh — sửa hướng cho khớp chuyển động trong Blocking.',
+    )
+
   return issues
 }
 

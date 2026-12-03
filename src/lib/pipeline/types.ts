@@ -190,6 +190,10 @@ export interface CharacterBrief {
   outfit: string
   /** Nốt ruồi: phía màn hình khi nhìn thẳng ('left' = trái màn hình). */
   moleSide: 'left' | 'right' | 'none'
+  /** Người hay sinh vật — quyết định mẫu prompt dataset cố định của app. */
+  kind?: 'human' | 'creature'
+  /** Prompt tạo ảnh chân dung chính diện do Agent viết (Agent hiểu ngữ cảnh). */
+  frontPrompt?: string
 }
 
 export interface DatasheetImage {
@@ -250,7 +254,10 @@ export interface ProjectState {
   refmod?: { file: string; testClipFile?: string; identityScore?: number }
   /** Kết quả Step 4 trả về cột phải: đã tạo LoRA RefMod hoặc bypass. */
   refmodStep?: { mode: 'created' | 'bypass'; loraName?: string; message: string }
-  keyframes?: Record<string, { first?: string; last?: string; score?: number }>
+  keyframes?: Record<
+    string,
+    { first?: string; last?: string; score?: number; firstPrompt?: string; lastPrompt?: string }
+  >
   masterFile?: string
   qcReport?: QcReport
   /** Trạng thái nghỉ làm mát hiện tại (null khi không nghỉ). */
