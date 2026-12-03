@@ -233,12 +233,36 @@ export async function startMockComfy(opts: MockOptions): Promise<MockComfy> {
         const body = JSON.parse((await readBody()).toString('utf8')) as { prompt: MockSubmission['api'] }
         const api = body.prompt
         const info = buildMockObjectInfo({ refmodFiles: refmods, extractSingleImage: opts.extractSingleImage })
-        // validate: class types + link refs exist
+        // validate như ComfyUI thật: class types, link refs, required input
+        // có mặt, FLOAT/INT là số, combo thuộc danh sách (tên trần ~ có đuôi).
+        const stemOf = (x: string) => x.replace(/\.[a-z0-9]+$/i, '')
         for (const [execId, node] of Object.entries(api)) {
           if (!(node.class_type in info)) return sendJson(400, { error: { message: `unknown class_type ${node.class_type} at ${execId}` } })
+          const spec = (info[node.class_type] as { input?: { required?: Record<string, unknown>; optional?: Record<string, unknown> } }).input
+          const allSpec: Record<string, unknown> = { ...(spec?.required ?? {}), ...(spec?.optional ?? {}) }
+          for (const reqName of Object.keys(spec?.required ?? {})) {
+            if (!(reqName in node.inputs)) {
+              return sendJson(400, { error: { message: `node ${execId} — Required input is missing — input ${reqName}` } })
+            }
+          }
           for (const [k, v] of Object.entries(node.inputs)) {
             if (Array.isArray(v) && v.length === 2 && typeof v[0] === 'string' && typeof v[1] === 'number') {
               if (!(v[0] in api)) return sendJson(400, { error: { message: `dangling link ${execId}.${k} -> ${v[0]}` } })
+              continue
+            }
+            const s2 = allSpec[k]
+            if (!Array.isArray(s2)) continue
+            const type = Array.isArray(s2[0]) ? 'COMBO' : String(s2[0])
+            if ((type === 'FLOAT' || type === 'INT') && typeof v !== 'number') {
+              return sendJson(400, { error: { message: `node ${execId} — Failed to convert an input value to a ${type} value — input ${k} — nhận: ${JSON.stringify(v)}` } })
+            }
+            if (type === 'COMBO') {
+              const options = (Array.isArray(s2[0]) ? (s2[0] as string[]) : ((s2[1] as { options?: string[] })?.options ?? [])) as string[]
+              const fileLike = options.some((o) => /\.(png|jpe?g|webp|safetensors)$/i.test(o))
+              const ok =
+                typeof v === 'string' &&
+                (options.includes(v) || options.some((o) => stemOf(o) === stemOf(v)) || (fileLike && /\.(png|jpe?g|webp|safetensors)$/i.test(v)))
+              if (!ok) return sendJson(400, { error: { message: `node ${execId} — Value not in list — input ${k} — nhận: ${JSON.stringify(v)}` } })
             }
           }
         }

@@ -227,11 +227,15 @@ function widgetValuesForNode(
         return typeof v === 'string' ? 2 : -1
       case 'COMBO': {
         if (typeof v !== 'string') return -1
-        if ((w.options ?? []).includes(v)) return 3
+        const options = w.options ?? []
+        if (options.includes(v)) return 3
+        // Tên trần và tên có đuôi .safetensors là một (combo RefMod).
+        const stem = (x: string) => x.replace(/\.[a-z0-9]+$/i, '')
+        if (options.some((o) => stem(o) === stem(v))) return 3
         // Combo file: file vừa upload chưa có trong danh sách vẫn hợp lệ.
-        const fileLike = (w.options ?? []).some((o) =>
-          /\.(png|jpe?g|webp|gif|safetensors|ckpt|pt|bin|mp4|mov|wav|mp3|flac)$/i.test(o),
-        )
+        const fileLike =
+          options.some((o) => /\.(png|jpe?g|webp|gif|safetensors|ckpt|pt|bin|mp4|mov|wav|mp3|flac)$/i.test(o)) ||
+          /\.(png|jpe?g|webp|gif|safetensors|ckpt|pt|bin|mp4|mov|wav|mp3|flac)$/i.test(v)
         return fileLike ? 1 : -1
       }
       default:
@@ -279,6 +283,22 @@ function widgetValuesForNode(
     i++
   }
   repairComboWidgets(values, ordered, widgets)
+  // Ô bắt buộc không được trống: ComfyUI từ chối prompt thiếu required input.
+  const requiredNames = new Set(Object.keys(objectInfo[node.type]?.input?.required ?? {}))
+  for (const w of specWidgets) {
+    if (!requiredNames.has(w.name) || values.has(w.name)) continue
+    if (graphInputs.get(w.name)?.link != null) continue
+    const spec = ordered.find(([n]) => n === w.name)?.[1]
+    const def =
+      Array.isArray(spec) && spec[1] && typeof spec[1] === 'object'
+        ? (spec[1] as { default?: unknown }).default
+        : undefined
+    if (def !== undefined) values.set(w.name, def)
+    else if (w.kind === 'COMBO') values.set(w.name, (w.options ?? [])[0] ?? '')
+    else if (w.kind === 'BOOLEAN') values.set(w.name, false)
+    else if (w.kind === 'INT' || w.kind === 'FLOAT') values.set(w.name, 0)
+    else if (w.kind === 'STRING') values.set(w.name, '')
+  }
   return { values, indexToName }
 }
 

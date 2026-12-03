@@ -77,7 +77,7 @@ export function buildMockObjectInfo(opts: MockObjectInfoOptions = {}): Record<st
     PrimitiveStringMultiline: { input: { required: winputs([['value', S]]) }, output: ['STRING'], output_name: ['STRING'] },
     PrimitiveBoolean: { input: { required: winputs([['value', B]]) }, output: ['BOOLEAN'], output_name: ['BOOLEAN'] },
     PrimitiveFloat: { input: { required: winputs([['value', F]]) }, output: ['FLOAT'], output_name: ['FLOAT'] },
-    ComfySwitchNode: { input: { required: winputs([['on_false', T('*')], ['on_true', T('*')], ['switch', B]]) }, output: ['*'], output_name: ['output'] },
+    ComfySwitchNode: { input: { required: winputs([['switch', B]]), optional: winputs([['on_false', T('*')], ['on_true', T('*')]]) }, output: ['*'], output_name: ['output'] },
     ComfyMathExpression: { input: { required: winputs([['expression', S]]), optional: winputs([['values.a', ['FLOAT,INT,BOOLEAN', {}]], ['values.b', ['FLOAT,INT,BOOLEAN', {}]]]) }, output: ['FLOAT', 'INT', 'BOOLEAN'], output_name: ['FLOAT', 'INT', 'BOOLEAN'] },
     ResolutionSelector: { input: { required: winputs([['aspect_ratio', COMBO(['1:1 (Square)', '3:4 (Portrait Standard)', '4:3 (Landscape Standard)', '9:16 (Portrait Widescreen)', '16:9 (Widescreen)', '4:5 (Portrait)', '5:4 (Landscape)'])], ['megapixels', F], ['multiple', I]]) }, output: ['INT', 'INT'], output_name: ['width', 'height'] },
     ImageBatch: { input: { required: winputs([['image1', T('IMAGE')], ['image2', T('IMAGE')]]) }, output: ['IMAGE'], output_name: ['IMAGE'] },
@@ -205,7 +205,7 @@ export function buildMockObjectInfo(opts: MockObjectInfoOptions = {}): Record<st
       output: ['LATENT', 'STRING', 'MODEL'], output_name: ['av_latent', 'report', 'model'],
     },
     H3FaceStitch: {
-      input: { required: winputs([['base_images', T('IMAGE')], ['refined_crops', T('IMAGE')], ['transform', T('H3FACEXFORM')], ['masks', T('IMAGE')], ...genWidgets('w_', [1, 1, 1, 1, 1, 1, 1])]) },
+      input: { required: winputs([['base_images', T('IMAGE')], ['refined_crops', T('IMAGE')], ['transform', T('H3FACEXFORM')], ...genWidgets('w_', [1, 1, 1, 1, 1, 1, 1])]), optional: winputs([['masks', T('IMAGE')]]) },
       output: ['IMAGE', 'STRING'], output_name: ['images', 'report'],
     },
     CreateVideo: {
