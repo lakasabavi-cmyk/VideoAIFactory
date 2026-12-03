@@ -8,7 +8,6 @@ import { randomUUID } from 'node:crypto'
 import { splitBatches } from '../../src/lib/pipeline/batch'
 import { genFramesFor } from '../../src/lib/pipeline/estimate'
 import { decideHealth } from '../../src/lib/pipeline/health'
-import { buildH3Prompt } from '../../src/lib/pipeline/prompt'
 import {
   chooseBestTake,
   combinedTakeScore,
@@ -66,7 +65,7 @@ import type { VideoAppSettings } from './settings'
 import {
   DATASHEET_ANGLES,
   datasheetPrompt,
-  keyframePrompt,
+
   loadWorkflowJson,
   prepareImageGraph,
   prepareVideoGraph,
@@ -808,7 +807,15 @@ export class PipelineRunner {
         log('warn', `Agent viết prompt ${kind} frame ${shot.id} lỗi, dùng mẫu dự phòng: ${e instanceof Error ? e.message : String(e)}`)
       }
     }
-    const framePrompt = agentPrompt ?? keyframePrompt(shot, cur.params, brief, kind)
+    if (!agentPrompt) {
+      // Thử gọi Agent lần nữa; vẫn không có prompt thì dừng rõ ràng —
+      // app không tự sáng tạo prompt first/last frame thay Agent.
+      const prompts = await this.deps.agent.writeKeyframePrompts([shot], cur.script!, cur.params, brief)
+      agentPrompt = kind === 'first' ? prompts[shot.id]?.first : prompts[shot.id]?.last
+    }
+    if (!agentPrompt)
+      throw new Error(`Agent chưa viết được prompt ${kind} frame cho shot ${shot.id} — dừng để thử lại, app không tự dựng prompt thay Agent`)
+    const framePrompt = agentPrompt
     const { names: refNames, frontJpegB64 } = await this.frameReferenceNames(cur)
     cur = this.progress(cur, `Sinh ảnh ${kind === 'first' ? 'first' : 'last'} frame ${shot.id}`)
     cur = await this.healthGate(cur, 'between_shots')
@@ -884,7 +891,7 @@ export class PipelineRunner {
       cur.needsCharacter?.value
         ? 'Tạo first frame từ chân dung chính diện (Picture 1)'
         : hasUploads
-          ? 'Tạo first frame từ ảnh bạn tải lên'
+          ? 'Dùng ảnh tải lên làm tham chiếu tạo first frame đúng kịch bản'
           : 'Tự tạo first frame',
     )
     this.emit(cur)
@@ -1047,7 +1054,11 @@ export class PipelineRunner {
     cur = { ...cur, shotStates: { ...cur.shotStates, [shot.id]: st } }
     this.emit(cur)
 
-    let promptH3 = st.revisedPrompt ?? shot.promptH3 ?? buildH3Prompt(shot, cur.params)
+    // Prompt video là nội dung sáng tạo của Agent: thiếu prompt thì dừng rõ ràng,
+    // app không tự dựng prompt thay Agent.
+    const initialPrompt = st.revisedPrompt ?? shot.promptH3
+    if (!initialPrompt) throw new Error(`Shot ${shot.id} chưa có prompt H3 của Agent — dừng để Agent viết lại ở Step 2`)
+    let promptH3: string = initialPrompt
     let workingShot = shot
     const allReasons: string[] = []
     let selected: TakeRecord | null = null
@@ -1143,7 +1154,6 @@ export class PipelineRunner {
         }
       }
       promptH3 = await this.deps.agent.reviseShotPrompt(workingShot, cur.script!, cur.params, allReasons.slice(-6))
-      if (asrFailed) promptH3 = buildH3Prompt(workingShot, cur.params)
       const curSt = { ...cur.shotStates[shot.id], revisedPrompt: promptH3 }
       cur = { ...cur, shotStates: { ...cur.shotStates, [shot.id]: curSt } }
       this.emit(cur)

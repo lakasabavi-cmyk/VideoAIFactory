@@ -1,4 +1,3 @@
-import { buildH3Prompt } from '../../../src/lib/pipeline/prompt'
 import { cleanIdea, ideaIssues } from '../../../src/lib/pipeline/ideas'
 import { parseVisionScore, type VisionScore } from '../../../src/lib/pipeline/qc'
 import type {
@@ -210,7 +209,8 @@ export class GeminiAgent implements AgentProvider {
 
   async writePrompts(shots: Shot[], script: ScriptDoc, params: ProjectParams): Promise<Shot[]> {
     // Prompt video do Agent viết (app không phải AI, không tự sáng tạo nội dung).
-    // Mẫu dựng xác định buildH3Prompt chỉ là dự phòng khi Agent không trả prompt cho shot nào.
+    // Thiếu prompt shot nào thì gọi lại một lần; vẫn thiếu thì báo lỗi rõ ràng,
+    // app không tự dựng prompt thay Agent.
     const prompt = [
       'Viết prompt video MiniMax H3 (tiếng Anh) cho từng shot dưới đây, bám đúng kịch bản và sáu trường quay của shot. Viết như đạo diễn hình ảnh chỉ đạo một cảnh quay liên tục: hành động nối nhau nhân-quả, chuyển động tả theo quỹ đạo, máy quay và ánh sáng theo đúng thông số của shot.',
       'Quy tắc bắt buộc: nhận diện nhân vật nằm ở RefMod/tham chiếu nên prompt chỉ gọi "<Subject 1>", TUYỆT ĐỐI không tả mặt/tóc/nốt ruồi; chỉ ghi trang phục mới của cảnh nếu có. Mỗi shot đúng một chuyển động máy theo cameraMovements. Shot có thoại: giữ nguyên văn câu thoại trong ngoặc kép, một người nói, thấy rõ miệng. Shot CONTINUE: hành động nối tiếp liền mạch từ shot trước, không reset tư thế.',
@@ -219,16 +219,20 @@ export class GeminiAgent implements AgentProvider {
       `Các shot: ${JSON.stringify(shots)}`,
       'Trả về DUY NHẤT JSON: {"<shotId>":"prompt H3 tiếng Anh"}',
     ].join('\n\n')
-    try {
-      const r = await this.call(prompt, false)
-      const map = extractJson<Record<string, string>>(r.text)
-      return shots.map((s) => ({
-        ...s,
-        promptH3: map[s.id]?.trim() ? map[s.id] : buildH3Prompt(s, params),
-      }))
-    } catch {
-      return shots.map((s) => ({ ...s, promptH3: buildH3Prompt(s, params) }))
+    let lastErr: Error | null = null
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const r = await this.call(prompt, false)
+        const map = extractJson<Record<string, string>>(r.text)
+        const missing = shots.filter((s) => !map[s.id]?.trim())
+        if (missing.length === 0)
+          return shots.map((s) => ({ ...s, promptH3: map[s.id] }))
+        lastErr = new Error(`Agent thiếu prompt cho shot: ${missing.map((s) => s.id).join(', ')}`)
+      } catch (e) {
+        lastErr = e instanceof Error ? e : new Error(String(e))
+      }
     }
+    throw new Error(`Agent chưa viết được prompt video H3 (${lastErr?.message ?? ''}). Thử lại sau ít phút.`)
   }
 
   /** Gọi Gemini đa phương thức (text + ảnh/audio inline base64). */
