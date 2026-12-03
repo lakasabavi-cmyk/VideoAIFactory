@@ -112,12 +112,14 @@ export default function App() {
               }}
               selectedStep={selectedStep}
               onSelectStep={setSelectedStep}
+              flowActive={flow.loading || flow.ideas.length > 0 || flow.ownIdea.trim().length > 0}
             />
             <IdeaPage
               onSuggestStart={(params) => {
-                // Bấm AI gợi ý là xóa nội dung lượt chạy trước ở cột phải ngay.
+                // Bấm AI gợi ý: xóa nội dung cột phải + xóa hẳn mọi task cũ, lượt mới sạch.
                 setFlow({ ideas: [], ownIdea: '', params, loading: true })
                 setProjectId(null)
+                void api.deleteAllProjects().catch(() => undefined)
               }}
               onIdeas={(ideas, params) => {
                 setFlow({ ideas, ownIdea: '', params, loading: false })

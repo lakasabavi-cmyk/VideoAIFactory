@@ -219,6 +219,18 @@ function registerIpc() {
   })
 
   ipcMain.handle('project:list', () => listProjects())
+  ipcMain.handle('project:delete-all', () => {
+    // Bấm AI gợi ý ý tưởng: xóa hẳn mọi task cũ, bắt đầu lượt mới sạch.
+    if (currentState) {
+      getRunner().stop(currentState)
+      currentState = null
+    }
+    for (const st of listProjects()) {
+      fs.rmSync(projectDir(st.projectId), { recursive: true, force: true })
+    }
+    return listProjects()
+  })
+
   ipcMain.handle('project:delete', (_e, projectId: string) => {
     if (currentState?.projectId === projectId) {
       getRunner().stop(currentState)

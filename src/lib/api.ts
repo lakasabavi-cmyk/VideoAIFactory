@@ -39,6 +39,7 @@ export interface VideoApi {
   setMode(projectId: string, mode: 'manual' | 'auto'): Promise<ProjectState | null>
   listProjects(): Promise<ProjectState[]>
   deleteProject(projectId: string): Promise<ProjectState[]>
+  deleteAllProjects(): Promise<ProjectState[]>
   getProject(projectId: string): Promise<ProjectState | null>
   openProjectFolder(projectId: string): Promise<void>
   openProjectFile(projectId: string, relFile: string): Promise<void>

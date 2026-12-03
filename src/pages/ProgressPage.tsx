@@ -202,12 +202,14 @@ export function ProgressPage({
   onNewTask,
   selectedStep,
   onSelectStep,
+  flowActive,
 }: {
   projectId: string | null
   onSelectProject: (id: string | null) => void
   onNewTask: () => void
   selectedStep: string | null
   onSelectStep: (step: string) => void
+  flowActive: boolean
 }) {
   const [projects, setProjects] = useState<ProjectState[]>([])
   const [state, setState] = useState<ProjectState | null>(null)
@@ -220,6 +222,7 @@ export function ProgressPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gateStep])
   const clearedRef = useRef(false)
+  const autoSelectedRef = useRef(false)
 
   async function clearTask(id: string) {
     const list = await api.deleteProject(id)
@@ -234,15 +237,24 @@ export function ProgressPage({
   const [nowTick, setNowTick] = useState(Date.now())
 
   useEffect(() => {
+    if (flowActive) {
+      // Lượt mới bắt đầu: clear task cũ ở cột trái, không hiện step của lượt trước.
+      clearedRef.current = true
+      setState(null)
+    }
+  }, [flowActive])
+
+  useEffect(() => {
     const load = () =>
       api.listProjects().then((list) => {
         setProjects(list)
         if (projectId) {
           const found = list.find((p) => p.projectId === projectId)
           if (found) setState(found)
-        } else if (!clearedRef.current) {
-          // Mở app: cột phải hiện lượt chạy gần nhất.
+        } else if (!clearedRef.current && !autoSelectedRef.current) {
+          // Mở app: cột phải hiện lượt chạy gần nhất (chỉ tự chọn một lần lúc mở).
           if (list[0]) {
+            autoSelectedRef.current = true
             setState(list[0])
             onSelectProject(list[0].projectId)
           }
@@ -370,7 +382,7 @@ export function ProgressPage({
               {gpu && ` · GPU ${gpu.tempC}°C · ${gpu.utilPercent}%`}
             </div>
             <div className="mt-3 space-y-1.5">
-              {STEP_TASKS.map((step) => {
+              {STEP_TASKS.filter((step) => stepTaskStatus(state, step) !== 'pending').map((step) => {
                 const st = stepTaskStatus(state, step)
                 const selected = (selectedStep ?? currentStepTask(state)) === step
                 const summary = stepSummary(state, step)

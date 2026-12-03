@@ -150,6 +150,14 @@ export const STEP_TASKS = ['step1', 'step2', 'step3', 'step4', 'step5', 'step6',
 export type StepTaskId = (typeof STEP_TASKS)[number]
 
 export function stepTaskStatus(state: ProjectState, step: StepTaskId): 'done' | 'current' | 'pending' {
+  // Đang chờ duyệt: step vừa xong là step hiện tại, các step sau chưa xuất hiện.
+  if (state.runStatus === 'waiting' && state.gateStep) {
+    const gateIdx = STEP_TASKS.indexOf(state.gateStep as StepTaskId)
+    const idx = STEP_TASKS.indexOf(step)
+    if (idx < gateIdx) return 'done'
+    if (idx === gateIdx) return 'current'
+    return 'pending'
+  }
   const stage = currentPipelineStage(state)
   const shotsDone = Object.values(state.shotStates).filter(
     (s) => s.status === 'done' || s.status === 'warning'
