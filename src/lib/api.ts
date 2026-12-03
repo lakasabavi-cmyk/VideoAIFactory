@@ -33,7 +33,7 @@ export interface VideoApi {
   suggestIdeas(params: ProjectParams): Promise<IdeaSuggestion[]>
   uploadReference(name: string, base64: string, role: ReferenceImage['role']): Promise<ReferenceImage>
   listRefmods(): Promise<string[]>
-  approveAndRun(params: ProjectParams, ideaText: string, source: 'agent' | 'user', grounded?: boolean, mode?: 'manual' | 'auto'): Promise<ProjectState>
+  approveAndRun(params: ProjectParams, ideaText: string, source: 'agent' | 'user', grounded?: boolean, mode?: 'manual' | 'auto', ideas?: IdeaSuggestion[], chosenIdeaIndex?: number, step1?: { startedAt: string; finishedAt: string; tool?: string }): Promise<ProjectState>
   approveStage(projectId: string): Promise<ProjectState | null>
   redoStage(projectId: string, step: string): Promise<ProjectState | null>
   setMode(projectId: string, mode: 'manual' | 'auto'): Promise<ProjectState | null>

@@ -12,13 +12,23 @@ import {
 } from '../lib/pipeline/state'
 
 const STEP_LABELS: Record<StepTaskId, string> = {
-  step1: 'Step 1 · Kịch bản',
-  step2: 'Step 2 · Prompt & shot quay',
-  step3: 'Step 3 · Ảnh first/last + dataset',
-  step4: 'Step 4 · LoRA RefMod',
-  step5: 'Step 5 · Render shot',
-  step6: 'Step 6 · Nối shot',
-  final: 'Final · Ghép video',
+  step1: 'Step 1. AI gợi ý',
+  step2: 'Step 2. Viết kịch bản',
+  step3: 'Step 3. Chuyển thể kịch bản',
+  step4: 'Step 4. Tạo ảnh nhân vật',
+  step5: 'Step 5. LoRA RefMod',
+  step6: 'Step 6. Render shot',
+  final: 'Final. Ghép video',
+}
+
+/** Step chạy GPU: chỉ các step này mới hiện thông tin GPU. */
+const GPU_STEPS: StepTaskId[] = ['step4', 'step5', 'step6']
+
+function formatElapsed(ms: number): string {
+  const sec = Math.max(0, Math.floor(ms / 1000))
+  const m = Math.floor(sec / 60)
+  const r = sec % 60
+  return m > 0 ? `${m}p ${String(r).padStart(2, '0')}s` : `${r}s`
 }
 
 function stepSummary(state: ProjectState, step: StepTaskId): string {
@@ -27,26 +37,23 @@ function stepSummary(state: ProjectState, step: StepTaskId): string {
   ).length
   switch (step) {
     case 'step1':
+      return state.ideas?.length ? `${state.ideas.length} ý tưởng` : ''
+    case 'step2':
       return state.script
         ? `${state.script.title} · khả thi ${state.script.feasibility.score}/16`
         : ''
-    case 'step2':
+    case 'step3':
       return state.shots.length > 0 ? `${state.shots.length} shot · ${state.batches.length} batch` : ''
-    case 'step3': {
+    case 'step4': {
       const ds = state.datasheet?.length ?? 0
       const kf = Object.keys(state.keyframes ?? {}).length
       if (state.needsCharacter && !state.needsCharacter.value) return kf > 0 ? `${kf} ảnh frame · không cần dataset` : ''
       return ds > 0 || kf > 0 ? `dataset ${ds}/6 · ${kf} ảnh frame` : ''
     }
-    case 'step4':
-      return state.refmodStep?.message ?? ''
     case 'step5':
+      return state.refmodStep?.message ?? ''
+    case 'step6':
       return state.shots.length > 0 ? `${shotsDone}/${state.shots.length} shot xong` : ''
-    case 'step6': {
-      const cont = state.shots.filter((s) => s.join === 'CONTINUE').length
-      const fresh = state.shots.filter((s) => s.join === 'NEW_ANGLE').length
-      return state.shots.length > 0 ? `${cont} nối tiếp · ${fresh} cảnh mới` : ''
-    }
     case 'final':
       return state.qcReport ? `${state.qcReport.totalFrames} frame · ${state.qcReport.durationSec}s` : ''
   }
@@ -89,96 +96,24 @@ function statusColor(s: ProjectState): string {
   }
 }
 
-/** Cụm điều khiển Play / Pause / Stop: icon + trạng thái hiện rõ bằng màu và nút đang kích hoạt. */
-function TransportControls({ state }: { state: ProjectState }) {
-  const running = state.runStatus === 'running'
-  const paused = state.runStatus === 'paused'
-  const done = state.runStatus === 'done'
-  const canPlay = paused || state.runStatus === 'stopped' || state.runStatus === 'error'
-  const canPause = running
-  const canStop = running || paused
-
-  const pill = running
-    ? 'border-emerald-700 bg-emerald-950/60 text-emerald-300'
-    : paused
-      ? 'border-amber-700 bg-amber-950/60 text-amber-300'
-      : done
-        ? 'border-emerald-800 bg-emerald-950/40 text-emerald-400'
-        : state.runStatus === 'error'
-          ? 'border-red-800 bg-red-950/60 text-red-300'
-          : 'border-slate-700 bg-slate-900 text-slate-300'
-  const dot = running
-    ? 'bg-emerald-400 animate-pulse'
-    : paused
-      ? 'bg-amber-400'
-      : done
-        ? 'bg-emerald-500'
-        : state.runStatus === 'error'
-          ? 'bg-red-500'
-          : 'bg-slate-500'
-
-  const btnBase =
-    'flex h-9 w-11 items-center justify-center rounded-lg border transition-colors disabled:cursor-not-allowed disabled:opacity-30'
-  return (
-    <div className="mt-3 flex items-center gap-2">
-      <span className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${pill}`}>
-        <span className={`h-2 w-2 rounded-full ${dot}`} />
-        {statusLabel(state)}
-      </span>
-      <div className="flex items-center gap-1.5">
-        <button
-          title={t('Chạy tiếp')}
-          aria-label={t('Chạy tiếp')}
-          disabled={!canPlay}
-          onClick={() => api.resume(state.projectId)}
-          className={`${btnBase} ${
-            canPlay
-              ? 'border-emerald-600 bg-emerald-600 text-white shadow-[0_0_10px_rgba(16,185,129,0.45)] hover:bg-emerald-500'
-              : running
-                ? 'border-emerald-800 bg-emerald-950/50 text-emerald-500'
-                : 'border-slate-700 bg-slate-800 text-slate-400'
-          }`}
-        >
-          <svg viewBox="0 0 24 24" className="h-4 w-4" fill="currentColor" aria-hidden="true">
-            <path d="M8 5.5v13l11-6.5z" />
-          </svg>
-        </button>
-        <button
-          title={t('Tạm dừng')}
-          aria-label={t('Tạm dừng')}
-          disabled={!canPause}
-          onClick={() => api.pause(state.projectId)}
-          className={`${btnBase} ${
-            paused
-              ? 'border-amber-500 bg-amber-500 text-white shadow-[0_0_10px_rgba(245,158,11,0.45)]'
-              : canPause
-                ? 'border-amber-700 bg-amber-900/50 text-amber-300 hover:bg-amber-800/60'
-                : 'border-slate-700 bg-slate-800 text-slate-400'
-          }`}
-        >
-          <svg viewBox="0 0 24 24" className="h-4 w-4" fill="currentColor" aria-hidden="true">
-            <rect x="6" y="5" width="4" height="14" rx="1" />
-            <rect x="14" y="5" width="4" height="14" rx="1" />
-          </svg>
-        </button>
-        <button
-          title={t('Dừng ngay')}
-          aria-label={t('Dừng ngay')}
-          disabled={!canStop}
-          onClick={() => api.stopNow(state.projectId)}
-          className={`${btnBase} ${
-            canStop
-              ? 'border-red-800 bg-red-950/60 text-red-300 hover:bg-red-900/60'
-              : 'border-slate-700 bg-slate-800 text-slate-400'
-          }`}
-        >
-          <svg viewBox="0 0 24 24" className="h-4 w-4" fill="currentColor" aria-hidden="true">
-            <rect x="6" y="6" width="12" height="12" rx="1.5" />
-          </svg>
-        </button>
-      </div>
-    </div>
-  )
+function stepPercent(state: ProjectState, step: StepTaskId, now: number): number {
+  const timing = state.stepTimings?.[step]
+  if (timing?.finishedAt && !timing.error) return 100
+  if (step === 'step4') {
+    const ds = state.datasheet?.length ?? 0
+    const kf = Object.keys(state.keyframes ?? {}).length
+    const total = (state.needsCharacter && !state.needsCharacter.value ? 0 : 6) + state.shots.length * 2
+    if (total > 0) return Math.min(99, Math.round(((ds + kf) / total) * 100))
+  }
+  if (step === 'step6' && state.shots.length > 0) {
+    const done = Object.values(state.shotStates).filter((x) => x.status === 'done' || x.status === 'warning').length
+    return Math.min(99, Math.round((done / state.shots.length) * 100))
+  }
+  if (timing) {
+    const elapsedSec = (now - Date.parse(timing.startedAt)) / 1000
+    return Math.min(90, Math.max(1, Math.floor((elapsedSec / 45) * 90)))
+  }
+  return 0
 }
 
 function shotChipCls(status?: string): string {
@@ -202,18 +137,27 @@ export function ProgressPage({
   onNewTask,
   selectedStep,
   onSelectStep,
-  flowActive,
+  flow,
 }: {
   projectId: string | null
   onSelectProject: (id: string | null) => void
   onNewTask: () => void
   selectedStep: string | null
   onSelectStep: (step: string) => void
-  flowActive: boolean
+  flow: {
+    ideas: { id: string }[]
+    ownIdea: string
+    loading: boolean
+    startedAt?: string
+    finishedAt?: string
+    error?: string
+    tool?: string
+  }
 }) {
+  const flowActive = flow.loading || flow.ideas.length > 0 || flow.ownIdea.trim().length > 0 || !!flow.error
   const [projects, setProjects] = useState<ProjectState[]>([])
   const [state, setState] = useState<ProjectState | null>(null)
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
+  const [confirmClearAll, setConfirmClearAll] = useState(false)
 
   // Chế độ thủ công: step vừa xong chờ duyệt thì tự mở đúng mục kết quả của step đó.
   const gateStep = state?.runStatus === 'waiting' ? state.gateStep : undefined
@@ -224,14 +168,13 @@ export function ProgressPage({
   const clearedRef = useRef(false)
   const autoSelectedRef = useRef(false)
 
-  async function clearTask(id: string) {
-    const list = await api.deleteProject(id)
+  async function clearAllTasks() {
+    const list = await api.deleteAllProjects()
     setProjects(list)
-    setConfirmDeleteId(null)
-    if (state?.projectId === id) {
-      setState(list[0] ?? null)
-      onSelectProject(list[0]?.projectId ?? null)
-    }
+    setConfirmClearAll(false)
+    clearedRef.current = true
+    setState(null)
+    onNewTask()
   }
   const [gpu, setGpu] = useState<{ tempC: number; utilPercent: number } | null>(null)
   const [nowTick, setNowTick] = useState(Date.now())
@@ -276,7 +219,7 @@ export function ProgressPage({
     const timer = setInterval(() => {
       api.gpuStats().then(setGpu).catch(() => setGpu(null))
       setNowTick(Date.now())
-    }, 3000)
+    }, 1000)
     return () => {
       off()
       clearInterval(timer)
@@ -291,16 +234,41 @@ export function ProgressPage({
     <section className={`${panelCls} w-60 shrink-0`}>
       <div className={panelHeadCls}>
         <h2 className={panelTitleCls}>{t('Danh sách Task')}</h2>
-        <button
-          onClick={() => {
-            clearedRef.current = true
-            setState(null)
-            onNewTask()
-          }}
-          className="shrink-0 rounded-md border border-indigo-700 bg-indigo-900/40 px-2 py-1 text-[11px] text-indigo-200 hover:bg-indigo-900/70"
-        >
-          {t('Task mới')}
-        </button>
+        <div className="flex shrink-0 gap-1.5">
+          <button
+            onClick={() => {
+              clearedRef.current = true
+              setState(null)
+              onNewTask()
+            }}
+            className="rounded-md border border-indigo-700 bg-indigo-900/40 px-2 py-1 text-[11px] text-indigo-200 hover:bg-indigo-900/70"
+          >
+            {t('Task mới')}
+          </button>
+          {confirmClearAll ? (
+            <>
+              <button
+                onClick={() => void clearAllTasks()}
+                className="rounded-md bg-red-900/70 px-2 py-1 text-[11px] text-red-100 hover:bg-red-800/80"
+              >
+                {t('Xóa hẳn')}
+              </button>
+              <button
+                onClick={() => setConfirmClearAll(false)}
+                className="rounded-md border border-slate-700 px-2 py-1 text-[11px] text-slate-300 hover:bg-slate-800"
+              >
+                {t('Hủy')}
+              </button>
+            </>
+          ) : (
+            <button
+              onClick={() => setConfirmClearAll(true)}
+              className="rounded-md border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] text-slate-300 hover:bg-red-900/60 hover:text-red-200"
+            >
+              {t('Clear task')}
+            </button>
+          )}
+        </div>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto">
         {projects.length === 0 && (
@@ -322,49 +290,31 @@ export function ProgressPage({
                 <span className="truncate text-xs font-medium">{p.script?.title ?? p.idea.text.slice(0, 48)}</span>
                 <span className={`shrink-0 text-[11px] font-medium ${statusColor(p)}`}>{statusLabel(p)}</span>
               </div>
-              <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-slate-500">
-                <span>
-                  {progressPercent(p)}% · {p.params.durationSec}s · {p.params.audioMode === 'thoai' ? t('Video có thoại') : t('Video câm')}
-                </span>
-                {confirmDeleteId === p.projectId ? (
-                  <span className="flex shrink-0 gap-1">
-                    <span
-                      role="button"
-                      className="rounded bg-red-900/60 px-1.5 py-0.5 text-red-200 hover:bg-red-800/70"
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        void clearTask(p.projectId)
-                      }}
-                    >
-                      {t('Xóa hẳn')}
-                    </span>
-                    <span
-                      role="button"
-                      className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-300 hover:bg-slate-700"
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        setConfirmDeleteId(null)
-                      }}
-                    >
-                      {t('Hủy')}
-                    </span>
-                  </span>
-                ) : (
-                  <span
-                    role="button"
-                    className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 text-slate-400 hover:bg-red-900/60 hover:text-red-200"
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      setConfirmDeleteId(p.projectId)
-                    }}
-                  >
-                    {t('Clear task')}
-                  </span>
-                )}
+              <div className="mt-1 text-[11px] text-slate-500">
+                {progressPercent(p)}% · {p.params.durationSec}s · {p.params.audioMode === 'thoai' ? t('Video có thoại') : t('Video câm')}
               </div>
             </button>
           )
         })}
+
+        {!state && flowActive && flow.startedAt && (
+          <div className="px-3 py-3">
+            <div className="rounded-lg border border-indigo-800 bg-indigo-950/30 px-2.5 py-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold text-slate-200">{t(STEP_LABELS.step1)}</span>
+                <span className={`shrink-0 text-[10px] font-medium ${flow.error ? 'text-red-400' : flow.loading ? 'text-indigo-300' : 'text-emerald-400'}`}>
+                  {flow.error ? t('Lỗi') : flow.loading ? t('Đang chạy') : t('Hoàn thành')}
+                </span>
+              </div>
+              <div className="mt-0.5 text-[11px] text-slate-400">
+                {flow.error ? 0 : flow.loading ? Math.min(90, Math.max(1, Math.floor((((nowTick - Date.parse(flow.startedAt)) / 1000) / 45) * 90))) : 100}% ·{' '}
+                {formatElapsed((flow.finishedAt ? Date.parse(flow.finishedAt) : nowTick) - Date.parse(flow.startedAt))}
+                {flow.tool ? ` · ${flow.tool}` : ''}
+              </div>
+              {flow.error && <div className="mt-0.5 text-[11px] leading-snug text-red-300">{flow.error}</div>}
+            </div>
+          </div>
+        )}
 
         {state && (
           <div className="px-3 py-3">
@@ -379,13 +329,18 @@ export function ProgressPage({
               {progressPercent(state)}% · {t(STEP_LABELS[currentStepTask(state)])}
               {(state.stage === 'render' || state.stage === 'stitch' || state.stage === 'done') &&
                 ` · Batch ${Math.min(state.currentBatchIndex + 1, Math.max(1, state.batches.length))}/${state.batches.length}`}
-              {gpu && ` · GPU ${gpu.tempC}°C · ${gpu.utilPercent}%`}
             </div>
             <div className="mt-3 space-y-1.5">
               {STEP_TASKS.filter((step) => stepTaskStatus(state, step) !== 'pending').map((step) => {
                 const st = stepTaskStatus(state, step)
                 const selected = (selectedStep ?? currentStepTask(state)) === step
                 const summary = stepSummary(state, step)
+                const timing = state.stepTimings?.[step]
+                const failed = !!timing?.error
+                const waitingHere = state.runStatus === 'waiting' && state.gateStep === step
+                const elapsedMs = timing
+                  ? (timing.finishedAt ? Date.parse(timing.finishedAt) : nowTick) - Date.parse(timing.startedAt)
+                  : 0
                 return (
                   <button
                     key={step}
@@ -393,58 +348,36 @@ export function ProgressPage({
                     className={`block w-full rounded-lg border px-2.5 py-2 text-left ${
                       selected
                         ? 'border-indigo-500 bg-indigo-950/60'
-                        : st === 'done'
-                          ? 'border-emerald-900 bg-emerald-950/30 hover:bg-emerald-950/50'
-                          : st === 'current'
-                            ? 'border-indigo-800 bg-indigo-950/30 hover:bg-indigo-950/50'
-                            : 'border-slate-800 bg-slate-900/60 hover:bg-slate-900'
+                        : failed
+                          ? 'border-red-900 bg-red-950/30 hover:bg-red-950/50'
+                          : st === 'done'
+                            ? 'border-emerald-900 bg-emerald-950/30 hover:bg-emerald-950/50'
+                            : 'border-indigo-800 bg-indigo-950/30 hover:bg-indigo-950/50'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className={`text-[11px] font-semibold ${st === 'pending' ? 'text-slate-500' : 'text-slate-200'}`}>
-                        {t(STEP_LABELS[step])}
-                      </span>
+                      <span className="text-[11px] font-semibold text-slate-200">{t(STEP_LABELS[step])}</span>
                       <span
                         className={`shrink-0 text-[10px] font-medium ${
-                          st === 'done' ? 'text-emerald-400' : st === 'current' ? 'text-indigo-300' : 'text-slate-500'
+                          failed ? 'text-red-400' : st === 'done' || waitingHere ? 'text-emerald-400' : 'text-indigo-300'
                         }`}
                       >
-                        {st === 'done' ? t('Hoàn thành') : st === 'current' ? t('Đang chạy') : t('Chưa chạy')}
+                        {failed ? t('Lỗi') : st === 'done' || waitingHere ? t('Hoàn thành') : t('Đang chạy')}
                       </span>
                     </div>
+                    <div className="mt-0.5 text-[11px] text-slate-400">
+                      {stepPercent(state, step, nowTick)}% · {formatElapsed(elapsedMs)}
+                      {timing?.tool ? ` · ${timing.tool}` : ''}
+                      {GPU_STEPS.includes(step) && st === 'current' && gpu ? ` · GPU ${gpu.tempC}°C · ${gpu.utilPercent}%` : ''}
+                    </div>
                     {summary && <div className="mt-0.5 truncate text-[11px] text-slate-400">{summary}</div>}
-                    {st === 'current' && state.stageProgress && (
+                    {failed && <div className="mt-0.5 text-[11px] leading-snug text-red-300">{timing.error}</div>}
+                    {st === 'current' && !failed && state.stageProgress && (
                       <div className="mt-0.5 truncate text-[11px] text-indigo-300">{state.stageProgress}</div>
                     )}
                   </button>
                 )
               })}
-            </div>
-            {state.stageProgress && state.runStatus === 'running' && (
-              <div className="mt-1 text-xs text-indigo-300">{state.stageProgress}</div>
-            )}
-            {state.runStatus === 'waiting' && state.gateStep && (
-              <div className="mt-2 rounded-lg border border-amber-800 bg-amber-950/50 p-2">
-                <div className="text-xs text-amber-200">
-                  {t('Step xong rồi. Xem kết quả và bấm nút của step ở cột phải.')}
-                </div>
-              </div>
-            )}
-            <div className="mt-2 flex items-center gap-2 text-[11px] text-slate-400">
-              <span>{t('Chế độ')}:</span>
-              {(['manual', 'auto'] as const).map((m) => (
-                <button
-                  key={m}
-                  onClick={() => void api.setMode(state.projectId, m)}
-                  className={`rounded-md px-2 py-0.5 ${
-                    (state.mode ?? 'manual') === m
-                      ? 'bg-indigo-600 text-white'
-                      : 'border border-slate-700 text-slate-300 hover:bg-slate-800'
-                  }`}
-                >
-                  {m === 'manual' ? t('Thủ công') : t('Tự động')}
-                </button>
-              ))}
             </div>
             {resting && (
               <div className="mt-2 rounded-lg border border-sky-800 bg-sky-950/50 p-2 text-xs text-sky-200">
@@ -456,11 +389,9 @@ export function ProgressPage({
                 </div>
               </div>
             )}
-            {state.pauseReason && !resting && <div className="mt-2 text-xs text-amber-400">{state.pauseReason}</div>}
-            <TransportControls state={state} />
-            <div className="mt-2">
-              <button onClick={() => api.openProjectFolder(state.projectId)} className="rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-300 hover:bg-slate-700">{t('Mở thư mục project')}</button>
-            </div>
+            {state.runStatus === 'paused' && state.pauseReason && !resting && (
+              <div className="mt-2 text-xs text-amber-400">{state.pauseReason}</div>
+            )}
 
             {(state.stage === 'render' || state.stage === 'stitch' || state.stage === 'done') &&
               state.batches.map((b, bi) => (

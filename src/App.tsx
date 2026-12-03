@@ -24,6 +24,10 @@ export default function App() {
     ownIdea: string
     params: ProjectParams | null
     loading: boolean
+    startedAt?: string
+    finishedAt?: string
+    error?: string
+    tool?: string
   }>({ ideas: [], ownIdea: '', params: null, loading: false })
 
   useEffect(() => {
@@ -31,7 +35,7 @@ export default function App() {
       .getSettings()
       .then((s) => {
         setLang(s.language)
-        setAgentLabel(s.agent.providerId === 'gemini' ? s.agent.model : 'Agent mẫu')
+        setAgentLabel(s.agent.providerId === 'meta' ? `Meta · ${s.agent.model}` : s.agent.providerId === 'stub' ? 'Agent mẫu' : `Gemini · ${s.agent.model}`)
       })
       .catch(() => undefined)
     api.appVersion().then(setVersion).catch(() => undefined)
@@ -112,21 +116,32 @@ export default function App() {
               }}
               selectedStep={selectedStep}
               onSelectStep={setSelectedStep}
-              flowActive={flow.loading || flow.ideas.length > 0 || flow.ownIdea.trim().length > 0}
+              flow={flow}
             />
             <IdeaPage
               onSuggestStart={(params) => {
                 // Bấm AI gợi ý: xóa nội dung cột phải + xóa hẳn mọi task cũ, lượt mới sạch.
-                setFlow({ ideas: [], ownIdea: '', params, loading: true })
+                setFlow({
+                  ideas: [],
+                  ownIdea: '',
+                  params,
+                  loading: true,
+                  startedAt: new Date().toISOString(),
+                  tool: agentLabel || undefined,
+                })
                 setProjectId(null)
                 void api.deleteAllProjects().catch(() => undefined)
               }}
               onIdeas={(ideas, params) => {
-                setFlow({ ideas, ownIdea: '', params, loading: false })
+                setFlow((f) => ({ ...f, ideas, ownIdea: '', params, loading: false, finishedAt: new Date().toISOString() }))
                 setProjectId(null)
               }}
+              onSuggestError={(message) => {
+                setFlow((f) => ({ ...f, loading: false, finishedAt: new Date().toISOString(), error: message }))
+              }}
               onOwnIdea={(text, params) => {
-                setFlow({ ideas: [], ownIdea: text, params, loading: false })
+                const now = new Date().toISOString()
+                setFlow({ ideas: [], ownIdea: text, params, loading: false, startedAt: now, finishedAt: now, tool: 'Ý tưởng của bạn' })
                 setProjectId(null)
               }}
             />

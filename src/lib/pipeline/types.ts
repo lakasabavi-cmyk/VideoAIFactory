@@ -235,6 +235,14 @@ export interface QcReport {
   joins: { fromShot: string; toShot: string; overlapDropped: number; similarity?: number }[]
 }
 
+export interface StepTiming {
+  startedAt: string
+  finishedAt?: string
+  percent: number
+  tool?: string
+  error?: string
+}
+
 export interface ProjectState {
   projectId: string
   createdAt: string
@@ -259,6 +267,11 @@ export interface ProjectState {
   warnings: string[]
   /** Nhãn bước đang chạy cho UI (vd "Sinh datasheet 3/6"). */
   stageProgress?: string
+  // Ý tưởng của lượt chạy (hiển thị ở cột phải suốt dây chuyền).
+  ideas?: IdeaSuggestion[]
+  chosenIdeaIndex?: number
+  // Thời gian + % + tool của từng step ở cột trái.
+  stepTimings?: Record<string, StepTiming>
   characterBrief?: CharacterBrief
   /** Step 3/4: kịch bản có người/sinh vật cần giữ nhất quán hay không. */
   needsCharacter?: { value: boolean; reason: string }

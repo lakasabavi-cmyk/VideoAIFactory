@@ -150,6 +150,8 @@ export const STEP_TASKS = ['step1', 'step2', 'step3', 'step4', 'step5', 'step6',
 export type StepTaskId = (typeof STEP_TASKS)[number]
 
 export function stepTaskStatus(state: ProjectState, step: StepTaskId): 'done' | 'current' | 'pending' {
+  // Step 1 (AI gợi ý) xong ngay khi project được tạo từ ý tưởng đã duyệt.
+  if (step === 'step1') return 'done'
   // Đang chờ duyệt: step vừa xong là step hiện tại, các step sau chưa xuất hiện.
   if (state.runStatus === 'waiting' && state.gateStep) {
     const gateIdx = STEP_TASKS.indexOf(state.gateStep as StepTaskId)
@@ -159,31 +161,22 @@ export function stepTaskStatus(state: ProjectState, step: StepTaskId): 'done' | 
     return 'pending'
   }
   const stage = currentPipelineStage(state)
-  const shotsDone = Object.values(state.shotStates).filter(
-    (s) => s.status === 'done' || s.status === 'warning'
-  ).length
-  switch (step) {
-    case 'step1':
-      return state.script ? 'done' : stage === 'script' ? 'current' : 'pending'
-    case 'step2':
-      if (state.shots.length > 0 && stage !== 'script' && stage !== 'shots') return 'done'
-      return stage === 'shots' ? 'current' : state.shots.length > 0 ? 'done' : 'pending'
-    case 'step3':
-      if (stage === 'refmod' || stage === 'render' || stage === 'stitch') return 'done'
-      return stage === 'datasheet' ? 'current' : 'pending'
-    case 'step4':
-      if (state.refmodStep) return 'done'
-      return stage === 'refmod' ? 'current' : 'pending'
-    case 'step5':
-      if (stage === 'stitch') return 'done'
-      return stage === 'render' ? 'current' : 'pending'
-    case 'step6':
-      if (stage === 'stitch') return 'done'
-      return stage === 'render' && shotsDone > 0 ? 'current' : 'pending'
-    case 'final':
-      if (state.stage === 'done') return 'done'
-      return stage === 'stitch' ? 'current' : 'pending'
+  const map: Record<PipelineStage, StepTaskId> = {
+    idea: 'step1',
+    script: 'step2',
+    shots: 'step3',
+    datasheet: 'step4',
+    refmod: 'step5',
+    render: 'step6',
+    stitch: 'final',
   }
+  const current = map[stage]
+  const ci = STEP_TASKS.indexOf(current)
+  const i = STEP_TASKS.indexOf(step)
+  if (state.stage === 'done') return 'done'
+  if (i < ci) return 'done'
+  if (i === ci) return 'current'
+  return 'pending'
 }
 
 export function currentStepTask(state: ProjectState): StepTaskId {

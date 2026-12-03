@@ -23,9 +23,12 @@ const api = {
     ideaText: string,
     source: 'agent' | 'user',
     grounded?: boolean,
-    mode?: 'manual' | 'auto'
+    mode?: 'manual' | 'auto',
+    ideas?: IdeaSuggestion[],
+    chosenIdeaIndex?: number,
+    step1?: { startedAt: string; finishedAt: string; tool?: string }
   ): Promise<ProjectState> =>
-    ipcRenderer.invoke('project:approve-run', params, ideaText, source, grounded, mode),
+    ipcRenderer.invoke('project:approve-run', params, ideaText, source, grounded, mode, ideas, chosenIdeaIndex, step1),
   approveStage: (projectId: string): Promise<ProjectState | null> =>
     ipcRenderer.invoke('project:approve-stage', projectId),
   redoStage: (projectId: string, step: string): Promise<ProjectState | null> =>

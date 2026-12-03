@@ -4,6 +4,7 @@
 // khỏe máy thực thi thật bằng gpustats tiêm vào (test thay nhiệt giả).
 import fs from 'node:fs'
 import path from 'node:path'
+import { mentionsPersonOrCreature } from '../../src/lib/pipeline/keywords'
 import { randomUUID } from 'node:crypto'
 import { splitBatches } from '../../src/lib/pipeline/batch'
 import { genFramesFor } from '../../src/lib/pipeline/estimate'
@@ -324,6 +325,7 @@ export class PipelineRunner {
   // Giai đoạn 1: kịch bản -> shot plan -> prompt -> batch
   // -------------------------------------------------------------------------
   private async stageScript(state: ProjectState): Promise<ProjectState> {
+    state = this.beginStep(state, 'step2', this.agentToolLabel())
     let cur = state
     if (cur.script) return cur
     cur = this.progress({ ...cur, stage: 'script' }, 'Viết kịch bản')
@@ -353,12 +355,13 @@ export class PipelineRunner {
             : b.dialogue,
       })),
     }
-    cur = this.progress({ ...cur, script, stage: 'shots' }, 'Step 1 xong · chờ duyệt kịch bản')
+    cur = this.progress({ ...cur, script, stage: 'shots' }, 'Step 2 xong · chờ duyệt kịch bản')
     this.emit(cur)
     return cur
   }
 
   private async stageShots(state: ProjectState): Promise<ProjectState> {
+    state = this.beginStep(state, 'step3', this.agentToolLabel())
     let cur = state
     const script = cur.script!
     if (cur.shots.length > 0 && cur.batches.length > 0 && cur.needsCharacter) return cur
@@ -429,9 +432,7 @@ export class PipelineRunner {
         ]
           .join(' ')
           .toLowerCase()
-        const PERSON_WORDS =
-          /(người|cô gái|chàng trai|thiếu nữ|quý cô|quý ông|nàng|chàng|nhân vật|diễn viên|người mẫu|ca sĩ|vũ công|vận động viên|koc|kol|mèo|chó|thú cưng|gấu|thỏ|sinh vật|woman|man\b|girl|boy|person|character|model|cat\b|dog\b|animal)/
-        if (needs.value && !cur.params.character?.trim() && !PERSON_WORDS.test(scriptText)) {
+        if (needs.value && !cur.params.character?.trim() && !mentionsPersonOrCreature(scriptText)) {
           cur = {
             ...cur,
             needsCharacter: {
@@ -478,6 +479,7 @@ export class PipelineRunner {
   }
 
   private async stageDatasheet(state: ProjectState): Promise<ProjectState> {
+    state = this.beginStep(state, 'step4', this.imageToolLabel())
     let cur = this.progress({ ...state, stage: 'datasheet' }, 'Step 3 · Tạo dataset nhân vật')
     const existing = new Map((cur.datasheet ?? []).map((d) => [d.angle, d]))
     if (DATASHEET_ANGLES.every((a) => existing.has(a) && fs.existsSync(this.abs(cur, existing.get(a)!.file)))) {
@@ -658,6 +660,7 @@ export class PipelineRunner {
   }
 
   private async stageRefmod(state: ProjectState): Promise<ProjectState> {
+    state = this.beginStep(state, 'step5', 'RefMod · ComfyUI')
     let cur = this.progress({ ...state, stage: 'refmod' }, 'Step 4 · LoRA RefMod')
     // Step 4 dùng LoRA có sẵn người dùng chọn: không trích mới.
     if (cur.params.existingRefmod) {
@@ -1269,6 +1272,7 @@ export class PipelineRunner {
   }
 
   private async stageRender(state: ProjectState): Promise<ProjectState> {
+    state = this.beginStep(state, 'step6', '10Eros · MiniMax H3')
     let cur: ProjectState = { ...state, stage: 'render' }
     this.emit(cur)
     for (let bi = 0; bi < cur.batches.length; bi++) {
@@ -1302,6 +1306,7 @@ export class PipelineRunner {
   // Giai đoạn 6: ghép frame-accurate + báo cáo QC
   // -------------------------------------------------------------------------
   private async stageStitch(state: ProjectState): Promise<ProjectState> {
+    state = this.beginStep(state, 'final', 'ffmpeg')
     let cur = this.progress({ ...state, stage: 'stitch' }, 'Ghép video')
     const order = cur.batches.flatMap((b) => b.shotIds)
     const segments: StitchSegment[] = []
@@ -1426,11 +1431,62 @@ export class PipelineRunner {
 
   // -------------------------------------------------------------------------
   /** Chế độ manual: step xong thì dừng chờ người dùng duyệt đạt mới chạy tiếp. */
-  private gate(state: ProjectState, step: string): boolean {
-    if ((state.mode ?? 'manual') !== 'manual') return false
-    if ((state.approvedSteps ?? []).includes(step)) return false
-    const waiting: ProjectState = {
+  private agentToolLabel(): string {
+    const a = this.deps.settings().agent
+    if (a.providerId === 'meta') return `Meta · ${a.model || 'muse-spark-1.3'}`
+    if (a.providerId === 'stub') return 'Agent mẫu'
+    return `Gemini · ${a.model || 'gemini-3.8-flash'}`
+  }
+
+  private imageToolLabel(): string {
+    return 'H3 Image'
+  }
+
+  private beginStep(state: ProjectState, step: string, tool: string): ProjectState {
+    const prev = state.stepTimings?.[step]
+    if (prev && !prev.finishedAt) return state
+    const next: ProjectState = {
       ...state,
+      stepTimings: {
+        ...(state.stepTimings ?? {}),
+        [step]: { startedAt: new Date().toISOString(), percent: 0, tool },
+      },
+    }
+    this.emit(next)
+    return next
+  }
+
+  private stepPercent(state: ProjectState, step: string, percent: number): ProjectState {
+    const prev = state.stepTimings?.[step]
+    if (!prev || prev.finishedAt) return state
+    const next: ProjectState = {
+      ...state,
+      stepTimings: { ...(state.stepTimings ?? {}), [step]: { ...prev, percent } },
+    }
+    this.emit(next)
+    return next
+  }
+
+  private endStep(state: ProjectState, step: string, error?: string): ProjectState {
+    const prev = state.stepTimings?.[step]
+    if (!prev) return state
+    const next: ProjectState = {
+      ...state,
+      stepTimings: {
+        ...(state.stepTimings ?? {}),
+        [step]: { ...prev, finishedAt: new Date().toISOString(), percent: error ? prev.percent : 100, error },
+      },
+    }
+    this.emit(next)
+    return next
+  }
+
+  private gate(state: ProjectState, step: string): boolean {
+    const ended = this.endStep(state, step)
+    if ((ended.mode ?? 'manual') !== 'manual') return false
+    if ((ended.approvedSteps ?? []).includes(step)) return false
+    const waiting: ProjectState = {
+      ...ended,
       runStatus: 'waiting',
       gateStep: step,
       stageProgress: `${step.toUpperCase()} xong · chờ duyệt`,
@@ -1453,7 +1509,7 @@ export class PipelineRunner {
   }
 
   async redoStage(state: ProjectState, step: string): Promise<ProjectState> {
-    const order = ['step1', 'step2', 'step3', 'step4', 'step5']
+    const order = ['step2', 'step3', 'step4', 'step5', 'step6']
     const idx = order.indexOf(step)
     const approved = (state.approvedSteps ?? []).filter((s) => order.indexOf(s) < idx)
     let next: ProjectState = { ...state, approvedSteps: approved, gateStep: undefined }
@@ -1530,20 +1586,21 @@ export class PipelineRunner {
     try {
       cur = await this.stageScript(cur)
       this.checkpoint(cur)
-      if (this.gate(cur, 'step1')) return this.current!
+      if (this.gate(cur, 'step2')) return this.current!
       cur = await this.stageShots(cur)
       this.checkpoint(cur)
-      if (this.gate(cur, 'step2')) return this.current!
+      if (this.gate(cur, 'step3')) return this.current!
       cur = await this.stageDatasheet(cur)
       this.checkpoint(cur)
-      if (this.gate(cur, 'step3')) return this.current!
+      if (this.gate(cur, 'step4')) return this.current!
       cur = await this.stageRefmod(cur)
       this.checkpoint(cur)
-      if (this.gate(cur, 'step4')) return this.current!
+      if (this.gate(cur, 'step5')) return this.current!
       cur = await this.stageRender(cur)
       this.checkpoint(cur)
-      if (this.gate(cur, 'step5')) return this.current!
+      if (this.gate(cur, 'step6')) return this.current!
       cur = await this.stageStitch(cur)
+      cur = this.endStep(cur, 'final')
       return cur
     } catch (e) {
       if (e instanceof HaltError) return this.current ?? cur
@@ -1554,7 +1611,9 @@ export class PipelineRunner {
       }
       const message = e instanceof Error ? e.message : String(e)
       log('error', `Pipeline lỗi: ${message}`)
-      const failed = { ...(this.current ?? cur), runStatus: 'error' as const, pauseReason: message }
+      let failed: ProjectState = { ...(this.current ?? cur), runStatus: 'error', pauseReason: message }
+      const runningStep = Object.entries(failed.stepTimings ?? {}).find(([, t]) => !t.finishedAt)?.[0]
+      if (runningStep) failed = this.endStep(failed, runningStep, message)
       this.emit(failed)
       return failed
     }

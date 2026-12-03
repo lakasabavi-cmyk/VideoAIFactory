@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type {
+  IdeaSuggestion,
   ProjectParams,
   ProjectState,
 } from '../../src/lib/pipeline/types'
@@ -158,7 +159,10 @@ function registerIpc() {
       ideaText: string,
       source: 'agent' | 'user',
       grounded?: boolean,
-      mode?: 'manual' | 'auto'
+      mode?: 'manual' | 'auto',
+      ideas?: IdeaSuggestion[],
+      chosenIdeaIndex?: number,
+      step1?: { startedAt: string; finishedAt: string; tool?: string }
     ) => {
       const now = new Date().toISOString()
       const projectId = newProjectId()
@@ -185,6 +189,11 @@ function registerIpc() {
         runStatus: 'running',
         mode: mode ?? 'manual',
         approvedSteps: [],
+        ideas,
+        chosenIdeaIndex,
+        stepTimings: step1
+          ? { step1: { startedAt: step1.startedAt, finishedAt: step1.finishedAt, percent: 100, tool: step1.tool } }
+          : undefined,
         shots: [],
         batches: [],
         currentBatchIndex: 0,

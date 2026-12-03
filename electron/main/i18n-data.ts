@@ -196,5 +196,13 @@ export const EN: Record<string, string> = {
   "Đưa vào dây chuyền": "Add to pipeline",
   "AI gợi ý ý tưởng": "AI idea suggestions",
   "Agent đang gợi ý ý tưởng...": "Agent is suggesting ideas...",
-  "Step xong rồi. Xem kết quả và bấm nút của step ở cột phải.": "Step finished. Check the result and use the step button on the right."
+  "Step xong rồi. Xem kết quả và bấm nút của step ở cột phải.": "Step finished. Check the result and use the step button on the right.",
+  "Step 1. AI gợi ý": "Step 1. AI suggestions",
+  "Step 2. Viết kịch bản": "Step 2. Write script",
+  "Step 3. Chuyển thể kịch bản": "Step 3. Adapt script",
+  "Step 4. Tạo ảnh nhân vật": "Step 4. Create character images",
+  "Step 5. LoRA RefMod": "Step 5. LoRA RefMod",
+  "Step 6. Render shot": "Step 6. Render shots",
+  "Final. Ghép video": "Final. Assemble video",
+  "Done": "Done"
 }

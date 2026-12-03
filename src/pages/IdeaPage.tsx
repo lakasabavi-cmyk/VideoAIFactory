@@ -14,10 +14,12 @@ import {
 export function IdeaPage({
   onSuggestStart,
   onIdeas,
+  onSuggestError,
   onOwnIdea,
 }: {
   onSuggestStart: (params: ProjectParams) => void
   onIdeas: (ideas: IdeaSuggestion[], params: ProjectParams) => void
+  onSuggestError: (message: string) => void
   onOwnIdea: (text: string, params: ProjectParams) => void
 }) {
   const [params, setParams] = useState<ProjectParams>({
@@ -59,7 +61,9 @@ export function IdeaPage({
         setParams((p) => ({ ...p, referenceImages: [...(p.referenceImages ?? []), ref] }))
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      const message = e instanceof Error ? e.message : String(e)
+      setError(message)
+      onSuggestError(message)
     } finally {
       setBusy(false)
       if (fileInputRef.current) fileInputRef.current.value = ''
@@ -101,7 +105,9 @@ export function IdeaPage({
       const list = await api.suggestIdeas(params)
       onIdeas(list, params)
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      const message = e instanceof Error ? e.message : String(e)
+      setError(message)
+      onSuggestError(message)
     } finally {
       setBusy(false)
     }

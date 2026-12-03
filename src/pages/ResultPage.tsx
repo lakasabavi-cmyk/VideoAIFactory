@@ -3,6 +3,7 @@ import { api, mediaUrl } from '../lib/api'
 import { t } from '../lib/i18n'
 import { panelCls, panelHeadCls, panelTitleCls } from '../lib/ui'
 import type { IdeaSuggestion, ProjectParams, ProjectState } from '../lib/pipeline/types'
+import { mentionsPersonOrCreature } from '../lib/pipeline/keywords'
 
 export function ResultPage({
   projectId,
@@ -12,7 +13,16 @@ export function ResultPage({
 }: {
   projectId: string | null
   selectedStep: string | null
-  flow: { ideas: IdeaSuggestion[]; ownIdea: string; params: ProjectParams | null; loading: boolean }
+  flow: {
+    ideas: IdeaSuggestion[]
+    ownIdea: string
+    params: ProjectParams | null
+    loading: boolean
+    startedAt?: string
+    finishedAt?: string
+    error?: string
+    tool?: string
+  }
   onStarted: (projectId: string) => void
 }) {
   const [state, setState] = useState<ProjectState | null>(null)
@@ -39,8 +49,9 @@ export function ResultPage({
     })
   }, [projectId])
 
+  // Cột phải tích lũy theo step: step sau ghép vào sau step trước, chỉ xóa khi chạy mới.
   if (!state) {
-    const hasFlow = flow.loading || flow.ideas.length > 0 || flow.ownIdea.trim().length > 0
+    const hasFlow = flow.loading || flow.ideas.length > 0 || flow.ownIdea.trim().length > 0 || !!flow.error
     const approveIdea = async () => {
       if (!flow.params) return
       setApproving(true)
@@ -51,7 +62,19 @@ export function ResultPage({
             ? `${picked.title}. ${picked.summary}${picked.hook ? ` Thông điệp: ${picked.hook}` : ''}`
             : ''
         if (!text) return
-        const st = await api.approveAndRun(flow.params, text, flow.ownIdea.trim() ? 'user' : 'agent', picked?.grounded, 'manual')
+        const chosenIndex = picked ? flow.ideas.findIndex((i) => i.id === picked.id) : undefined
+        const st = await api.approveAndRun(
+          flow.params,
+          text,
+          flow.ownIdea.trim() ? 'user' : 'agent',
+          picked?.grounded,
+          'manual',
+          flow.ideas.length > 0 ? flow.ideas : undefined,
+          chosenIndex !== undefined && chosenIndex >= 0 ? chosenIndex : undefined,
+          flow.startedAt && flow.finishedAt
+            ? { startedAt: flow.startedAt, finishedAt: flow.finishedAt, tool: flow.tool }
+            : undefined
+        )
         onStarted(st.projectId)
       } finally {
         setApproving(false)
@@ -69,11 +92,10 @@ export function ResultPage({
             </p>
           )}
           {hasFlow && (
-            <section id="result-idea">
-              <h3 className="font-semibold">{t('Ý tưởng')}</h3>
-              {flow.loading && (
-                <p className="mt-2 text-xs text-indigo-300">{t('Agent đang gợi ý ý tưởng...')}</p>
-              )}
+            <section id="result-step1">
+              <h3 className="font-semibold">{t('Step 1. AI gợi ý')}</h3>
+              {flow.loading && <p className="mt-2 text-xs text-indigo-300">{t('Agent đang gợi ý ý tưởng...')}</p>}
+              {flow.error && <p className="mt-2 text-xs leading-relaxed text-red-300">{flow.error}</p>}
               {flow.ideas[0]?.productNote && (
                 <p className="mt-1 text-xs leading-relaxed text-slate-300">{flow.ideas[0].productNote}</p>
               )}
@@ -119,6 +141,13 @@ export function ResultPage({
   }
 
   const report = state.qcReport
+  const hasPersonKeyword = mentionsPersonOrCreature(
+    state.shots.map((x) => `${x.action} ${x.promptH3}`).join(' ') +
+      ' ' +
+      (state.script
+        ? `${state.script.title} ${state.script.logline} ${state.script.beats.map((b) => `${b.title} ${b.action}`).join(' ')}`
+        : '')
+  )
   return (
     <section className={`${panelCls} min-w-0 flex-1`}>
       <div className={panelHeadCls}>
@@ -128,16 +157,297 @@ export function ResultPage({
         </span>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto p-3">
-        <section id="result-idea">
-          <h3 className="font-semibold">{t('Ý tưởng đã duyệt')}</h3>
-          <p className="mt-1 text-sm leading-relaxed text-slate-300">{state.idea.text}</p>
+        <section id="result-step1">
+          <h3 className="font-semibold">{t('Step 1. AI gợi ý')}</h3>
+          {state.ideas && state.ideas.length > 0 ? (
+            <>
+              {state.ideas[0]?.productNote && (
+                <p className="mt-1 text-xs leading-relaxed text-slate-300">{state.ideas[0].productNote}</p>
+              )}
+              <div className="mt-2 space-y-2">
+                {state.ideas.map((idea, i) => (
+                  <div
+                    key={idea.id}
+                    className={`rounded-lg border p-3 ${i === state.chosenIdeaIndex ? 'border-indigo-500 bg-slate-800' : 'border-slate-800 bg-slate-900/60 opacity-70'}`}
+                  >
+                    <div className="text-sm font-semibold">{idea.title}</div>
+                    <div className="text-xs text-slate-300">{idea.summary}</div>
+                    {idea.hook && (
+                      <div className="mt-1 text-[11px] text-slate-400">
+                        {t('Thông điệp')}: {idea.hook}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </>
+          ) : (
+            <p className="mt-1 text-sm leading-relaxed text-slate-300">{state.idea.text}</p>
+          )}
+          <button disabled className="mt-3 rounded-lg bg-emerald-700 px-4 py-2 text-sm font-medium text-white opacity-80">
+            {t('Done')}
+          </button>
           {state.runStatus === 'running' && !state.script && (
             <p className="mt-2 text-xs text-indigo-300">{t('Agent đang tạo kịch bản...')}</p>
           )}
+          {state.stepTimings?.step2?.error && (
+            <p className="mt-2 text-xs leading-relaxed text-red-300">{state.stepTimings.step2.error}</p>
+          )}
         </section>
 
+        {state.script && (
+          <section id="result-step2" className={`mt-4 ${selectedStep === 'step2' ? 'rounded-lg ring-1 ring-indigo-500/60 p-2 -m-2' : ''}`}>
+            <h3 className="font-semibold">
+              {t('Step 2. Viết kịch bản')}: {state.script.title}
+            </h3>
+            <div className="mt-1 space-y-0.5 text-sm leading-relaxed">
+              <p>
+                <span className="font-medium text-slate-400">{t('Thời lượng')}: </span>
+                {state.params.durationSec}s · {state.script.beats.length} {t('nhịp')}
+              </p>
+              {state.script.style && (
+                <p>
+                  <span className="font-medium text-slate-400">{t('Phong cách')}: </span>
+                  {state.script.style}
+                </p>
+              )}
+              {state.script.soundDesign && (
+                <p>
+                  <span className="font-medium text-slate-400">{t('Âm thanh')}: </span>
+                  {state.script.soundDesign}
+                </p>
+              )}
+              <p>
+                <span className="font-medium text-slate-400">{t('Câu chuyện')}: </span>
+                {state.script.logline}
+              </p>
+            </div>
+            <div className="mt-3 space-y-3">
+              {state.script.beats.map((b, i) => {
+                const start = state.script!.beats.slice(0, i).reduce((a, x) => a + (x.durationSec ?? 0), 0)
+                const end = start + (b.durationSec ?? 0)
+                const tc = (sec: number) =>
+                  `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(Math.round(sec % 60)).padStart(2, '0')}`
+                return (
+                  <div key={b.id} className="rounded-lg border border-slate-800 bg-slate-900/60 p-3 text-sm leading-relaxed">
+                    <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+                      <b>
+                        {t('Nhịp')} {String(i + 1).padStart(2, '0')}
+                      </b>
+                      {b.durationSec ? (
+                        <span className="text-xs text-slate-400">
+                          {tc(start)} – {tc(end)} ({b.durationSec}s)
+                        </span>
+                      ) : null}
+                      <span className="font-medium text-slate-200">{b.title}</span>
+                    </div>
+                    {b.camera && (
+                      <p className="mt-1.5">
+                        <span className="font-medium text-slate-400">{t('Góc máy & chuyển động')}: </span>
+                        {b.camera}
+                      </p>
+                    )}
+                    <p className="mt-1">
+                      <span className="font-medium text-slate-400">{t('Hình ảnh chi tiết')}: </span>
+                      {b.visual ?? b.action}
+                    </p>
+                    {b.audio && (
+                      <p className="mt-1">
+                        <span className="font-medium text-slate-400">{t('Âm thanh & lời bình')}: </span>
+                        {b.audio}
+                      </p>
+                    )}
+                    {b.dialogue && <div className="mt-1 text-emerald-300">“{b.dialogue.line}”</div>}
+                  </div>
+                )
+              })}
+            </div>
+            <p className="mt-2 text-xs text-slate-500">
+              {t('Khả thi')}: {state.script.feasibility.score}/16 · {state.script.feasibility.verdict}
+              {state.script.feasibility.notes.length > 0 && ` · ${state.script.feasibility.notes.join(' ')}`}
+            </p>
+            {state.runStatus === 'waiting' && state.gateStep === 'step2' && (
+              <div className="mt-3 flex gap-2">
+                <button
+                  className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500"
+                  onClick={() => void api.approveStage(state.projectId)}
+                >
+                  {t('Chuyển thể kịch bản thành prompt')}
+                </button>
+                <button
+                  className="rounded-lg border border-slate-600 px-3 py-2 text-sm text-slate-200 hover:bg-slate-800"
+                  onClick={() => void api.redoStage(state.projectId, 'step2')}
+                >
+                  {t('Chạy lại kịch bản')}
+                </button>
+              </div>
+            )}
+            {state.runStatus === 'running' && state.stage === 'shots' && (
+              <p className="mt-2 text-xs text-indigo-300">{t('Agent đang chuyển thể kịch bản...')}</p>
+            )}
+            {state.stepTimings?.step3?.error && (
+              <p className="mt-2 text-xs leading-relaxed text-red-300">{state.stepTimings.step3.error}</p>
+            )}
+          </section>
+        )}
+
+        {state.shots.length > 0 && (
+          <section id="result-step3" className={`mt-4 ${selectedStep === 'step3' || selectedStep === 'step6' ? 'rounded-lg ring-1 ring-indigo-500/60 p-2 -m-2' : ''}`}>
+            <h3 className="mb-2 font-semibold">{t('Step 3. Chuyển thể kịch bản')}</h3>
+            <div className="space-y-3">
+              {state.shots.map((shot) => {
+                const st = state.shotStates[shot.id]
+                const take = st?.takes.find((x) => x.id === st.selectedTakeId)
+                const kf = state.keyframes?.[shot.id]
+                return (
+                  <div key={shot.id} className="rounded-lg border border-slate-800 bg-slate-950/60 p-3">
+                    <div className="flex flex-wrap items-center gap-2 font-semibold">
+                      <span>
+                        {shot.id} · {shot.framesUsed} frame · {shot.join}
+                        {shot.dialogue && ` · “${shot.dialogue.line}”`}
+                      </span>
+                      {take && (
+                        <span className="text-xs font-medium text-emerald-300">
+                          {take.score}/10 · seed {take.seed}
+                        </span>
+                      )}
+                      {st?.status === 'warning' && <span className="text-xs font-medium text-amber-300">{t('Cảnh báo')}</span>}
+                    </div>
+                    <div className="mt-1 text-sm text-slate-300">{shot.action}</div>
+                    {kf?.first && (
+                      <img
+                        src={mediaUrl(state.projectId, kf.first)}
+                        alt={`${shot.id} first frame`}
+                        className="mt-2 max-h-40 rounded-md border border-slate-800 object-contain"
+                      />
+                    )}
+                    {take?.file && (
+                      <video
+                        key={take.file}
+                        controls
+                        className="mt-2 max-h-56 w-full rounded-md bg-black"
+                        src={mediaUrl(state.projectId, take.file)}
+                      />
+                    )}
+                    {(shot.camera || shot.lens || shot.lighting || shot.composition || shot.actionAxis) && (
+                      <div className="mt-2 grid grid-cols-2 gap-2 text-xs text-slate-400">
+                        {shot.camera && <div>{t('Góc máy & chuyển động')}: {shot.camera}</div>}
+                        {shot.lens && <div>{t('Ống kính')}: {shot.lens}</div>}
+                        {shot.lighting && <div>{t('Ánh sáng')}: {shot.lighting}</div>}
+                        {shot.composition && <div>{t('Bố cục')}: {shot.composition}</div>}
+                        {shot.actionAxis && <div>{t('Trục hành động')}: {shot.actionAxis}</div>}
+                      </div>
+                    )}
+                    <details className="mt-2" open>
+                      <summary className="cursor-pointer text-xs text-indigo-300">{t('Prompt từng shot')}</summary>
+                      <pre className="mt-2 whitespace-pre-wrap rounded bg-slate-900 p-3 text-xs">{st?.revisedPrompt ?? shot.promptH3}</pre>
+                    </details>
+                  </div>
+                )
+              })}
+            </div>
+            {state.runStatus === 'waiting' && state.gateStep === 'step3' && (
+              <div className="mt-3 flex gap-2">
+                <button
+                  className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500"
+                  onClick={() => void api.approveStage(state.projectId)}
+                >
+                  {hasPersonKeyword ? t('Tạo ảnh nhân vật') : t('Tạo ảnh first frame')}
+                </button>
+                <button
+                  className="rounded-lg border border-slate-600 px-3 py-2 text-sm text-slate-200 hover:bg-slate-800"
+                  onClick={() => void api.redoStage(state.projectId, 'step3')}
+                >
+                  {t('Chạy lại chuyển thể')}
+                </button>
+              </div>
+            )}
+            {state.runStatus === 'running' && state.stage === 'datasheet' && (
+              <p className="mt-2 text-xs text-indigo-300">{t('Đang tạo ảnh nhân vật...')}</p>
+            )}
+            {state.stepTimings?.step4?.error && (
+              <p className="mt-2 text-xs leading-relaxed text-red-300">{state.stepTimings.step4.error}</p>
+            )}
+          </section>
+        )}
+
+        {((state.datasheet && state.datasheet.length > 0) || (state.keyframes && Object.keys(state.keyframes).length > 0)) && (
+          <section id="result-step4" className={`mt-4 ${selectedStep === 'step4' ? 'rounded-lg ring-1 ring-indigo-500/60 p-2 -m-2' : ''}`}>
+            <h3 className="mb-2 font-semibold">{t('Step 4. Tạo ảnh nhân vật')}</h3>
+            {state.datasheet && state.datasheet.length > 0 && (
+              <>
+                <h4 className="mb-2 text-sm font-medium text-slate-300">Datasheet</h4>
+                <div className="grid grid-cols-6 gap-2">
+                  {[...state.datasheet]
+                    .sort((a, b) => (a.angle === 'front' ? -1 : b.angle === 'front' ? 1 : 0))
+                    .map((d) => (
+                      <figure key={d.angle} className={`overflow-hidden rounded-lg border ${d.angle === 'front' ? 'border-indigo-500/70' : 'border-slate-800'}`}>
+                        <img src={mediaUrl(state.projectId, d.file)} alt={d.angle} className="aspect-[3/4] w-full object-cover" />
+                        <figcaption className="px-1.5 py-1 text-[10px] text-slate-400">
+                          {d.angle === 'front' ? t('Chân dung chính diện · Picture 1') : d.angle} · {d.score}/10
+                        </figcaption>
+                      </figure>
+                    ))}
+                </div>
+              </>
+            )}
+            {state.keyframes && Object.keys(state.keyframes).length > 0 && (
+              <div className="mb-3 mt-3 grid grid-cols-4 gap-2">
+                {Object.entries(state.keyframes).flatMap(([shotId, kf]) =>
+                  (['first', 'last'] as const)
+                    .filter((kind) => kf[kind])
+                    .map((kind) => (
+                      <figure key={`${shotId}-${kind}`} className="overflow-hidden rounded-lg border border-slate-800">
+                        <img src={mediaUrl(state.projectId, kf[kind]!)} alt={`${shotId} ${kind}`} className="aspect-[9/16] w-full object-cover" />
+                        <figcaption className="px-1.5 py-1 text-[10px] text-slate-400">
+                          {shotId} · {kind} frame{kf.score !== undefined ? ` · ${kf.score}/10` : ''}
+                        </figcaption>
+                        {(kind === 'first' ? kf.firstPrompt : kf.lastPrompt) && (
+                          <details className="px-1.5 pb-1.5">
+                            <summary className="cursor-pointer text-[10px] text-indigo-300">{t('Prompt tạo ảnh')}</summary>
+                            <p className="mt-1 whitespace-pre-wrap text-[10px] leading-relaxed text-slate-400">
+                              {kind === 'first' ? kf.firstPrompt : kf.lastPrompt}
+                            </p>
+                          </details>
+                        )}
+                      </figure>
+                    ))
+                )}
+              </div>
+            )}
+            {state.runStatus === 'waiting' && state.gateStep === 'step4' && (
+              <div className="mt-3 rounded-lg border border-amber-800 bg-amber-950/40 p-3">
+                <p className="text-xs text-amber-200">
+                  {t('Ảnh nhân vật đã xong. Tạm dừng tại đây để kiểm tra — bước tiếp theo sẽ code sau khi bước này hoàn thiện.')}
+                </p>
+                <button
+                  className="mt-2 rounded-lg border border-slate-600 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800"
+                  onClick={() => void api.redoStage(state.projectId, 'step4')}
+                >
+                  {t('Chạy lại tạo ảnh')}
+                </button>
+              </div>
+            )}
+          </section>
+        )}
+
+        {state.refmodStep && (
+          <section
+            id="result-step5"
+            className={`mt-4 rounded-lg border p-3 ${selectedStep === 'step5' ? 'border-indigo-500 bg-indigo-950/40' : 'border-slate-800 bg-slate-950/60'}`}
+          >
+            <h3 className="font-semibold">{t('Step 5. LoRA RefMod')}</h3>
+            <p className="mt-1 text-sm text-slate-200">{state.refmodStep.message}</p>
+            {state.refmodStep.mode === 'created' && state.refmod?.identityScore !== undefined && (
+              <p className="mt-1 text-xs text-slate-400">
+                {t('Điểm nhận diện clip test')}: {state.refmod.identityScore}/10
+              </p>
+            )}
+          </section>
+        )}
+
         {state.masterFile && (
-          <section id="result-final" className={selectedStep === 'final' ? 'rounded-lg ring-1 ring-indigo-500/60 p-2 -m-2' : ''}>
+          <section id="result-final" className={`mt-4 ${selectedStep === 'final' ? 'rounded-lg ring-1 ring-indigo-500/60 p-2 -m-2' : ''}`}>
             <div className="flex items-center justify-between">
               <h3 className="font-semibold">{t('Video master')}</h3>
               <div className="flex gap-1.5">
@@ -165,17 +475,6 @@ export function ResultPage({
               <div className="mt-2 text-xs text-slate-400">
                 {report.totalFrames} frame · {report.durationSec}s
                 {report.refmodIdentityScore !== undefined && ` · RefMod ${report.refmodIdentityScore}/10`}
-              </div>
-            )}
-            {state.runStatus === 'waiting' && state.gateStep === 'step3' && (
-              <div className="mt-3 rounded-lg border border-amber-800 bg-amber-950/40 p-3">
-                <p className="text-xs text-amber-200">{t('Ảnh nhân vật đã xong. Tạm dừng tại đây để kiểm tra — bước tiếp theo sẽ code sau khi bước này hoàn thiện.')}</p>
-                <button
-                  className="mt-2 rounded-lg border border-slate-600 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800"
-                  onClick={() => void api.redoStage(state.projectId, 'step3')}
-                >
-                  {t('Chạy lại tạo ảnh')}
-                </button>
               </div>
             )}
           </section>
@@ -229,258 +528,6 @@ export function ResultPage({
                   <div key={i}>· {w}</div>
                 ))}
               </div>
-            )}
-            {state.runStatus === 'waiting' && state.gateStep === 'step3' && (
-              <div className="mt-3 rounded-lg border border-amber-800 bg-amber-950/40 p-3">
-                <p className="text-xs text-amber-200">{t('Ảnh nhân vật đã xong. Tạm dừng tại đây để kiểm tra — bước tiếp theo sẽ code sau khi bước này hoàn thiện.')}</p>
-                <button
-                  className="mt-2 rounded-lg border border-slate-600 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800"
-                  onClick={() => void api.redoStage(state.projectId, 'step3')}
-                >
-                  {t('Chạy lại tạo ảnh')}
-                </button>
-              </div>
-            )}
-          </section>
-        )}
-
-        {state.refmodStep && (
-          <section id="result-step4" className={`mt-4 rounded-lg border p-3 ${selectedStep === 'step4' ? 'border-indigo-500 bg-indigo-950/40' : 'border-slate-800 bg-slate-950/60'}`}>
-            <h3 className="font-semibold">{t('Step 4 · LoRA RefMod')}</h3>
-            <p className="mt-1 text-sm text-slate-200">{state.refmodStep.message}</p>
-            {state.refmodStep.mode === 'created' && state.refmod?.identityScore !== undefined && (
-              <p className="mt-1 text-xs text-slate-400">
-                {t('Điểm nhận diện clip test')}: {state.refmod.identityScore}/10
-              </p>
-            )}
-            {state.runStatus === 'waiting' && state.gateStep === 'step3' && (
-              <div className="mt-3 rounded-lg border border-amber-800 bg-amber-950/40 p-3">
-                <p className="text-xs text-amber-200">{t('Ảnh nhân vật đã xong. Tạm dừng tại đây để kiểm tra — bước tiếp theo sẽ code sau khi bước này hoàn thiện.')}</p>
-                <button
-                  className="mt-2 rounded-lg border border-slate-600 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800"
-                  onClick={() => void api.redoStage(state.projectId, 'step3')}
-                >
-                  {t('Chạy lại tạo ảnh')}
-                </button>
-              </div>
-            )}
-          </section>
-        )}
-
-        {((state.datasheet && state.datasheet.length > 0) || (state.keyframes && Object.keys(state.keyframes).length > 0)) && (
-          <section id="result-step3" className={`mt-4 ${selectedStep === 'step3' ? 'rounded-lg ring-1 ring-indigo-500/60 p-2 -m-2' : ''}`}>
-            <h3 className="mb-2 font-semibold">{t('Step 3 · Ảnh first/last + dataset')}</h3>
-            {state.datasheet && state.datasheet.length > 0 && (<>
-            <h4 className="mb-2 text-sm font-medium text-slate-300">Datasheet</h4>
-            <div className="grid grid-cols-6 gap-2">
-              {[...state.datasheet].sort((a, b) => (a.angle === 'front' ? -1 : b.angle === 'front' ? 1 : 0)).map((d) => (
-                <figure key={d.angle} className={`overflow-hidden rounded-lg border ${d.angle === 'front' ? 'border-indigo-500/70' : 'border-slate-800'}`}>
-                  <img src={mediaUrl(state.projectId, d.file)} alt={d.angle} className="aspect-[3/4] w-full object-cover" />
-                  <figcaption className="px-1.5 py-1 text-[10px] text-slate-400">
-                    {d.angle === 'front' ? t('Chân dung chính diện · Picture 1') : d.angle} · {d.score}/10
-                  </figcaption>
-                </figure>
-              ))}
-            </div>
-            </>)}
-            {state.keyframes && Object.keys(state.keyframes).length > 0 && (
-              <div className="mb-3 grid grid-cols-4 gap-2">
-                {Object.entries(state.keyframes).flatMap(([shotId, kf]) =>
-                  (['first', 'last'] as const)
-                    .filter((kind) => kf[kind])
-                    .map((kind) => (
-                      <figure key={`${shotId}-${kind}`} className="overflow-hidden rounded-lg border border-slate-800">
-                        <img src={mediaUrl(state.projectId, kf[kind]!)} alt={`${shotId} ${kind}`} className="aspect-[9/16] w-full object-cover" />
-                        <figcaption className="px-1.5 py-1 text-[10px] text-slate-400">
-                          {shotId} · {kind} frame{kf.score !== undefined ? ` · ${kf.score}/10` : ''}
-                        </figcaption>
-                        {(kind === 'first' ? kf.firstPrompt : kf.lastPrompt) && (
-                          <details className="px-1.5 pb-1.5">
-                            <summary className="cursor-pointer text-[10px] text-indigo-300">{t('Prompt tạo ảnh')}</summary>
-                            <p className="mt-1 whitespace-pre-wrap text-[10px] leading-relaxed text-slate-400">
-                              {kind === 'first' ? kf.firstPrompt : kf.lastPrompt}
-                            </p>
-                          </details>
-                        )}
-                      </figure>
-                    ))
-                )}
-              </div>
-            )}
-
-            {state.runStatus === 'waiting' && state.gateStep === 'step3' && (
-              <div className="mt-3 rounded-lg border border-amber-800 bg-amber-950/40 p-3">
-                <p className="text-xs text-amber-200">{t('Ảnh nhân vật đã xong. Tạm dừng tại đây để kiểm tra — bước tiếp theo sẽ code sau khi bước này hoàn thiện.')}</p>
-                <button
-                  className="mt-2 rounded-lg border border-slate-600 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800"
-                  onClick={() => void api.redoStage(state.projectId, 'step3')}
-                >
-                  {t('Chạy lại tạo ảnh')}
-                </button>
-              </div>
-            )}
-          </section>
-        )}
-
-        {state.script && (
-          <section id="result-step1" className={`mt-4 ${selectedStep === 'step1' ? 'rounded-lg ring-1 ring-indigo-500/60 p-2 -m-2' : ''}`}>
-            <h3 className="font-semibold">{t('Step 1 · Kịch bản')}: {state.script.title}</h3>
-            <div className="mt-1 space-y-0.5 text-sm leading-relaxed">
-              <p>
-                <span className="font-medium text-slate-400">{t('Thời lượng')}: </span>
-                {state.params.durationSec}s · {state.script.beats.length} {t('nhịp')}
-              </p>
-              {state.script.style && (
-                <p>
-                  <span className="font-medium text-slate-400">{t('Phong cách')}: </span>
-                  {state.script.style}
-                </p>
-              )}
-              {state.script.soundDesign && (
-                <p>
-                  <span className="font-medium text-slate-400">{t('Âm thanh')}: </span>
-                  {state.script.soundDesign}
-                </p>
-              )}
-              <p>
-                <span className="font-medium text-slate-400">{t('Câu chuyện')}: </span>
-                {state.script.logline}
-              </p>
-            </div>
-            <div className="mt-3 space-y-3">
-              {state.script.beats.map((b, i) => {
-                const start = state.script!.beats.slice(0, i).reduce((a, x) => a + (x.durationSec ?? 0), 0)
-                const end = start + (b.durationSec ?? 0)
-                const tc = (sec: number) =>
-                  `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(Math.round(sec % 60)).padStart(2, '0')}`
-                return (
-                  <div key={b.id} className="rounded-lg border border-slate-800 bg-slate-900/60 p-3 text-sm leading-relaxed">
-                    <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
-                      <b>{t('Nhịp')} {String(i + 1).padStart(2, '0')}</b>
-                      {b.durationSec ? (
-                        <span className="text-xs text-slate-400">
-                          {tc(start)} – {tc(end)} ({b.durationSec}s)
-                        </span>
-                      ) : null}
-                      <span className="font-medium text-slate-200">{b.title}</span>
-                    </div>
-                    {b.camera && (
-                      <p className="mt-1.5">
-                        <span className="font-medium text-slate-400">{t('Góc máy & chuyển động')}: </span>
-                        {b.camera}
-                      </p>
-                    )}
-                    <p className="mt-1">
-                      <span className="font-medium text-slate-400">{t('Hình ảnh chi tiết')}: </span>
-                      {b.visual ?? b.action}
-                    </p>
-                    {b.audio && (
-                      <p className="mt-1">
-                        <span className="font-medium text-slate-400">{t('Âm thanh & lời bình')}: </span>
-                        {b.audio}
-                      </p>
-                    )}
-                    {b.dialogue && <div className="mt-1 text-emerald-300">“{b.dialogue.line}”</div>}
-                  </div>
-                )
-              })}
-            </div>
-            <p className="mt-2 text-xs text-slate-500">
-              {t('Khả thi')}: {state.script.feasibility.score}/16 · {state.script.feasibility.verdict}
-              {state.script.feasibility.notes.length > 0 && ` · ${state.script.feasibility.notes.join(' ')}`}
-            </p>
-            {state.runStatus === 'waiting' && state.gateStep === 'step1' && (
-              <div className="mt-3 flex gap-2">
-                <button
-                  className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500"
-                  onClick={() => void api.approveStage(state.projectId)}
-                >
-                  {t('Chuyển thể kịch bản thành prompt')}
-                </button>
-                <button
-                  className="rounded-lg border border-slate-600 px-3 py-2 text-sm text-slate-200 hover:bg-slate-800"
-                  onClick={() => void api.redoStage(state.projectId, 'step1')}
-                >
-                  {t('Chạy lại kịch bản')}
-                </button>
-              </div>
-            )}
-            {state.runStatus === 'running' && state.stage === 'shots' && (
-              <p className="mt-2 text-xs text-indigo-300">{t('Agent đang chuyển thể kịch bản...')}</p>
-            )}
-          </section>
-        )}
-
-        {state.shots.length > 0 && (
-          <section id="result-step2" className={`mt-4 ${selectedStep === 'step2' || selectedStep === 'step5' || selectedStep === 'step6' ? 'rounded-lg ring-1 ring-indigo-500/60 p-2 -m-2' : ''}`}>
-            <h3 className="mb-2 font-semibold">{t('Step 2 · Prompt & shot quay')}</h3>
-            <div className="space-y-3">
-              {state.shots.map((shot) => {
-                const st = state.shotStates[shot.id]
-                const take = st?.takes.find((x) => x.id === st.selectedTakeId)
-                const kf = state.keyframes?.[shot.id]
-                return (
-                  <div key={shot.id} className="rounded-lg border border-slate-800 bg-slate-950/60 p-3">
-                    <div className="flex flex-wrap items-center gap-2 font-semibold">
-                      <span>
-                        {shot.id} · {shot.framesUsed} frame · {shot.join}
-                        {shot.dialogue && ` · “${shot.dialogue.line}”`}
-                      </span>
-                      {take && <span className="text-xs font-medium text-emerald-300">{take.score}/10 · seed {take.seed}</span>}
-                      {st?.status === 'warning' && <span className="text-xs font-medium text-amber-300">{t('Cảnh báo')}</span>}
-                    </div>
-                    <div className="mt-1 text-sm text-slate-300">{shot.action}</div>
-                    {kf?.first && (
-                      <img
-                        src={mediaUrl(state.projectId, kf.first)}
-                        alt={`${shot.id} first frame`}
-                        className="mt-2 max-h-40 rounded-md border border-slate-800 object-contain"
-                      />
-                    )}
-                    {take?.file && (
-                      <video
-                        key={take.file}
-                        controls
-                        className="mt-2 max-h-56 w-full rounded-md bg-black"
-                        src={mediaUrl(state.projectId, take.file)}
-                      />
-                    )}
-                    {(shot.camera || shot.lens || shot.lighting || shot.composition || shot.actionAxis) && (
-                      <div className="mt-2 grid grid-cols-2 gap-2 text-xs text-slate-400">
-                        {shot.camera && <div>{t('Góc máy & chuyển động')}: {shot.camera}</div>}
-                        {shot.lens && <div>{t('Ống kính')}: {shot.lens}</div>}
-                        {shot.lighting && <div>{t('Ánh sáng')}: {shot.lighting}</div>}
-                        {shot.composition && <div>{t('Bố cục')}: {shot.composition}</div>}
-                        {shot.actionAxis && <div>{t('Trục hành động')}: {shot.actionAxis}</div>}
-                      </div>
-                    )}
-                    <details className="mt-2" open>
-                      <summary className="cursor-pointer text-xs text-indigo-300">{t('Prompt từng shot')}</summary>
-                      {/* prompt mở sẵn ở Step 2: đây là kết quả chính của step */}
-                      <pre className="mt-2 whitespace-pre-wrap rounded bg-slate-900 p-3 text-xs">{st?.revisedPrompt ?? shot.promptH3}</pre>
-                    </details>
-                  </div>
-                )
-              })}
-            </div>
-            {state.runStatus === 'waiting' && state.gateStep === 'step2' && (
-              <div className="mt-3 flex gap-2">
-                <button
-                  className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500"
-                  onClick={() => void api.approveStage(state.projectId)}
-                >
-                  {state.needsCharacter && !state.needsCharacter.value ? t('Tạo ảnh first frame') : t('Tạo ảnh nhân vật')}
-                </button>
-                <button
-                  className="rounded-lg border border-slate-600 px-3 py-2 text-sm text-slate-200 hover:bg-slate-800"
-                  onClick={() => void api.redoStage(state.projectId, 'step2')}
-                >
-                  {t('Chạy lại chuyển thể')}
-                </button>
-              </div>
-            )}
-            {state.runStatus === 'running' && state.stage === 'datasheet' && (
-              <p className="mt-2 text-xs text-indigo-300">{t('Đang tạo ảnh nhân vật...')}</p>
             )}
           </section>
         )}
