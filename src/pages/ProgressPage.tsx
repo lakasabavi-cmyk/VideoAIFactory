@@ -73,6 +73,8 @@ function statusLabel(s: ProjectState): string {
 function statusColor(s: ProjectState): string {
   switch (s.runStatus) {
     case 'running':
+      return 'text-emerald-400'
+    case 'paused':
       return 'text-amber-400'
     case 'done':
       return 'text-emerald-400'
@@ -81,6 +83,98 @@ function statusColor(s: ProjectState): string {
     default:
       return 'text-slate-400'
   }
+}
+
+/** Cụm điều khiển Play / Pause / Stop: icon + trạng thái hiện rõ bằng màu và nút đang kích hoạt. */
+function TransportControls({ state }: { state: ProjectState }) {
+  const running = state.runStatus === 'running'
+  const paused = state.runStatus === 'paused'
+  const done = state.runStatus === 'done'
+  const canPlay = paused || state.runStatus === 'stopped' || state.runStatus === 'error'
+  const canPause = running
+  const canStop = running || paused
+
+  const pill = running
+    ? 'border-emerald-700 bg-emerald-950/60 text-emerald-300'
+    : paused
+      ? 'border-amber-700 bg-amber-950/60 text-amber-300'
+      : done
+        ? 'border-emerald-800 bg-emerald-950/40 text-emerald-400'
+        : state.runStatus === 'error'
+          ? 'border-red-800 bg-red-950/60 text-red-300'
+          : 'border-slate-700 bg-slate-900 text-slate-300'
+  const dot = running
+    ? 'bg-emerald-400 animate-pulse'
+    : paused
+      ? 'bg-amber-400'
+      : done
+        ? 'bg-emerald-500'
+        : state.runStatus === 'error'
+          ? 'bg-red-500'
+          : 'bg-slate-500'
+
+  const btnBase =
+    'flex h-9 w-11 items-center justify-center rounded-lg border transition-colors disabled:cursor-not-allowed disabled:opacity-30'
+  return (
+    <div className="mt-3 flex items-center gap-2">
+      <span className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${pill}`}>
+        <span className={`h-2 w-2 rounded-full ${dot}`} />
+        {statusLabel(state)}
+      </span>
+      <div className="flex items-center gap-1.5">
+        <button
+          title={t('Chạy tiếp')}
+          aria-label={t('Chạy tiếp')}
+          disabled={!canPlay}
+          onClick={() => api.resume(state.projectId)}
+          className={`${btnBase} ${
+            canPlay
+              ? 'border-emerald-600 bg-emerald-600 text-white shadow-[0_0_10px_rgba(16,185,129,0.45)] hover:bg-emerald-500'
+              : running
+                ? 'border-emerald-800 bg-emerald-950/50 text-emerald-500'
+                : 'border-slate-700 bg-slate-800 text-slate-400'
+          }`}
+        >
+          <svg viewBox="0 0 24 24" className="h-4 w-4" fill="currentColor" aria-hidden="true">
+            <path d="M8 5.5v13l11-6.5z" />
+          </svg>
+        </button>
+        <button
+          title={t('Tạm dừng')}
+          aria-label={t('Tạm dừng')}
+          disabled={!canPause}
+          onClick={() => api.pause(state.projectId)}
+          className={`${btnBase} ${
+            paused
+              ? 'border-amber-500 bg-amber-500 text-white shadow-[0_0_10px_rgba(245,158,11,0.45)]'
+              : canPause
+                ? 'border-amber-700 bg-amber-900/50 text-amber-300 hover:bg-amber-800/60'
+                : 'border-slate-700 bg-slate-800 text-slate-400'
+          }`}
+        >
+          <svg viewBox="0 0 24 24" className="h-4 w-4" fill="currentColor" aria-hidden="true">
+            <rect x="6" y="5" width="4" height="14" rx="1" />
+            <rect x="14" y="5" width="4" height="14" rx="1" />
+          </svg>
+        </button>
+        <button
+          title={t('Dừng ngay')}
+          aria-label={t('Dừng ngay')}
+          disabled={!canStop}
+          onClick={() => api.stopNow(state.projectId)}
+          className={`${btnBase} ${
+            canStop
+              ? 'border-red-800 bg-red-950/60 text-red-300 hover:bg-red-900/60'
+              : 'border-slate-700 bg-slate-800 text-slate-400'
+          }`}
+        >
+          <svg viewBox="0 0 24 24" className="h-4 w-4" fill="currentColor" aria-hidden="true">
+            <rect x="6" y="6" width="12" height="12" rx="1.5" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  )
 }
 
 function shotChipCls(status?: string): string {
@@ -313,10 +407,8 @@ export function ProgressPage({
               </div>
             )}
             {state.pauseReason && !resting && <div className="mt-2 text-xs text-amber-400">{state.pauseReason}</div>}
-            <div className="mt-3 flex flex-wrap gap-1.5">
-              <button onClick={() => api.pause(state.projectId)} className="rounded-md border border-amber-700 bg-amber-900/40 px-2.5 py-1.5 text-xs text-amber-300 hover:bg-amber-900/70">{t('Tạm dừng')}</button>
-              <button onClick={() => api.resume(state.projectId)} className="rounded-md border border-emerald-700 bg-emerald-900/40 px-2.5 py-1.5 text-xs text-emerald-300 hover:bg-emerald-900/70">{t('Chạy tiếp')}</button>
-              <button onClick={() => api.stopNow(state.projectId)} className="rounded-md border border-red-800 bg-red-950/60 px-2.5 py-1.5 text-xs text-red-300 hover:bg-red-900/60">{t('Dừng ngay')}</button>
+            <TransportControls state={state} />
+            <div className="mt-2">
               <button onClick={() => api.openProjectFolder(state.projectId)} className="rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-300 hover:bg-slate-700">{t('Mở thư mục project')}</button>
             </div>
 
