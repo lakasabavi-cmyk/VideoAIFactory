@@ -62,7 +62,7 @@ import {
 } from './ffmpeg'
 import { log } from './logger'
 import { projectDir, saveProject } from './projectStore'
-import { buildRefmodGraph, refmodInLoaderCombo } from './refmod'
+import { buildRefmodFromTemplate, buildRefmodGraph, refmodInLoaderCombo } from './refmod'
 import type { VideoAppSettings } from './settings'
 import {
   DATASHEET_ANGLES,
@@ -70,6 +70,8 @@ import {
 
   loadWorkflowJson,
   prepareImageGraph,
+  isApiWorkflow,
+  prepareVideoApi,
   prepareVideoGraph,
   type DatasheetAngle,
 } from './workflows'
@@ -284,6 +286,11 @@ export class PipelineRunner {
     }
   }
 
+  private prepareVideo(objectInfo: ObjectInfo, job: Parameters<typeof prepareVideoGraph>[2]) {
+    const { video } = this.loadGraphs()
+    return isApiWorkflow(video) ? prepareVideoApi(video, objectInfo, job) : prepareVideoGraph(video, objectInfo, job)
+  }
+
   private async getObjectInfoCached(force = false): Promise<ObjectInfo> {
     if (!this.objectInfo || force) this.objectInfo = await getObjectInfo(this.comfyUrl(), force)
     return this.objectInfo
@@ -292,7 +299,7 @@ export class PipelineRunner {
   private loadGraphs() {
     const s = this.deps.settings()
     if (!this.videoGraph) {
-      const file = s.workflowPath?.trim() || path.join(this.deps.workflowsDir, '10eros_audio_refmod_goc_facefix_v3.json')
+      const file = s.workflowPath?.trim() || path.join(this.deps.workflowsDir, '10eros_audio_refmod_goc_facefix_v2.json')
       this.videoGraph = loadWorkflowJson(file)
     }
     if (!this.imageGraph) {
@@ -504,7 +511,8 @@ export class PipelineRunner {
               ? brief.frontPrompt
               : datasheetPrompt(brief, angle, this.deps.settings().agent.datasetPrompts),
           aspectRatio: angle === 'full_body' ? cur.params.aspectRatio : '3:4',
-          megapixels: 16,
+          // Datasheet chỉ cần 5MP (Hung chốt 03/12/2026); first frame giữ 16MP vì mặt có thể nhỏ.
+          megapixels: 5,
           seed,
           referenceFiles: refs,
           filenamePrefix: `video_factory/${cur.projectId}/datasheet_${angle}`,
@@ -779,7 +787,21 @@ export class PipelineRunner {
       names.push(up.name)
     }
     const name = `${state.projectId}_subject1`
-    const built = buildRefmodGraph(objectInfo, names, name)
+    // Ưu tiên workflow mẫu TaoRefModeNhanVat.json của người dùng (thông số Extract
+    // anh đã chỉnh sẵn); lỗi thì dựng graph từ /object_info như trước.
+    let built: ReturnType<typeof buildRefmodGraph>
+    const templateFile = path.join(this.deps.workflowsDir, 'TaoRefModeNhanVat.json')
+    if (fs.existsSync(templateFile)) {
+      try {
+        const template = JSON.parse(fs.readFileSync(templateFile, 'utf8')) as ApiPrompt
+        built = buildRefmodFromTemplate(template, objectInfo, names, name)
+      } catch (e) {
+        log('warn', `Workflow mẫu RefMod lỗi, dựng graph dự phòng: ${e instanceof Error ? e.message : String(e)}`)
+        built = buildRefmodGraph(objectInfo, names, name)
+      }
+    } else {
+      built = buildRefmodGraph(objectInfo, names, name)
+    }
     await this.runGpuJobWithHealthRetry(state, built.api)
     const fresh = await this.getObjectInfoCached(true)
     const warnings = [...built.warnings]
@@ -845,7 +867,7 @@ export class PipelineRunner {
         `${cur.projectId}_front.png`,
         fs.readFileSync(this.abs(cur, front.file))
       )
-      const prepared = prepareVideoGraph(video, objectInfo, {
+      const prepared = this.prepareVideo(objectInfo, {
         promptH3:
           'integrated_multimodal_description: [Shot 1] Photorealistic cinematic shot, medium shot. <Subject 1> stands in a bright simple room, turns slowly toward the camera and smiles gently. Smooth steady motion, no camera shake.',
         firstFrameName: frontUp.name,
@@ -1261,7 +1283,7 @@ export class PipelineRunner {
       // Luôn check tình trạng hệ thống trước mỗi step dùng GPU.
       cur = await this.healthGate(cur, 'between_shots')
       const seed = randomSeed()
-      const prepared = prepareVideoGraph(video, objectInfo, {
+      const prepared = this.prepareVideo(objectInfo, {
         promptH3,
         firstFrameName: firstUp.name,
         lastFrameName: lastUpName,

@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { buildMockObjectInfo } from './fixtures/objectInfo'
 import { prepareVideoGraph, prepareImageGraph } from '../electron/main/workflows'
-import { buildRefmodGraph } from '../electron/main/refmod'
+import { buildRefmodFromTemplate, buildRefmodGraph } from '../electron/main/refmod'
 import type { RawGraph } from '../electron/main/graphExpand'
 
 const appDir = join(import.meta.dirname, '..')
@@ -164,6 +164,31 @@ test('refmod: graph Extract nối 7 ảnh datasheet vào image_1..7', () => {
     assert.equal(built.api[link[0]].class_type, 'LoadImage')
     assert.equal(built.api[link[0]].inputs.image, files[i - 1])
   }
+})
+
+test('refmod: workflow mẫu TaoRefModeNhanVat giữ thông số, nối 7 ảnh, đổi tên project', () => {
+  const info = buildMockObjectInfo()
+  const template = {
+    '1': {
+      class_type: 'MiniMaxH3RefModExtract',
+      inputs: { name: 'VideoAiFactory', mode: 'Full Reference', identity: 500, vae: ['5', 0] },
+    },
+    '2': { class_type: 'MiniMaxH3RefModSave', inputs: { filename_prefix: 'VideoAiFactory', mods: ['1', 0] } },
+    '5': { class_type: 'VAELoader', inputs: { vae_name: 'minimax_h3_video_vae_fp16.safetensors' } },
+  }
+  const files = ['a.png', 'b.png', 'c.png', 'd.png', 'e.png', 'f.png', 'g.png']
+  const built = buildRefmodFromTemplate(template as never, info, files, 'prj_subject1')
+  assert.equal(built.expectedFile, 'prj_subject1.safetensors')
+  const extract = built.api['1']
+  assert.equal(extract.inputs.name, 'prj_subject1')
+  assert.equal(extract.inputs.identity, 500, 'giữ thông số identity của mẫu')
+  assert.equal(extract.inputs.mode, 'Full Reference')
+  for (let i = 1; i <= 7; i++) {
+    const link = extract.inputs[`image_${i}`] as [string, number]
+    assert.ok(Array.isArray(link), `image_${i} có link`)
+    assert.equal(built.api[link[0]].inputs.image, files[i - 1])
+  }
+  assert.equal(built.api['2'].inputs.filename_prefix, 'prj_subject1')
 })
 
 test('refmod: Extract 1 input ảnh → chuỗi ImageBatch gộp 6 ảnh', () => {

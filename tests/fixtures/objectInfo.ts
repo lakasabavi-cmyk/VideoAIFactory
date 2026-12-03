@@ -127,6 +127,10 @@ export function buildMockObjectInfo(opts: MockObjectInfoOptions = {}): Record<st
       input: { required: winputs([['name', S]]), optional: extractOptional },
       output: ['H3_REF_MODS', 'STRING'], output_name: ['mods', 'file'], output_node: true,
     },
+    MiniMaxH3RefModSave: {
+      input: { required: winputs([['filename_prefix', S], ['subfolder', S], ['mods', T('H3_REF_MODS')]]) },
+      output: [], output_name: [], output_node: true,
+    },
     MiniMaxH3NativeAudioLock: {
       input: { required: winputs([['model', T('MODEL')], ['av_latent', T('LATENT')], ['audio_vae', T('VAE')], ['audio', T('AUDIO')]]) },
       output: ['MODEL', 'LATENT'], output_name: ['model', 'av_latent'],

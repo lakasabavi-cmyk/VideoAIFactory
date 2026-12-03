@@ -14,6 +14,7 @@ import type {
 import {
   graphToApi,
   detectOverrides,
+  type ApiPrompt,
   type Conversion,
   type GraphWorkflow,
   type ObjectInfo,
@@ -244,6 +245,113 @@ export function prepareVideoGraph(
     originalExecId: original ? String(original.id) : undefined,
     genFrames,
   }
+}
+
+/**
+ * Chuẩn bị job video từ workflow dạng API prompt (file export API của
+ * ComfyUI, vd 10eros_audio_refmod_goc_facefix_v2): vá trực tiếp các node
+ * theo loại + tiêu đề, giữ nguyên thông số người dùng đã chỉnh trong file.
+ */
+/** Giá trị combo mod_1 đúng định dạng server đang liệt kê (có/không .safetensors). */
+function resolveLoaderValue(objectInfo: ObjectInfo, file: string): string {
+  const spec = objectInfo['MiniMaxH3RefModsLoader']?.input
+  const all = { ...(spec?.required ?? {}), ...(spec?.optional ?? {}) } as Record<string, unknown>
+  const mod1 = all['mod_1']
+  const options: string[] = Array.isArray(mod1)
+    ? Array.isArray(mod1[0])
+      ? (mod1[0] as string[])
+      : mod1[0] === 'COMBO' && mod1[1] && typeof mod1[1] === 'object'
+        ? (((mod1[1] as { options?: string[] }).options ?? []) as string[])
+        : []
+    : []
+  if (options.includes(file)) return file
+  const bare = file.replace(/\.safetensors$/i, '')
+  if (options.includes(bare)) return bare
+  return file
+}
+
+export function prepareVideoApi(
+  template: ApiPrompt,
+  objectInfo: ObjectInfo,
+  job: VideoShotJob,
+): PreparedVideo {
+  const api: ApiPrompt = JSON.parse(JSON.stringify(template)) as ApiPrompt
+  const genFrames = genFramesFor(job.framesUsed)
+  const useStage2 = job.stage2Upscale && !job.testClip
+  const entries = Object.entries(api)
+  const byType = (type: string) => entries.filter(([, n]) => n.class_type === type)
+  const titleOf = (n: ApiPrompt[string]) => (n._meta?.title ?? '').toLowerCase()
+
+  if (job.voiceSampleName) {
+    const audioNodes = entries.filter(([, n]) => /loadaudio|audiosync/i.test(n.class_type))
+    if (audioNodes.length === 0) {
+      throw new Error('Workflow video dạng API không có chuỗi giọng mẫu (LoadAudio/AudioSync) — dự án thoại cần workflow bản UI có chuỗi này')
+    }
+    for (const [, n] of audioNodes) {
+      if (/loadaudio/i.test(n.class_type)) n.inputs.audio = job.voiceSampleName
+    }
+  }
+
+  for (const [, n] of byType('MiniMaxH3ImageToVideo')) n.inputs.prompt = job.promptH3
+  for (const [, n] of byType('MiniMaxH3ReferenceToVideo')) n.inputs.prompt = job.promptH3
+  for (const [, n] of byType('PrimitiveFloat')) {
+    if (titleOf(n).includes('duration')) n.inputs.value = genFrames / 24
+  }
+  for (const [, n] of byType('SeedNode')) n.inputs.seed = job.seed
+  for (const [, n] of byType('MiniMaxH3RefModsLoader')) {
+    n.inputs.mod_1 = job.refmodFile ? resolveLoaderValue(objectInfo, job.refmodFile) : '(none)'
+  }
+
+  const firstImg = entries.find(([, n]) => n.class_type === 'LoadImage' && titleOf(n).includes('first frame'))
+  if (!firstImg) throw new Error('Workflow video thiếu node LoadImage First frame')
+  firstImg[1].inputs.image = job.firstFrameName
+  const facefixImg = entries.find(([, n]) => n.class_type === 'LoadImage' && titleOf(n).includes('facefix'))
+  if (facefixImg) facefixImg[1].inputs.image = job.firstFrameName
+
+  if (job.lastFrameName) {
+    const i2v = byType('MiniMaxH3ImageToVideo')[0]
+    if (!i2v) throw new Error('Workflow video thiếu node MiniMaxH3ImageToVideo cho last frame')
+    const spec = objectInfo['MiniMaxH3ImageToVideo']?.input
+    const hasLast = spec && ('last_frame' in (spec.required ?? {}) || 'last_frame' in (spec.optional ?? {}))
+    if (!hasLast) throw new Error('Node MiniMaxH3ImageToVideo trên máy không có input last_frame — shot khóa last frame không chạy được với workflow này')
+    api['last_frame_img'] = { class_type: 'LoadImage', inputs: { image: job.lastFrameName } }
+    i2v[1].inputs.last_frame = ['last_frame_img', 0]
+  }
+
+  const aspect = aspectOptionFor(objectInfo, job.aspectRatio)
+  for (const [, n] of byType('ResolutionSelector')) n.inputs.aspect_ratio = aspect
+
+  let faceFixedExecId: string | undefined
+  let originalExecId: string | undefined
+  for (const [id, n] of byType('SaveVideo')) {
+    if (titleOf(n).includes('face-fixed')) {
+      if (useStage2) {
+        n.inputs.filename_prefix = `${job.filenamePrefix}_facefixed`
+        faceFixedExecId = id
+      } else {
+        delete api[id]
+      }
+    } else if (titleOf(n).includes('original')) {
+      n.inputs.filename_prefix = `${job.filenamePrefix}_original`
+      originalExecId = id
+    }
+  }
+
+  return {
+    conversion: { api, nodes: new Map(), widgetMap: new Map(), excludedExecIds: [] },
+    faceFixedExecId,
+    originalExecId,
+    genFrames,
+  }
+}
+
+/** Workflow video có thể là bản UI (nodes/links) hoặc bản API prompt. */
+export function isApiWorkflow(raw: unknown): raw is ApiPrompt {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false
+  if ('nodes' in (raw as Record<string, unknown>)) return false
+  return Object.values(raw as Record<string, unknown>).some(
+    (v) => v && typeof v === 'object' && typeof (v as { class_type?: unknown }).class_type === 'string',
+  )
 }
 
 // ---------------------------------------------------------------------------

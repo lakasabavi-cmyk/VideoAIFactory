@@ -1,0 +1,55 @@
+{
+  "1": {
+    "inputs": {
+      "name": "VideoAiFactory",
+      "mode": "Full Reference",
+      "concept_type": "generic",
+      "background_retention": 0,
+      "ref_resolution": 1024,
+      "pool_h": 16,
+      "pool_w": 16,
+      "latent_frames": 16,
+      "identity": 500,
+      "merge": false,
+      "motion_only": false,
+      "multiplier": 1,
+      "max_tokens": 5120,
+      "description": "",
+      "save": true,
+      "extraction_preset": "manual",
+      "subfolder": "",
+      "budget_policy": "truncate",
+      "vae": [
+        "5",
+        0
+      ]
+    },
+    "class_type": "MiniMaxH3RefModExtract",
+    "_meta": {
+      "title": "Create H3 RefMod"
+    }
+  },
+  "2": {
+    "inputs": {
+      "filename_prefix": "VideoAiFactory",
+      "subfolder": "",
+      "mods": [
+        "1",
+        0
+      ]
+    },
+    "class_type": "MiniMaxH3RefModSave",
+    "_meta": {
+      "title": "Save H3 RefMods"
+    }
+  },
+  "5": {
+    "inputs": {
+      "vae_name": "minimax_h3_video_vae_fp16.safetensors"
+    },
+    "class_type": "VAELoader",
+    "_meta": {
+      "title": "Load VAE"
+    }
+  }
+}
