@@ -4,7 +4,7 @@
 // khỏe máy thực thi thật bằng gpustats tiêm vào (test thay nhiệt giả).
 import fs from 'node:fs'
 import path from 'node:path'
-import { mentionsPersonOrCreature } from '../../src/lib/pipeline/keywords'
+import { isPovShotText, mentionsPersonOrCreature, shotShowsCharacter } from '../../src/lib/pipeline/keywords'
 import { randomUUID } from 'node:crypto'
 import { splitBatches } from '../../src/lib/pipeline/batch'
 import { genFramesFor } from '../../src/lib/pipeline/estimate'
@@ -459,6 +459,27 @@ export class PipelineRunner {
       }
       this.emit(cur)
     }
+    // Toàn bộ shot là POV: nhân vật không bao giờ xuất hiện trước máy,
+    // datasheet + RefMod không có tác dụng — bỏ qua Step 4–6.
+    if (
+      cur.needsCharacter?.value &&
+      !cur.params.existingRefmod &&
+      cur.shots.length > 0 &&
+      cur.shots.every((sh) => !shotShowsCharacter(sh))
+    ) {
+      cur = {
+        ...cur,
+        needsCharacter: {
+          value: false,
+          reason: 'Toàn bộ shot là góc nhìn POV — nhân vật không xuất hiện trước máy nên không cần datasheet và RefMod.',
+        },
+        warnings: [
+          ...cur.warnings,
+          'Toàn bộ shot là POV: bỏ qua tạo datasheet và RefMod, đi thẳng Step 7 tạo first frame.',
+        ],
+      }
+      this.emit(cur)
+    }
     return cur
   }
 
@@ -903,7 +924,7 @@ export class PipelineRunner {
   // Step 3/6: sinh ảnh first/last frame bằng H3 Image
   // -------------------------------------------------------------------------
   /** Ảnh tham chiếu dataset cho sinh frame: front + full_body nếu có nhân vật, ngược lại ảnh trống giữ conditioning. */
-  private async frameReferenceNames(cur: ProjectState): Promise<{ names: string[]; frontJpegB64: string | null }> {
+  private async frameReferenceNames(cur: ProjectState): Promise<{ names: string[]; frontJpegB64: string | null; productSlots: number[]; sceneSlots: number[] }> {
     const front = (cur.datasheet ?? []).find((d) => d.angle === 'front')
     const fullBody = (cur.datasheet ?? []).find((d) => d.angle === 'full_body')
     const names: string[] = []
@@ -916,11 +937,15 @@ export class PipelineRunner {
       names.push(up.name)
     }
     // Ảnh sản phẩm/bối cảnh người dùng tải lên cũng vào tham chiếu sinh frame.
+    const productSlots: number[] = []
+    const sceneSlots: number[] = []
     for (const ref of (cur.params.referenceImages ?? []).filter((r) => r.role !== 'character')) {
       const src = this.abs(cur, ref.file)
       if (!fs.existsSync(src)) continue
       const up = await uploadImage(this.comfyUrl(), `${cur.projectId}_ref_${ref.role}_${path.basename(ref.file)}`, fs.readFileSync(src))
       names.push(up.name)
+      if (ref.role === 'product') productSlots.push(names.length)
+      else sceneSlots.push(names.length)
     }
     if (names.length === 0) {
       const blank = await uploadImage(this.comfyUrl(), 'blank-reference.png', makeBlankPng())
@@ -929,7 +954,7 @@ export class PipelineRunner {
     const frontJpegB64 = front
       ? (await imageJpegBuffer(this.bins, this.abs(cur, front.file), 512)).toString('base64')
       : null
-    return { names, frontJpegB64 }
+    return { names, frontJpegB64, productSlots, sceneSlots }
   }
 
   /** Sinh một ảnh first/last frame cho shot bằng H3 Image (dùng ở Step 3 và Step 6 cảnh mới). */
@@ -941,37 +966,39 @@ export class PipelineRunner {
     let cur = state
     if (cur.keyframes?.[shot.id]?.[kind] && fs.existsSync(this.abs(cur, cur.keyframes[shot.id][kind]!))) return cur
     const brief = cur.needsCharacter?.value ? (cur.characterBrief ?? null) : null
-    // Prompt của Agent đã lưu ở Step 3; shot cảnh mới (Step 6) chưa có thì
-    // gọi Agent viết riêng cho shot này, lỗi thì dùng mẫu cố định dự phòng.
-    let agentPrompt =
-      kind === 'first' ? cur.keyframes?.[shot.id]?.firstPrompt : cur.keyframes?.[shot.id]?.lastPrompt
-    if (!agentPrompt && cur.script) {
-      try {
-        const prompts = await this.deps.agent.writeKeyframePrompts([shot], cur.script, cur.params, brief)
-        agentPrompt = kind === 'first' ? prompts[shot.id]?.first : prompts[shot.id]?.last
-        if (agentPrompt) {
-          const keyframes = { ...(cur.keyframes ?? {}) }
-          keyframes[shot.id] = {
-            ...keyframes[shot.id],
-            [kind === 'first' ? 'firstPrompt' : 'lastPrompt']: agentPrompt,
-          }
-          cur = { ...cur, keyframes }
-          this.emit(cur)
-        }
-      } catch (e) {
-        log('warn', `Agent viết prompt ${kind} frame ${shot.id} lỗi, dùng mẫu dự phòng: ${e instanceof Error ? e.message : String(e)}`)
+    // Prompt first/last frame ghép từ mô tả shot của Agent ở Step 3 + thông
+    // số quay của shot + câu gọi khe tham chiếu (nhân vật/sản phẩm/POV).
+    // Không gọi Agent thêm: mô tả shot đã là nội dung Agent viết.
+    const { names: refNames, frontJpegB64, productSlots, sceneSlots } = await this.frameReferenceNames(cur)
+    const povShot = isPovShotText(`${shot.promptH3} ${shot.firstFrame} ${shot.composition} ${shot.camera}`)
+    const frameDesc = ((kind === 'first' ? shot.firstFrame : shot.lastFrame || shot.firstFrame) ?? '').trim()
+    const parts: string[] = []
+    if (brief && !povShot) parts.push('Photograph featuring the character from Picture 1, clearly visible in the scene.')
+    if (povShot) parts.push("First-person POV photograph: the camera is the character's own eyes, only hands may enter the frame, no face or full person visible.")
+    parts.push(frameDesc.endsWith('.') ? frameDesc : `${frameDesc}.`)
+    if (shot.camera) parts.push(`Camera: ${shot.camera}.`)
+    if (shot.lens) parts.push(`Lens: ${shot.lens}.`)
+    if (shot.lighting) parts.push(`Lighting: ${shot.lighting}.`)
+    if (shot.composition) parts.push(`Composition: ${shot.composition}.`)
+    for (const slot of productSlots) {
+      parts.push(
+        `The product is the product from Picture ${slot}, identical shape and label, label text unchanged, standing naturally in the scene at correct scale and perspective, lit by the same light with matching shadows and reflections, fully integrated into the photograph, never pasted or floating.`,
+      )
+    }
+    for (const slot of sceneSlots) {
+      parts.push(`Setting reference from Picture ${slot}.`)
+    }
+    parts.push('Photorealistic, hyper-realistic, 8k resolution.')
+    const framePrompt = parts.join(' ')
+    {
+      const keyframes = { ...(cur.keyframes ?? {}) }
+      keyframes[shot.id] = {
+        ...keyframes[shot.id],
+        [kind === 'first' ? 'firstPrompt' : 'lastPrompt']: framePrompt,
       }
+      cur = { ...cur, keyframes }
+      this.emit(cur)
     }
-    if (!agentPrompt) {
-      // Thử gọi Agent lần nữa; vẫn không có prompt thì dừng rõ ràng —
-      // app không tự sáng tạo prompt first/last frame thay Agent.
-      const prompts = await this.deps.agent.writeKeyframePrompts([shot], cur.script!, cur.params, brief)
-      agentPrompt = kind === 'first' ? prompts[shot.id]?.first : prompts[shot.id]?.last
-    }
-    if (!agentPrompt)
-      throw new Error(`Agent chưa viết được prompt ${kind} frame cho shot ${shot.id} — dừng để thử lại, app không tự dựng prompt thay Agent`)
-    const framePrompt = agentPrompt
-    const { names: refNames, frontJpegB64 } = await this.frameReferenceNames(cur)
     cur = this.progress(cur, `Sinh ảnh ${kind === 'first' ? 'first' : 'last'} frame ${shot.id}`)
     cur = await this.healthGate(cur, 'between_shots')
     let best: { buffer: Buffer; score: number; pass: boolean } | null = null
@@ -988,9 +1015,16 @@ export class PipelineRunner {
         cur = { ...cur, gpuBusySecThisSession: cur.gpuBusySecThisSession + busySec }
         const tmp = this.dir(cur, 'keyframes', `${shot.id}_${kind}_try${attempt}.png`)
         fs.writeFileSync(tmp, buffer)
+        // Bypass chấm điểm first frame (mặc định bật): lấy luôn ảnh đầu tiên.
+        if (this.deps.settings().agent.keyframeCheckBypass !== false) {
+          best = { buffer, score: 0, pass: true }
+          break
+        }
         const jpeg = await imageJpegBuffer(this.bins, tmp, 768)
         const qcReqs: string[] = []
         if (!brief) qcReqs.push('Ảnh KHÔNG được có người, mặt người, tay hay bộ phận cơ thể người nào.')
+        if (brief && !povShot) qcReqs.push('Nhân vật từ ảnh tham chiếu phải xuất hiện rõ trong ảnh, đúng khuôn mặt và dáng người của ảnh tham chiếu; ảnh không có nhân vật là không đạt.')
+        if (povShot) qcReqs.push('Ảnh POV góc nhìn thứ nhất: không thấy mặt hay toàn thân người nào, chỉ tay được phép vào khung.')
         if ((cur.params.referenceImages ?? []).some((r) => r.role === 'product'))
           qcReqs.push(
             'Sản phẩm phải khớp ảnh tham chiếu sản phẩm: đúng hình dáng, đúng nhãn và chữ trên nhãn không biến dạng/không bịa chữ; sản phẩm đứng tự nhiên đúng tỉ lệ, không chồng chéo thô lên vật khác.',
@@ -1061,33 +1095,6 @@ export class PipelineRunner {
           : 'Tự tạo first frame',
     )
     this.emit(cur)
-    // Prompt first/last frame do Agent viết (Agent hiểu ngữ cảnh kịch bản);
-    // app chỉ dùng mẫu cố định dự phòng khi Agent không trả prompt.
-    const frameShots = cur.shots.filter(
-      (s, i) => s.join === 'FL2VA_LOCK' || (i === 0 && s.join !== 'CONTINUE'),
-    )
-    if (frameShots.length > 0 && cur.script) {
-      try {
-        const prompts = await this.deps.agent.writeKeyframePrompts(
-          frameShots,
-          cur.script,
-          cur.params,
-          cur.needsCharacter?.value ? (cur.characterBrief ?? null) : null,
-        )
-        const keyframes = { ...(cur.keyframes ?? {}) }
-        for (const [shotId, p] of Object.entries(prompts)) {
-          keyframes[shotId] = {
-            ...keyframes[shotId],
-            ...(p.first ? { firstPrompt: p.first } : {}),
-            ...(p.last ? { lastPrompt: p.last } : {}),
-          }
-        }
-        cur = { ...cur, keyframes }
-        this.emit(cur)
-      } catch (e) {
-        log('warn', `Agent viết prompt first/last frame lỗi, dùng mẫu dự phòng: ${e instanceof Error ? e.message : String(e)}`)
-      }
-    }
     for (const [idx, shot] of cur.shots.entries()) {
       this.checkpoint(cur)
       const kinds: ('first' | 'last')[] =

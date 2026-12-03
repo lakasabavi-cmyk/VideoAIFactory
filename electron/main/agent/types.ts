@@ -80,6 +80,7 @@ export interface AgentConfig {
   datasetPrompts?: Partial<Record<string, string>>
   /** Bypass kiểm tra QC ảnh datasheet (không upload ảnh chấm điểm); mặc định bật khi Agent miễn phí. */
   datasheetCheckBypass?: boolean
+  keyframeCheckBypass?: boolean
   apiKey: string
   model: string
   apiUrl: string

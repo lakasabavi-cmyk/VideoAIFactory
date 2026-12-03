@@ -141,7 +141,9 @@ export function ResultPage({
   }
 
   const report = state.qcReport
-  const hasPersonKeyword = mentionsPersonOrCreature(
+  const hasPersonKeyword = state.needsCharacter
+    ? state.needsCharacter.value
+    : mentionsPersonOrCreature(
     state.shots.map((x) => `${x.action} ${x.promptH3}`).join(' ') +
       ' ' +
       (state.script

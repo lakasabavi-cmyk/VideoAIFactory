@@ -13,10 +13,22 @@ export interface FfmpegBins {
 
 export function resolveFfmpegBins(ffmpegPath?: string): FfmpegBins {
   const ff = (ffmpegPath ?? '').trim()
+  const probeName = process.platform === 'win32' ? 'ffprobe.exe' : 'ffprobe'
   if (ff) {
-    const dir = path.dirname(ff)
-    const probeName = process.platform === 'win32' ? 'ffprobe.exe' : 'ffprobe'
-    return { ffmpeg: ff, ffprobe: path.join(dir, probeName) }
+    return { ffmpeg: ff, ffprobe: path.join(path.dirname(ff), probeName) }
+  }
+  // ffmpeg của máy (PATH) trước, bản đóng gói cùng app (ffmpeg-static) dự phòng.
+  const exe = process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'
+  const inPath = (process.env.PATH ?? '').split(path.delimiter).some((d) => d && fs.existsSync(path.join(d, exe)))
+  if (inPath) return { ffmpeg: 'ffmpeg', ffprobe: 'ffprobe' }
+  const here = typeof __dirname === 'string' ? __dirname : process.cwd()
+  const candidates = [
+    path.join(process.cwd(), 'node_modules', 'ffmpeg-static', exe),
+    path.join(here, '..', '..', 'node_modules', 'ffmpeg-static', exe),
+    path.join(here, '..', '..', '..', 'app.asar.unpacked', 'node_modules', 'ffmpeg-static', exe),
+  ]
+  for (const c of candidates) {
+    if (fs.existsSync(c)) return { ffmpeg: c, ffprobe: path.join(path.dirname(c), probeName) }
   }
   return { ffmpeg: 'ffmpeg', ffprobe: 'ffprobe' }
 }
@@ -47,7 +59,14 @@ export async function probeVideo(bins: FfmpegBins, file: string): Promise<VideoP
   try {
     return await probeWithFfprobe(bins, file)
   } catch {
-    // Máy không có ffprobe (ENOENT) thì đo bằng chính ffmpeg.
+    // ffprobe cạnh ffmpeg không có thì thử ffprobe trong PATH, cuối cùng đo bằng ffmpeg.
+    if (bins.ffprobe !== 'ffprobe') {
+      try {
+        return await probeWithFfprobe({ ...bins, ffprobe: 'ffprobe' }, file)
+      } catch {
+        // rơi xuống đo bằng ffmpeg
+      }
+    }
     return probeWithFfmpeg(bins, file)
   }
 }
@@ -107,7 +126,7 @@ async function probeWithFfmpeg(bins: FfmpegBins, file: string): Promise<VideoPro
   // Đếm frame thật bằng decode copy sang null.
   let frames = Math.round(durationSec * fps)
   try {
-    const { stderr: countErr } = await run(bins.ffmpeg, ['-hide_banner', '-i', file, '-map', '0:v:0', '-c', 'copy', '-f', 'null', '-'])
+    const { stderr: countErr } = await run(bins.ffmpeg, ['-hide_banner', '-i', file, '-map', '0:v:0', '-f', 'null', '-'])
     const m = [...countErr.matchAll(/frame=\s*(\d+)/g)].pop()
     if (m) frames = Number(m[1])
   } catch {

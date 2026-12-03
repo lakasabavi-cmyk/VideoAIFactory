@@ -144,6 +144,20 @@ export function SettingsPage() {
             </span>
           </span>
         </label>
+        <label className="mt-3 flex items-start gap-2 text-sm text-slate-200">
+          <input
+            type="checkbox"
+            className="mt-0.5"
+            checked={s.agent.keyframeCheckBypass !== false}
+            onChange={(e) => setAgent({ keyframeCheckBypass: e.target.checked })}
+          />
+          <span>
+            {t('Bỏ qua chấm điểm first frame')}
+            <span className="block text-xs leading-relaxed text-slate-400">
+              {t('Bật: first/last frame sinh một lần lấy luôn, không gửi Agent chấm điểm. Tắt: chấm từng ảnh, chưa đạt thì sinh lại tối đa hai lần.')}
+            </span>
+          </span>
+        </label>
       </section>
       <section className="rounded-xl border border-slate-800 bg-slate-900 p-4">
         <h2 className="mb-1 text-sm font-semibold">{t('Prompt dataset theo góc')}</h2>
