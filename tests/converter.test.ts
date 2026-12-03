@@ -72,6 +72,8 @@ test('refmod: resolveRefmodFile lấy tên file thật khi Save thêm hậu tố
     'prj-x_subject1_00001_.safetensors',
   )
   assert.equal(resolveRefmodFile(['khac.safetensors'], 'prj-x_subject1.safetensors', []), null)
+  // Máy thật: combo liệt kê tên trần không đuôi.
+  assert.equal(resolveRefmodFile(['lakasanguyen', 'prj-x_subject1'], 'prj-x_subject1.safetensors', []), 'prj-x_subject1')
 })
 
 test('converter: workflow video mở subgraph, bypass pass-through, gán đúng slot', async () => {

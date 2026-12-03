@@ -803,21 +803,28 @@ export class PipelineRunner {
       built = buildRefmodGraph(objectInfo, names, name)
     }
     const run = await this.runGpuJobWithHealthRetry(state, built.api)
-    const fresh = await this.getObjectInfoCached(true)
     const warnings = [...built.warnings]
-    const options = refmodComboOptions(fresh)
-    const historyFiles: string[] = []
+    // Danh sách RefMod của ComfyUI chỉ cập nhật khi nạp lại workflow/object_info:
+    // hỏi lại vài vòng cho tới khi file vừa lưu xuất hiện.
+    let options: string[] = []
+    let resolved: string | null = null
+    const historyFiles0: string[] = []
     for (const out of Object.values(run.entry.outputs ?? {})) {
       for (const v of Object.values(out as Record<string, unknown>)) {
         if (Array.isArray(v)) {
           for (const item of v) {
             const fn = (item as { filename?: string })?.filename
-            if (fn) historyFiles.push(fn)
+            if (fn) historyFiles0.push(fn)
           }
         }
       }
     }
-    const resolved = resolveRefmodFile(options, built.expectedFile, historyFiles)
+    for (let attempt = 0; attempt < 6 && !resolved; attempt++) {
+      const fresh = await this.getObjectInfoCached(true)
+      options = refmodComboOptions(fresh)
+      resolved = resolveRefmodFile(options, built.expectedFile, historyFiles0)
+      if (!resolved && attempt < 5) await new Promise((r) => setTimeout(r, 3000))
+    }
     if (!resolved) {
       throw new Error(
         `Trích RefMod xong nhưng ComfyUI không thấy file nào cho project này trong models/refmods (chờ ${built.expectedFile}). Danh sách server đang thấy: ${options.length ? options.join(', ') : '(trống)'}. Kiểm tra node MiniMaxH3RefModSave có lưu vào models/refmods không.`,

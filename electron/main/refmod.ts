@@ -242,7 +242,8 @@ export function refmodLoaderOptions(objectInfo: ObjectInfo): string[] {
       : s[0] === 'COMBO' && s[1] && typeof s[1] === 'object'
         ? ((s[1] as { options?: string[] }).options ?? [])
         : []
-    for (const o of options) if (/\.safetensors$/i.test(o)) out.add(o)
+    // Combo loader liệt kê tên trần (không đuôi .safetensors) trên máy thật.
+    for (const o of options) if (o && o !== '(none)') out.add(o)
   }
   return [...out].sort()
 }
@@ -262,7 +263,8 @@ export function refmodComboOptions(objectInfo: ObjectInfo): string[] {
       : s[0] === 'COMBO' && s[1] && typeof s[1] === 'object'
         ? ((s[1] as { options?: string[] }).options ?? [])
         : []
-    for (const o of options) if (/\.safetensors$/i.test(o)) out.add(o)
+    // Combo loader liệt kê tên trần (không đuôi .safetensors) trên máy thật.
+    for (const o of options) if (o && o !== '(none)') out.add(o)
   }
   return [...out]
 }
@@ -277,20 +279,21 @@ export function resolveRefmodFile(
   expectedFile: string,
   historyFiles: string[],
 ): string | null {
-  if (options.includes(expectedFile)) return expectedFile
-  const stem = expectedFile.replace(/\.safetensors$/i, '')
-  const byPrefix = options.find((o) => o.replace(/\.safetensors$/i, '').startsWith(stem))
+  const stemOf = (f: string) => f.replace(/\.safetensors$/i, '')
+  const stem = stemOf(expectedFile)
+  const exact = options.find((o) => stemOf(o) === stem)
+  if (exact) return exact
+  const byPrefix = options.find((o) => stemOf(o).startsWith(stem))
   if (byPrefix) return byPrefix
   const fromHistory = historyFiles.find((f) => /\.safetensors$/i.test(f))
   if (fromHistory) {
     const base = fromHistory.split(/[\\/]/).pop()!
-    if (options.includes(base)) return base
-    const hit = options.find((o) => o.endsWith(base) || base.endsWith(o))
+    const hit = options.find((o) => stemOf(o) === stemOf(base))
     if (hit) return hit
     return base
   }
   const projectPart = stem.split('_')[0]
-  return options.find((o) => o.includes(projectPart)) ?? null
+  return options.find((o) => stemOf(o).includes(projectPart)) ?? null
 }
 
 export function refmodInLoaderCombo(objectInfo: ObjectInfo, file: string): boolean {
