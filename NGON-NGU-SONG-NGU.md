@@ -131,3 +131,7 @@ ghi GIỮ VI thì giữ tiếng Việt.
 | Không dùng LoRA có sẵn | No existing LoRA |
 | Tải lại | Reload |
 | Chưa thấy LoRA RefMod nào trong ComfyUI (mở ComfyUI rồi bấm Tải lại) | No RefMod LoRA found in ComfyUI yet (open ComfyUI, then Reload) |
+| Task mới | New task |
+| Clear task | Clear task |
+| Xóa hẳn | Delete |
+| Hủy | Cancel |

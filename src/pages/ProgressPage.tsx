@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api } from '../lib/api'
 import { t } from '../lib/i18n'
 import { panelCls, panelHeadCls, panelTitleCls } from '../lib/ui'
@@ -101,16 +101,30 @@ function shotChipCls(status?: string): string {
 export function ProgressPage({
   projectId,
   onSelectProject,
+  onNewTask,
   selectedStep,
   onSelectStep,
 }: {
   projectId: string | null
-  onSelectProject: (id: string) => void
+  onSelectProject: (id: string | null) => void
+  onNewTask: () => void
   selectedStep: string | null
   onSelectStep: (step: string) => void
 }) {
   const [projects, setProjects] = useState<ProjectState[]>([])
   const [state, setState] = useState<ProjectState | null>(null)
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
+  const clearedRef = useRef(false)
+
+  async function clearTask(id: string) {
+    const list = await api.deleteProject(id)
+    setProjects(list)
+    setConfirmDeleteId(null)
+    if (state?.projectId === id) {
+      setState(list[0] ?? null)
+      onSelectProject(list[0]?.projectId ?? null)
+    }
+  }
   const [gpu, setGpu] = useState<{ tempC: number; utilPercent: number } | null>(null)
   const [nowTick, setNowTick] = useState(Date.now())
 
@@ -118,8 +132,14 @@ export function ProgressPage({
     const load = () =>
       api.listProjects().then((list) => {
         setProjects(list)
-        const found = projectId ? list.find((p) => p.projectId === projectId) : list[0]
-        if (found) setState(found)
+        if (projectId) {
+          const found = list.find((p) => p.projectId === projectId)
+          if (found) setState(found)
+        } else if (!clearedRef.current) {
+          if (list[0]) setState(list[0])
+        } else {
+          setState(null)
+        }
       })
     load()
     const off = api.onState((s) => {
@@ -150,6 +170,16 @@ export function ProgressPage({
     <section className={`${panelCls} w-60 shrink-0`}>
       <div className={panelHeadCls}>
         <h2 className={panelTitleCls}>{t('Danh sách Task')}</h2>
+        <button
+          onClick={() => {
+            clearedRef.current = true
+            setState(null)
+            onNewTask()
+          }}
+          className="shrink-0 rounded-md border border-indigo-700 bg-indigo-900/40 px-2 py-1 text-[11px] text-indigo-200 hover:bg-indigo-900/70"
+        >
+          {t('Task mới')}
+        </button>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto">
         {projects.length === 0 && (
@@ -161,6 +191,7 @@ export function ProgressPage({
             <button
               key={p.projectId}
               onClick={() => {
+                clearedRef.current = false
                 onSelectProject(p.projectId)
                 setState(p)
               }}
@@ -170,8 +201,45 @@ export function ProgressPage({
                 <span className="truncate text-xs font-medium">{p.script?.title ?? p.idea.text.slice(0, 48)}</span>
                 <span className={`shrink-0 text-[11px] font-medium ${statusColor(p)}`}>{statusLabel(p)}</span>
               </div>
-              <div className="mt-1 text-[11px] text-slate-500">
-                {progressPercent(p)}% · {p.params.durationSec}s · {p.params.audioMode === 'thoai' ? t('Video có thoại') : t('Video câm')}
+              <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                <span>
+                  {progressPercent(p)}% · {p.params.durationSec}s · {p.params.audioMode === 'thoai' ? t('Video có thoại') : t('Video câm')}
+                </span>
+                {confirmDeleteId === p.projectId ? (
+                  <span className="flex shrink-0 gap-1">
+                    <span
+                      role="button"
+                      className="rounded bg-red-900/60 px-1.5 py-0.5 text-red-200 hover:bg-red-800/70"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        void clearTask(p.projectId)
+                      }}
+                    >
+                      {t('Xóa hẳn')}
+                    </span>
+                    <span
+                      role="button"
+                      className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-300 hover:bg-slate-700"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        setConfirmDeleteId(null)
+                      }}
+                    >
+                      {t('Hủy')}
+                    </span>
+                  </span>
+                ) : (
+                  <span
+                    role="button"
+                    className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 text-slate-400 hover:bg-red-900/60 hover:text-red-200"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      setConfirmDeleteId(p.projectId)
+                    }}
+                  >
+                    {t('Clear task')}
+                  </span>
+                )}
               </div>
             </button>
           )

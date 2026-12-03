@@ -178,6 +178,14 @@ function registerIpc() {
   )
 
   ipcMain.handle('project:list', () => listProjects())
+  ipcMain.handle('project:delete', (_e, projectId: string) => {
+    if (currentState?.projectId === projectId) {
+      getRunner().stop(currentState)
+      currentState = null
+    }
+    fs.rmSync(projectDir(projectId), { recursive: true, force: true })
+    return listProjects()
+  })
   ipcMain.handle('project:get', (_e, projectId: string) => loadProject(projectId))
   ipcMain.handle('project:open-folder', async (_e, projectId: string) => {
     await shell.openPath(projectDir(projectId))

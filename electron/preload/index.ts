@@ -26,6 +26,8 @@ const api = {
   ): Promise<ProjectState> =>
     ipcRenderer.invoke('project:approve-run', params, ideaText, source, grounded),
   listProjects: (): Promise<ProjectState[]> => ipcRenderer.invoke('project:list'),
+  deleteProject: (projectId: string): Promise<ProjectState[]> =>
+    ipcRenderer.invoke('project:delete', projectId),
   getProject: (projectId: string): Promise<ProjectState | null> =>
     ipcRenderer.invoke('project:get', projectId),
   openProjectFolder: (projectId: string): Promise<void> =>

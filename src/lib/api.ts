@@ -35,6 +35,7 @@ export interface VideoApi {
   listRefmods(): Promise<string[]>
   approveAndRun(params: ProjectParams, ideaText: string, source: 'agent' | 'user', grounded?: boolean): Promise<ProjectState>
   listProjects(): Promise<ProjectState[]>
+  deleteProject(projectId: string): Promise<ProjectState[]>
   getProject(projectId: string): Promise<ProjectState | null>
   openProjectFolder(projectId: string): Promise<void>
   openProjectFile(projectId: string, relFile: string): Promise<void>
