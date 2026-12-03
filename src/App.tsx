@@ -6,53 +6,79 @@ import { ProgressPage } from './pages/ProgressPage'
 import { ResultPage } from './pages/ResultPage'
 import { SettingsPage } from './pages/SettingsPage'
 
-type Tab = 'idea' | 'progress' | 'result' | 'settings'
+type Tab = 'workshop' | 'settings'
 
 export default function App() {
-  const [tab, setTab] = useState<Tab>('idea')
+  const [tab, setTab] = useState<Tab>('workshop')
   const [projectId, setProjectId] = useState<string | null>(null)
   const [version, setVersion] = useState('')
+  const [gpu, setGpu] = useState<{ tempC: number; utilPercent: number } | null>(null)
+  const [comfy, setComfy] = useState<{ online: boolean; running: number; pending: number } | null>(null)
 
   useEffect(() => {
     api.getSettings().then((s) => setLang(s.language)).catch(() => undefined)
     api.appVersion().then(setVersion).catch(() => undefined)
+    const tick = () => {
+      api.gpuStats().then(setGpu).catch(() => undefined)
+      api.comfyStatus().then(setComfy).catch(() => undefined)
+    }
+    tick()
+    const timer = setInterval(tick, 5000)
+    return () => clearInterval(timer)
   }, [])
 
-  const tabs: { id: Tab; label: string }[] = [
-    { id: 'idea', label: t('Ý tưởng') },
-    { id: 'progress', label: t('Tiến trình') },
-    { id: 'result', label: t('Kết quả') },
-    { id: 'settings', label: t('Cài đặt') },
-  ]
-
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100">
-      <header className="flex items-center justify-between border-b border-slate-800 px-6 py-3">
-        <div className="font-bold">LAFDEV AI VIDEO TOOL</div>
-        <div className="text-xs text-slate-500">{version}</div>
-      </header>
-      <nav className="flex gap-2 px-6 pt-4">
-        {tabs.map((x) => (
+    <div className="flex h-screen flex-col bg-slate-950 text-slate-100">
+      <header className="flex h-12 shrink-0 items-center gap-3 border-b border-slate-800 bg-slate-900 px-3">
+        <div className="flex items-center gap-2">
+          <span className="flex h-7 w-7 items-center justify-center rounded-md bg-slate-800 text-xs font-bold">LA</span>
+          <span className="font-bold">LAFDEV AI VIDEO TOOL</span>
+          <span className="text-xs text-slate-500">{version}</span>
+        </div>
+        <nav className="flex items-center gap-1">
           <button
-            key={x.id}
-            onClick={() => setTab(x.id)}
-            className={`rounded-lg px-4 py-2 ${tab === x.id ? 'bg-teal-600' : 'bg-slate-800'}`}
+            onClick={() => setTab('workshop')}
+            className={`rounded-lg px-3 py-1.5 text-sm font-medium ${tab === 'workshop' ? 'bg-teal-600 text-white' : 'text-slate-300 hover:bg-slate-800'}`}
           >
-            {x.label}
+            {t('Xưởng tạo video')}
           </button>
-        ))}
-      </nav>
-      {tab === 'idea' && (
-        <IdeaPage
-          onStarted={(id) => {
-            setProjectId(id)
-            setTab('progress')
-          }}
-        />
+          <button
+            onClick={() => setTab('settings')}
+            className={`rounded-lg px-3 py-1.5 text-sm font-medium ${tab === 'settings' ? 'bg-teal-600 text-white' : 'text-slate-300 hover:bg-slate-800'}`}
+          >
+            {t('Cài đặt')}
+          </button>
+        </nav>
+        <div className="ml-auto flex items-center gap-3 text-xs text-slate-300">
+          {gpu && (
+            <span>
+              GPU {gpu.utilPercent}% · {gpu.tempC}°C
+            </span>
+          )}
+          <span className={comfy?.online ? 'text-teal-400' : 'text-slate-500'}>
+            ComfyUI {comfy?.online ? 'Online' : 'Offline'}
+            {comfy?.online ? ` · ${comfy.running}/${comfy.pending}` : ''}
+          </span>
+        </div>
+      </header>
+
+      {tab === 'settings' ? (
+        <main className="min-h-0 flex-1 overflow-y-auto">
+          <SettingsPage />
+        </main>
+      ) : (
+        <main className="grid min-h-0 flex-1 grid-cols-[20rem_minmax(0,1fr)_26rem]">
+          <section className="min-h-0 overflow-y-auto border-r border-slate-800">
+            <ProgressPage projectId={projectId} />
+          </section>
+          <section className="min-h-0 overflow-y-auto">
+            <IdeaPage onStarted={(id) => setProjectId(id)} />
+          </section>
+          <section className="min-h-0 overflow-y-auto border-l border-slate-800">
+            <ResultPage projectId={projectId} />
+          </section>
+        </main>
       )}
-      {tab === 'progress' && <ProgressPage projectId={projectId} />}
-      {tab === 'result' && <ResultPage projectId={projectId} />}
-      {tab === 'settings' && <SettingsPage />}
     </div>
   )
 }

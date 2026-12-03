@@ -18,7 +18,7 @@ export function ResultPage({ projectId }: { projectId: string | null }) {
   if (!state?.script) return <div className="p-6">{t('Chưa có project nào')}</div>
   const s = state.script
   return (
-    <div className="mx-auto max-w-4xl space-y-6 p-6">
+    <div className="space-y-4 p-4">
       <section className="rounded-2xl bg-slate-900 p-5">
         <h2 className="text-lg font-semibold">{t('Gói chữ Cổng A')}</h2>
         <h3 className="mt-3 font-semibold">{t('Kịch bản')}: {s.title}</h3>

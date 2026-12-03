@@ -72,7 +72,7 @@ export function IdeaPage({
   }
 
   return (
-    <div className="mx-auto max-w-3xl space-y-6 p-6">
+    <div className="space-y-4 p-4">
       <section className="rounded-2xl bg-slate-900 p-5">
         <h2 className="mb-4 text-lg font-semibold">{t('Thông số video')}</h2>
         <div className="grid grid-cols-2 gap-4">

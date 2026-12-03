@@ -27,7 +27,7 @@ export function ProgressPage({ projectId }: { projectId: string | null }) {
 
   const pct = progressPercent(state)
   return (
-    <div className="mx-auto max-w-3xl space-y-4 p-6">
+    <div className="space-y-4 p-4">
       <div className="rounded-2xl bg-slate-900 p-5">
         <div className="flex items-center justify-between">
           <h2 className="text-lg font-semibold">{state.script?.title ?? state.idea.text.slice(0, 60)}</h2>

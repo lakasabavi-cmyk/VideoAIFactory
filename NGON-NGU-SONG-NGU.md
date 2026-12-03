@@ -64,3 +64,4 @@ ghi GIỮ VI thì giữ tiếng Việt.
 | Gói chữ Cổng A | Gate A text package |
 | Nhân vật | Character |
 | Bối cảnh | Setting |
+| Xưởng tạo video | Video Workshop |

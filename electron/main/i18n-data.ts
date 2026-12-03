@@ -56,5 +56,6 @@ export const EN: Record<string, string> = {
   "Cảnh báo": "Warnings",
   "Gói chữ Cổng A": "Gate A text package",
   "Nhân vật": "Character",
-  "Bối cảnh": "Setting"
+  "Bối cảnh": "Setting",
+  "Xưởng tạo video": "Video Workshop"
 }
