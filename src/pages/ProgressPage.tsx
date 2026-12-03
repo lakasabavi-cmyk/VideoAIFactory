@@ -414,21 +414,7 @@ export function ProgressPage({
             {state.runStatus === 'waiting' && state.gateStep && (
               <div className="mt-2 rounded-lg border border-amber-800 bg-amber-950/50 p-2">
                 <div className="text-xs text-amber-200">
-                  {t('Step xong rồi. Xem kết quả ở cột phải, đạt thì chạy tiếp step sau, chưa đạt thì chạy lại step này.')}
-                </div>
-                <div className="mt-2 flex gap-2">
-                  <button
-                    className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-500"
-                    onClick={() => void api.approveStage(state.projectId)}
-                  >
-                    {t('Đạt — chạy step tiếp')}
-                  </button>
-                  <button
-                    className="rounded-lg border border-slate-600 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800"
-                    onClick={() => void api.redoStage(state.projectId, state.gateStep!)}
-                  >
-                    {t('Chạy lại step này')}
-                  </button>
+                  {t('Step xong rồi. Xem kết quả và bấm nút của step ở cột phải.')}
                 </div>
               </div>
             )}

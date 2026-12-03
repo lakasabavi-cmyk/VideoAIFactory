@@ -208,3 +208,4 @@ ghi GIỮ VI thì giữ tiếng Việt.
 | Đưa vào dây chuyền | Add to pipeline |
 | AI gợi ý ý tưởng | AI idea suggestions |
 | Agent đang gợi ý ý tưởng... | Agent is suggesting ideas... |
+| Step xong rồi. Xem kết quả và bấm nút của step ở cột phải. | Step finished. Check the result and use the step button on the right. |

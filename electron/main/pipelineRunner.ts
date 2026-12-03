@@ -105,6 +105,7 @@ export class PipelineRunner {
   private stopRequested = false
   private continuousBusySec = 0
   private current: ProjectState | null = null
+  private runningProjectId: string | null = null
   private currentPromptId: string | null = null
   private connectErrors = 0
   private objectInfo: ObjectInfo | null = null
@@ -1439,10 +1440,14 @@ export class PipelineRunner {
   }
 
   async approveStage(state: ProjectState): Promise<ProjectState> {
-    const step = state.gateStep
-    const approved = new Set(state.approvedSteps ?? [])
-    if (step) approved.add(step)
-    const next: ProjectState = { ...state, approvedSteps: [...approved], gateStep: undefined }
+    // Chỉ duyệt đúng cổng đang chờ của trạng thái mới nhất; đang chạy thì bỏ qua
+    // để một cú bấm không duyệt luôn cổng kế tiếp và gọi GPU ngoài ý muốn.
+    const cur = this.current?.projectId === state.projectId ? this.current : state
+    if (this.runningProjectId === cur.projectId) return cur
+    if (cur.runStatus !== 'waiting' || !cur.gateStep) return cur
+    const approved = new Set(cur.approvedSteps ?? [])
+    approved.add(cur.gateStep)
+    const next: ProjectState = { ...cur, approvedSteps: [...approved], gateStep: undefined }
     this.emit(next)
     return this.runProject(next)
   }
@@ -1505,6 +1510,16 @@ export class PipelineRunner {
   }
 
   async runProject(state: ProjectState): Promise<ProjectState> {
+    if (this.runningProjectId === state.projectId) return this.current ?? state
+    this.runningProjectId = state.projectId
+    try {
+      return await this.runProjectInner(state)
+    } finally {
+      this.runningProjectId = null
+    }
+  }
+
+  private async runProjectInner(state: ProjectState): Promise<ProjectState> {
     this.pauseRequested = false
     this.stopRequested = false
     this.continuousBusySec = 0

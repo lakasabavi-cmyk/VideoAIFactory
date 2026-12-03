@@ -195,5 +195,6 @@ export const EN: Record<string, string> = {
   "5 ý tưởng sẽ hiện ở cột phải để anh duyệt từng bước.": "The 5 ideas will appear in the right column for step-by-step approval.",
   "Đưa vào dây chuyền": "Add to pipeline",
   "AI gợi ý ý tưởng": "AI idea suggestions",
-  "Agent đang gợi ý ý tưởng...": "Agent is suggesting ideas..."
+  "Agent đang gợi ý ý tưởng...": "Agent is suggesting ideas...",
+  "Step xong rồi. Xem kết quả và bấm nút của step ở cột phải.": "Step finished. Check the result and use the step button on the right."
 }
