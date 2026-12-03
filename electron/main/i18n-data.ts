@@ -246,5 +246,17 @@ export const EN: Record<string, string> = {
   "Bypass kiểm tra QC ảnh datasheet": "Bypass datasheet QC check",
   "Bật: app không upload ảnh lên Agent để chấm điểm (hợp với Agent miễn phí), chỉ kiểm tra đủ 7 ảnh rồi qua Step 6. Tắt: chấm từng góc chụp, ảnh chưa đạt hiện nút tạo lại.": "On: the app does not upload images to the Agent for scoring (fits free Agents), it only verifies all 7 images before Step 6. Off: each angle is scored, failed images get a regenerate button.",
   "Kiểm tra: bỏ qua (bypass)": "Check: skipped (bypass)",
-  "Bỏ qua kiểm tra QC (bypass)": "QC check skipped (bypass)"
+  "Bỏ qua kiểm tra QC (bypass)": "QC check skipped (bypass)",
+  "Chạy lại step lỗi": "Rerun failed step",
+  "Step bị lỗi": "Failed step",
+  "Tối ưu chi phí Agent": "Agent cost optimization",
+  "Việc sáng tạo (ý tưởng, kịch bản, shot, prompt) dùng model chính. Việc cơ học (kiểm tra nhân vật, chấm QC ảnh/video) dùng model nhanh rẻ hơn. App cộng token từng project và báo chi phí ước tính ở Step 10.": "Creative work (ideas, script, shots, prompts) uses the main model. Mechanical work (character checks, QC scoring) uses a cheaper fast model. The app totals tokens per project and reports estimated cost at Step 10.",
+  "Model nhanh (QC, kiểm tra)": "Fast model (QC, checks)",
+  "Giá token vào (USD/1M)": "Input token price (USD/1M)",
+  "Giá token ra (USD/1M)": "Output token price (USD/1M)",
+  "Token Agent": "Agent tokens",
+  "vào": "in",
+  "ra": "out",
+  "lượt gọi": "calls",
+  "chi phí ước tính": "estimated cost"
 }

@@ -348,6 +348,18 @@ export function ProgressPage({
                     </div>
                     {summary && <div className="mt-0.5 truncate text-[11px] text-slate-400">{summary}</div>}
                     {failed && <div className="mt-0.5 text-[11px] leading-snug text-red-300">{timing.error}</div>}
+                    {failed && state.runStatus === 'error' && step !== 'step1' && (
+                      <span
+                        role="button"
+                        className="mt-1 inline-block cursor-pointer text-[11px] font-medium text-red-200 underline hover:text-red-100"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          void api.redoStage(state.projectId, step === 'step10' ? 'step9' : step)
+                        }}
+                      >
+                        {t('Chạy lại step lỗi')}
+                      </span>
+                    )}
                     {st === 'current' && !failed && state.stageProgress && (
                       <div className="mt-0.5 truncate text-[11px] text-indigo-300">{state.stageProgress}</div>
                     )}

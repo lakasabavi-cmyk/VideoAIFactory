@@ -157,6 +157,25 @@ export function ResultPage({
         </span>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto p-3">
+        {state.runStatus === 'error' && (() => {
+          const failedStep =
+            ['step2', 'step3', 'step4', 'step5', 'step6', 'step7', 'step8', 'step9', 'step10'].find(
+              (k) => state.stepTimings?.[k]?.error,
+            ) ?? 'step2'
+          return (
+            <div className="mb-3 rounded-lg border border-red-800 bg-red-950/50 px-3 py-2">
+              <p className="text-sm text-red-200">
+                {t('Step bị lỗi')}: {state.stepTimings?.[failedStep]?.error ?? state.pauseReason ?? ''}
+              </p>
+              <button
+                className="mt-2 rounded-lg bg-red-700 px-4 py-2 text-sm font-medium text-white hover:bg-red-600"
+                onClick={() => void api.redoStage(state.projectId, failedStep === 'step10' ? 'step9' : failedStep)}
+              >
+                {t('Chạy lại step lỗi')}
+              </button>
+            </div>
+          )
+        })()}
         <section id="result-step1">
           <h3 className="font-semibold">{t('Step 1. AI gợi ý')}</h3>
           {state.ideas && state.ideas.length > 0 ? (
