@@ -877,71 +877,18 @@ export class PipelineRunner {
     const objectInfo = await this.getObjectInfoCached()
     const { video } = this.loadGraphs()
 
-    for (let round = 0; round < 2; round++) {
-      this.checkpoint(cur)
-      cur = this.progress(cur, round === 0 ? 'Dựng RefMod' : 'Dựng lại RefMod')
-      cur = await this.healthGate(cur, 'between_shots')
-      const built = await this.buildRefmodOnce(cur)
-      cur = { ...cur, warnings: [...cur.warnings, ...built.warnings] }
-
-      // Clip test ngắn: prompt trơn tag Subject 1, tắt upscale (lấy bản ORIGINAL).
-      cur = this.progress(cur, 'Render clip test RefMod')
-      const front = (cur.datasheet ?? []).find((d) => d.angle === 'front')!
-      const frontUp = await uploadImage(
-        this.comfyUrl(),
-        `${cur.projectId}_front.png`,
-        fs.readFileSync(this.abs(cur, front.file))
-      )
-      const prepared = this.prepareVideo(objectInfo, {
-        promptH3:
-          'integrated_multimodal_description: [Shot 1] Photorealistic cinematic shot, medium shot. <Subject 1> stands in a bright simple room, turns slowly toward the camera and smiles gently. Smooth steady motion, no camera shake.',
-        firstFrameName: frontUp.name,
-        refmodFile: built.file,
-        framesUsed: 48,
-        seed: randomSeed(),
-        aspectRatio: cur.params.aspectRatio,
-        filenamePrefix: `video_factory/${cur.projectId}/refmod_test`,
-        stage2Upscale: false,
-        testClip: true,
-      })
-      const clipRun = await this.runGpuJobWithHealthRetry(cur, prepared.conversion.api)
-      cur = { ...clipRun.state, gpuBusySecThisSession: clipRun.state.gpuBusySecThisSession + clipRun.busySec }
-      const entry = clipRun.entry
-      const files = prepared.originalExecId ? collectOutputFiles(entry, prepared.originalExecId) : []
-      if (files.length === 0) throw new Error('Clip test RefMod không có file video trả về')
-      const clipFile = this.dir(cur, 'refmod', 'test-clip.mp4')
-      fs.writeFileSync(clipFile, await downloadFile(this.comfyUrl(), files[0]))
-
-      const probe = await probeVideo(this.bins, clipFile)
-      const frames: string[] = []
-      for (const frac of [0.15, 0.5, 0.85]) {
-        const idx = Math.max(0, Math.min(probe.frames - 1, Math.floor(probe.frames * frac)))
-        frames.push((await extractFrameJpeg(this.bins, clipFile, idx, 512)).toString('base64'))
-      }
-      const frontJpeg = await imageJpegBuffer(this.bins, this.abs(cur, front.file), 512)
-      const qc = await this.deps.agent.scoreIdentity({
-        framesBase64: frames,
-        mime: 'image/jpeg',
-        referenceBase64: [frontJpeg.toString('base64')],
-      })
-      cur = {
-        ...cur,
-        refmod: { file: built.file, testClipFile: this.rel(cur, clipFile), identityScore: qc.score },
-      }
-      this.emit(cur)
-      if (qc.pass) break
-      if (round === 0) {
-        cur = { ...cur, warnings: [...cur.warnings, `Clip test RefMod chưa đạt nhận diện (điểm ${qc.score}/10) — sinh lại datasheet mặt và dựng lại RefMod`] }
-        // Sinh lại hai ảnh quyết định nhận diện: cận mặt trước + toàn thân.
-        cur = {
-          ...cur,
-          datasheet: (cur.datasheet ?? []).filter((d) => d.angle !== 'front' && d.angle !== 'full_body'),
-        }
-        cur = await this.stageDatasheetAngles(cur)
-      } else {
-        cur = { ...cur, warnings: [...cur.warnings, `RefMod vẫn chưa đạt nhận diện sau vòng sửa (điểm ${qc.score}/10) — chạy tiếp với bản hiện có`] }
-      }
+    // Step 6 chỉ trích RefMod (~20s như chạy tay): không render clip test,
+    // không chấm nhận diện ở bước này — chất lượng nhân vật kiểm ở Step 8.
+    this.checkpoint(cur)
+    cur = this.progress(cur, 'Dựng RefMod')
+    cur = await this.healthGate(cur, 'between_shots')
+    const built = await this.buildRefmodOnce(cur)
+    cur = {
+      ...cur,
+      warnings: [...cur.warnings, ...built.warnings],
+      refmod: { file: built.file },
     }
+    this.emit(cur)
     const loraName = (cur.refmod?.file ?? '').replace(/\.safetensors$/i, '')
     cur = {
       ...cur,

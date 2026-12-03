@@ -44,6 +44,15 @@ export interface VideoProbe {
 }
 
 export async function probeVideo(bins: FfmpegBins, file: string): Promise<VideoProbe> {
+  try {
+    return await probeWithFfprobe(bins, file)
+  } catch {
+    // Máy không có ffprobe (ENOENT) thì đo bằng chính ffmpeg.
+    return probeWithFfmpeg(bins, file)
+  }
+}
+
+async function probeWithFfprobe(bins: FfmpegBins, file: string): Promise<VideoProbe> {
   const { stdout } = await run(bins.ffprobe, [
     '-v', 'error',
     '-count_frames',
@@ -76,6 +85,41 @@ export async function probeVideo(bins: FfmpegBins, file: string): Promise<VideoP
     height: st.height ?? 0,
     durationSec,
     hasAudio: audio.stdout.toString('utf8').trim().length > 0,
+  }
+}
+
+async function probeWithFfmpeg(bins: FfmpegBins, file: string): Promise<VideoProbe> {
+  // ffmpeg -i in thông tin stream ra stderr và thoát mã 1: đọc stderr trực tiếp.
+  const stderr = await new Promise<string>((resolve, reject) => {
+    execFile(bins.ffmpeg, ['-hide_banner', '-i', file], { timeout: 120_000, maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (err, _stdout, se) => {
+      const text = String(se ?? '')
+      if (text.includes('Stream')) resolve(text)
+      else reject(new Error(`ffmpeg lỗi: ${err?.message ?? 'không đọc được file'}\n${text.slice(-800)}`))
+    })
+  })
+  const dur = /Duration: (\d+):(\d+):([\d.]+)/.exec(stderr)
+  const durationSec = dur ? Number(dur[1]) * 3600 + Number(dur[2]) * 60 + Number(dur[3]) : 0
+  const videoLine = stderr.split('\n').find((l) => /Stream .*Video:/.test(l)) ?? ''
+  const dim = /(\d{2,5})x(\d{2,5})/.exec(videoLine)
+  const fpsM = /([\d.]+) fps/.exec(videoLine)
+  const fps = fpsM ? Number(fpsM[1]) : 24
+  const hasAudio = /Stream .*Audio:/.test(stderr)
+  // Đếm frame thật bằng decode copy sang null.
+  let frames = Math.round(durationSec * fps)
+  try {
+    const { stderr: countErr } = await run(bins.ffmpeg, ['-hide_banner', '-i', file, '-map', '0:v:0', '-c', 'copy', '-f', 'null', '-'])
+    const m = [...countErr.matchAll(/frame=\s*(\d+)/g)].pop()
+    if (m) frames = Number(m[1])
+  } catch {
+    // giữ ước lượng duration*fps
+  }
+  return {
+    frames,
+    fps,
+    width: dim ? Number(dim[1]) : 0,
+    height: dim ? Number(dim[2]) : 0,
+    durationSec,
+    hasAudio,
   }
 }
 
