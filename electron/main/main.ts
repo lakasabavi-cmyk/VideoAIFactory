@@ -1,5 +1,7 @@
-import { app, BrowserWindow, ipcMain } from 'electron'
+import { app, BrowserWindow, ipcMain, net, protocol, shell } from 'electron'
+import fs from 'node:fs'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import type {
   ProjectParams,
   ProjectState,
@@ -10,7 +12,14 @@ import { getGpuStats } from './gpustats'
 import { setMainLang } from './i18n'
 import { initLogger, log } from './logger'
 import { PipelineRunner } from './pipelineRunner'
-import { listProjects, loadProject, saveProject } from './projectStore'
+import {
+  initProjectStore,
+  listProjects,
+  loadProject,
+  projectDir,
+  projectsRoot,
+  saveProject,
+} from './projectStore'
 import { loadSettings, saveSettings, type VideoAppSettings } from './settings'
 
 let win: BrowserWindow | null = null
@@ -22,9 +31,22 @@ function emitState(state: ProjectState) {
   win?.webContents.send('runner:state', state)
 }
 
+function workflowsDir(): string {
+  return path.join(app.getAppPath(), 'workflows')
+}
+
 function getRunner(): PipelineRunner {
   if (!runner) {
-    runner = new PipelineRunner(createAgent(loadSettings().agent), (e) => emitState(e.state))
+    runner = new PipelineRunner({
+      agent: createAgent(loadSettings().agent),
+      settings: () => loadSettings(),
+      gpu: async () => {
+        const g = await getGpuStats().catch(() => null)
+        return g ? { tempC: g.tempC, utilPercent: g.utilPercent } : null
+      },
+      workflowsDir: workflowsDir(),
+      onEvent: (e) => emitState(e.state),
+    })
   }
   return runner
 }
@@ -33,12 +55,21 @@ function newProjectId(): string {
   return `prj-${Date.now().toString(36)}`
 }
 
+function startRun(state: ProjectState) {
+  void getRunner()
+    .runProject(state)
+    .catch((err) => {
+      log('error', `Pipeline lỗi: ${err instanceof Error ? err.message : String(err)}`)
+      emitState({ ...state, runStatus: 'error', pauseReason: String(err) })
+    })
+}
+
 function registerIpc() {
   ipcMain.handle('settings:get', () => loadSettings())
   ipcMain.handle('settings:save', (_e, s: VideoAppSettings) => {
     const saved = saveSettings(s)
     setMainLang(saved.language)
-    runner = null // agent config có thể đã đổi
+    runner = null // agent/cài đặt có thể đã đổi
     return saved
   })
   ipcMain.handle('app:version', () => app.getVersion())
@@ -94,18 +125,20 @@ function registerIpc() {
       }
       saveProject(state)
       emitState(state)
-      // Chạy nền; UI nhận tiến trình qua sự kiện runner:state.
-      void getRunner()
-        .runTextPipeline(state)
-        .catch((err) => {
-          log('error', `Pipeline lỗi: ${err instanceof Error ? err.message : String(err)}`)
-          emitState({ ...state, runStatus: 'error', pauseReason: String(err) })
-        })
+      startRun(state)
       return state
     }
   )
 
   ipcMain.handle('project:list', () => listProjects())
+  ipcMain.handle('project:get', (_e, projectId: string) => loadProject(projectId))
+  ipcMain.handle('project:open-folder', async (_e, projectId: string) => {
+    await shell.openPath(projectDir(projectId))
+  })
+  ipcMain.handle('project:open-file', async (_e, projectId: string, relFile: string) => {
+    const p = path.join(projectDir(projectId), relFile)
+    if (fs.existsSync(p)) await shell.openPath(p)
+  })
 
   ipcMain.handle('runner:pause', (_e, projectId: string) => {
     const st = currentState?.projectId === projectId ? currentState : loadProject(projectId)
@@ -120,7 +153,7 @@ function registerIpc() {
   ipcMain.handle('runner:resume', async (_e, projectId: string) => {
     const st = loadProject(projectId)
     if (!st) return null
-    void getRunner().resumeProject(st).catch((err) => log('error', String(err)))
+    startRun(st)
     return st
   })
 
@@ -140,6 +173,12 @@ function registerIpc() {
 // là đủ; tắt tăng tốc phần cứng để loại hẳn tiến trình GPU của Chromium —
 // trên máy người dùng tiến trình đó từng crash liên tục. Gọi trước khi app ready.
 app.disableHardwareAcceleration()
+
+// Giao thức media:// phục vụ file trong thư mục project cho UI (video master,
+// ảnh datasheet/keyframe): media://<projectId>/<đường dẫn tương đối>.
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'media', privileges: { standard: true, secure: true, stream: true } },
+])
 
 function createWindow() {
   win = new BrowserWindow({
@@ -164,7 +203,25 @@ app.whenReady().then(() => {
   initLogger(app.getPath('userData'))
   const settings = loadSettings()
   setMainLang(settings.language)
+  initProjectStore(settings.projectsDir?.trim() || path.join(app.getPath('userData'), 'projects'))
   log('info', `LAFDEV AI VIDEO TOOL ${app.getVersion()} khởi động`)
+
+  protocol.handle('media', async (request) => {
+    try {
+      const url = new URL(request.url)
+      const projectId = url.hostname
+      const rel = decodeURIComponent(url.pathname.replace(/^\//, ''))
+      const root = path.resolve(projectsRoot(), projectId)
+      const filePath = path.resolve(root, rel)
+      if (!filePath.startsWith(root) || !fs.existsSync(filePath)) {
+        return new Response('Not found', { status: 404 })
+      }
+      return net.fetch(pathToFileURL(filePath).toString())
+    } catch {
+      return new Response('Error', { status: 500 })
+    }
+  })
+
   registerIpc()
   createWindow()
   app.on('activate', () => {

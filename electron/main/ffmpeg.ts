@@ -1,0 +1,362 @@
+// ffmpeg/ffprobe helpers: mọi cắt/ghép tính theo frame ở 24fps.
+// - Trích frame đúng chỉ số bằng select eq(n\,X).
+// - Ghép frame-accurate bằng trim=start_frame/end_frame + concat filter.
+// - So khớp tương đồng frame bằng gray 64x64 (mean abs diff) cho khử trùng.
+import { execFile } from 'node:child_process'
+import fs from 'node:fs'
+import path from 'node:path'
+
+export interface FfmpegBins {
+  ffmpeg: string
+  ffprobe: string
+}
+
+export function resolveFfmpegBins(ffmpegPath?: string): FfmpegBins {
+  const ff = (ffmpegPath ?? '').trim()
+  if (ff) {
+    const dir = path.dirname(ff)
+    const probeName = process.platform === 'win32' ? 'ffprobe.exe' : 'ffprobe'
+    return { ffmpeg: ff, ffprobe: path.join(dir, probeName) }
+  }
+  return { ffmpeg: 'ffmpeg', ffprobe: 'ffprobe' }
+}
+
+function run(bin: string, args: string[], timeoutMs = 600_000): Promise<{ stdout: Buffer; stderr: string }> {
+  return new Promise((resolve, reject) => {
+    execFile(bin, args, { timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => {
+      if (err) {
+        const tail = String(stderr ?? '').slice(-800)
+        reject(new Error(`${path.basename(bin)} lỗi: ${err.message}\n${tail}`))
+        return
+      }
+      resolve({ stdout: Buffer.isBuffer(stdout) ? stdout : Buffer.from(String(stdout)), stderr: String(stderr ?? '') })
+    })
+  })
+}
+
+export interface VideoProbe {
+  frames: number
+  fps: number
+  width: number
+  height: number
+  durationSec: number
+  hasAudio: boolean
+}
+
+export async function probeVideo(bins: FfmpegBins, file: string): Promise<VideoProbe> {
+  const { stdout } = await run(bins.ffprobe, [
+    '-v', 'error',
+    '-count_frames',
+    '-select_streams', 'v:0',
+    '-show_entries', 'stream=width,height,r_frame_rate,avg_frame_rate,nb_read_frames,duration',
+    '-of', 'json',
+    file,
+  ])
+  const data = JSON.parse(stdout.toString('utf8')) as {
+    streams?: { width?: number; height?: number; r_frame_rate?: string; avg_frame_rate?: string; nb_read_frames?: string; duration?: string }[]
+  }
+  const st = data.streams?.[0] ?? {}
+  const parseRate = (r?: string) => {
+    if (!r) return 24
+    const [a, b] = r.split('/').map(Number)
+    return b ? a / b : a || 24
+  }
+  const fps = parseRate(st.avg_frame_rate ?? st.r_frame_rate)
+  const durationSec = Number(st.duration ?? 0)
+  let frames = Number(st.nb_read_frames ?? 0)
+  if (!frames && durationSec > 0) frames = Math.round(durationSec * fps)
+
+  const audio = await run(bins.ffprobe, [
+    '-v', 'error', '-select_streams', 'a', '-show_entries', 'stream=index', '-of', 'csv=p=0', file,
+  ]).catch(() => ({ stdout: Buffer.alloc(0), stderr: '' }))
+  return {
+    frames,
+    fps,
+    width: st.width ?? 0,
+    height: st.height ?? 0,
+    durationSec,
+    hasAudio: audio.stdout.toString('utf8').trim().length > 0,
+  }
+}
+
+/** Trích đúng frame chỉ số 0-based ra PNG. */
+export async function extractFramePng(
+  bins: FfmpegBins,
+  video: string,
+  frameIndex: number,
+  outPng: string
+): Promise<void> {
+  fs.mkdirSync(path.dirname(outPng), { recursive: true })
+  await run(bins.ffmpeg, [
+    '-y', '-v', 'error',
+    '-i', video,
+    '-vf', `select='eq(n\\,${frameIndex})'`,
+    '-vsync', 'vfr',
+    '-frames:v', '1',
+    outPng,
+  ])
+  if (!fs.existsSync(outPng)) throw new Error(`Không trích được frame ${frameIndex} từ ${path.basename(video)}`)
+}
+
+/** Trích frame thu nhỏ JPEG (cho Agent vision) trả Buffer. */
+export async function extractFrameJpeg(
+  bins: FfmpegBins,
+  video: string,
+  frameIndex: number,
+  width = 512
+): Promise<Buffer> {
+  const { stdout } = await run(bins.ffmpeg, [
+    '-v', 'error',
+    '-i', video,
+    '-vf', `select='eq(n\\,${frameIndex})',scale=${width}:-2`,
+    '-vsync', 'vfr',
+    '-frames:v', '1',
+    '-f', 'image2pipe',
+    '-vcodec', 'mjpeg',
+    '-q:v', '4',
+    'pipe:1',
+  ])
+  if (stdout.length === 0) throw new Error(`Không trích được frame QC ${frameIndex}`)
+  return stdout
+}
+
+/** Thu nhỏ ảnh tĩnh thành JPEG Buffer (gửi Agent vision chấm QC). */
+export async function imageJpegBuffer(
+  bins: FfmpegBins,
+  imageFile: string,
+  width = 768
+): Promise<Buffer> {
+  const { stdout } = await run(bins.ffmpeg, [
+    '-v', 'error',
+    '-i', imageFile,
+    '-vf', `scale=${width}:-2`,
+    '-frames:v', '1',
+    '-f', 'image2pipe',
+    '-vcodec', 'mjpeg',
+    '-q:v', '4',
+    'pipe:1',
+  ])
+  if (stdout.length === 0) throw new Error(`Không đọc được ảnh ${path.basename(imageFile)}`)
+  return stdout
+}
+
+/** Gray 64x64 raw của một frame (để so khớp tương đồng). */
+async function frameGray64(bins: FfmpegBins, video: string, frameIndex: number): Promise<Buffer> {
+  const { stdout } = await run(bins.ffmpeg, [
+    '-v', 'error',
+    '-i', video,
+    '-vf', `select='eq(n\\,${frameIndex})',scale=64:64,format=gray`,
+    '-vsync', 'vfr',
+    '-frames:v', '1',
+    '-f', 'rawvideo',
+    'pipe:1',
+  ])
+  return stdout
+}
+
+/** Độ tương đồng 0..1 (1 = giống hệt) giữa hai frame. */
+export async function frameSimilarity(
+  bins: FfmpegBins,
+  a: { video: string; frame: number },
+  b: { video: string; frame: number }
+): Promise<number> {
+  const [ga, gb] = await Promise.all([
+    frameGray64(bins, a.video, a.frame),
+    frameGray64(bins, b.video, b.frame),
+  ])
+  const n = Math.min(ga.length, gb.length)
+  if (n === 0) return 0
+  let sum = 0
+  for (let i = 0; i < n; i++) sum += Math.abs(ga[i] - gb[i])
+  const mad = sum / n
+  return Math.max(0, 1 - mad / 255)
+}
+
+/**
+ * Đếm số frame đầu của take sau trùng với cuối take trước (khớp CONTINUE).
+ * Take sau sinh từ frame (framesUsedPrev-3) của take trước nên frame k của
+ * take sau xấp xỉ frame (framesUsedPrev-3+k) của take trước với k=0,1,2.
+ * Trả số frame trùng dẫn đầu (0..maxDrop); lỗi đo -> null (caller dự phòng 3).
+ */
+export async function measureJoinOverlap(
+  bins: FfmpegBins,
+  prev: { video: string; framesUsed: number },
+  next: { video: string },
+  maxDrop = 6
+): Promise<{ overlap: number; similarities: number[] } | null> {
+  try {
+    const sims: number[] = []
+    let overlap = 0
+    for (let k = 0; k <= maxDrop; k++) {
+      const prevIdx = Math.min(prev.framesUsed - 3 + k, prev.framesUsed - 1)
+      if (prevIdx < 0) return null
+      const s = await frameSimilarity(bins, { video: next.video, frame: k }, { video: prev.video, frame: prevIdx })
+      sims.push(Math.round(s * 1000) / 1000)
+      if (s >= 0.9) overlap = k + 1
+      else break
+    }
+    return { overlap: Math.min(overlap, maxDrop), similarities: sims }
+  } catch {
+    return null
+  }
+}
+
+export interface StitchSegment {
+  video: string
+  /** Frame bắt đầu lấy trong take (sau khi bỏ trùng). */
+  startFrame: number
+  /** Số frame đóng góp vào timeline. */
+  frameCount: number
+  hasAudio: boolean
+}
+
+export interface StitchResult {
+  totalFrames: number
+  adjustedLastBy: number
+  paddedFrames: number
+}
+
+/**
+ * Ghép các segment frame-accurate thành master 24fps.
+ * - Mỗi segment: trim đúng [startFrame, startFrame+frameCount).
+ * - Thoại: audio cắt tại cùng biên frame (startFrame/24, frameCount/24).
+ * - Tổng frame phải bằng targetFrames: lệch thì chỉnh segment cuối
+ *   (thiếu -> tpad lặp frame cuối; thừa -> cắt bớt).
+ */
+export async function stitchSegments(
+  bins: FfmpegBins,
+  segments: StitchSegment[],
+  outFile: string,
+  opts: { keepAudio: boolean; targetFrames: number; fps?: number }
+): Promise<StitchResult> {
+  const fps = opts.fps ?? 24
+  if (segments.length === 0) throw new Error('Không có segment nào để ghép')
+  fs.mkdirSync(path.dirname(outFile), { recursive: true })
+
+  const sum = segments.reduce((a, s) => a + s.frameCount, 0)
+  const diff = opts.targetFrames - sum
+  const adjusted = segments.map((s) => ({ ...s }))
+  let paddedFrames = 0
+  if (diff !== 0) {
+    const last = adjusted[adjusted.length - 1]
+    if (diff > 0) {
+      // Cần thêm frame: lấy thêm từ take cuối nếu còn, thiếu nữa thì tpad.
+      const probe = await probeVideo(bins, last.video)
+      const available = Math.max(0, probe.frames - (last.startFrame + last.frameCount))
+      const takeMore = Math.min(diff, available)
+      last.frameCount += takeMore
+      paddedFrames = diff - takeMore
+    } else {
+      last.frameCount = Math.max(1, last.frameCount + diff)
+    }
+  }
+
+  const args: string[] = ['-y', '-v', 'error']
+  for (const s of adjusted) args.push('-i', s.video)
+
+  const filters: string[] = []
+  const vLabels: string[] = []
+  const aLabels: string[] = []
+  adjusted.forEach((s, i) => {
+    const end = s.startFrame + s.frameCount
+    filters.push(
+      `[${i}:v]trim=start_frame=${s.startFrame}:end_frame=${end},setpts=PTS-STARTPTS,fps=${fps}[v${i}]`
+    )
+    vLabels.push(`[v${i}]`)
+    if (opts.keepAudio) {
+      const aStart = (s.startFrame / fps).toFixed(4)
+      const aDur = (s.frameCount / fps).toFixed(4)
+      if (s.hasAudio) {
+        filters.push(`[${i}:a]atrim=start=${aStart}:duration=${aDur},asetpts=PTS-STARTPTS[a${i}]`)
+      } else {
+        filters.push(`anullsrc=channel_layout=stereo:sample_rate=48000,atrim=duration=${aDur}[a${i}]`)
+      }
+      aLabels.push(`[a${i}]`)
+    }
+  })
+  let vOut = 'vout'
+  if (adjusted.length === 1) {
+    vOut = 'v0'
+  } else {
+    filters.push(`${vLabels.join('')}concat=n=${adjusted.length}:v=1:a=0[vout]`)
+  }
+  if (paddedFrames > 0) {
+    filters.push(`[${vOut}]tpad=stop_mode=clone:stop_duration=${(paddedFrames / fps).toFixed(4)}[vpad]`)
+    vOut = 'vpad'
+  }
+  let aOut: string | null = null
+  if (opts.keepAudio) {
+    if (adjusted.length === 1) aOut = 'a0'
+    else {
+      filters.push(`${aLabels.join('')}concat=n=${adjusted.length}:v=0:a=1[aout]`)
+      aOut = 'aout'
+    }
+    if (paddedFrames > 0) {
+      filters.push(`[${aOut}]apad=pad_dur=${(paddedFrames / fps).toFixed(4)}[apad]`)
+      aOut = 'apad'
+    }
+  }
+
+  args.push('-filter_complex', filters.join(';'))
+  args.push('-map', `[${vOut}]`)
+  if (aOut) args.push('-map', `[${aOut}]`, '-c:a', 'aac', '-b:a', '160k')
+  else args.push('-an')
+  args.push(
+    '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '16',
+    '-pix_fmt', 'yuv420p', '-r', String(fps),
+    '-movflags', '+faststart',
+    outFile
+  )
+  await run(bins.ffmpeg, args)
+
+  const probe = await probeVideo(bins, outFile)
+  return { totalFrames: probe.frames, adjustedLastBy: diff, paddedFrames }
+}
+
+/** Segment đen dự phòng khi shot không có take nào (giữ đúng tổng frame). */
+export async function makeBlackSegment(
+  bins: FfmpegBins,
+  outFile: string,
+  frames: number,
+  width: number,
+  height: number,
+  fps = 24
+): Promise<void> {
+  fs.mkdirSync(path.dirname(outFile), { recursive: true })
+  await run(bins.ffmpeg, [
+    '-y', '-v', 'error',
+    '-f', 'lavfi',
+    '-i', `color=c=black:s=${width}x${height}:r=${fps}`,
+    '-frames:v', String(frames),
+    '-c:v', 'libx264', '-pix_fmt', 'yuv420p',
+    outFile,
+  ])
+}
+
+/** Trích audio 16kHz mono WAV (cho ASR qua Agent). */
+export async function extractAudioWav(bins: FfmpegBins, video: string): Promise<Buffer> {
+  const { stdout } = await run(bins.ffmpeg, [
+    '-v', 'error',
+    '-i', video,
+    '-vn', '-ac', '1', '-ar', '16000',
+    '-f', 'wav',
+    'pipe:1',
+  ])
+  return stdout
+}
+
+/** Mức âm lượng trung bình (dB) — kiểm tra có tiếng nói thật. */
+export async function audioMeanVolumeDb(bins: FfmpegBins, video: string): Promise<number | null> {
+  try {
+    const { stderr } = await run(bins.ffmpeg, [
+      '-v', 'info',
+      '-i', video,
+      '-vn', '-af', 'volumedetect',
+      '-f', 'null', '-',
+    ])
+    const m = stderr.match(/mean_volume:\s*(-?[\d.]+) dB/)
+    return m ? Number(m[1]) : null
+  } catch {
+    return null
+  }
+}

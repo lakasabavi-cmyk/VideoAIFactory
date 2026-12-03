@@ -1,6 +1,8 @@
 import { buildH3Prompt } from '../../../src/lib/pipeline/prompt'
 import { cleanIdea, ideaIssues } from '../../../src/lib/pipeline/ideas'
+import { parseVisionScore, type VisionScore } from '../../../src/lib/pipeline/qc'
 import type {
+  CharacterBrief,
   IdeaSuggestion,
   ProjectParams,
   ScriptDoc,
@@ -187,5 +189,186 @@ export class GeminiAgent implements AgentProvider {
     // Prompt dựng xác định từ sáu trường (buildH3Prompt) để không lệ thuộc
     // văn phong từng lần gọi; Agent vẫn là người phân cảnh ở bước trước.
     return shots.map((s) => ({ ...s, promptH3: buildH3Prompt(s, params) }))
+  }
+
+  /** Gọi Gemini đa phương thức (text + ảnh/audio inline base64). */
+  private async callMedia(
+    prompt: string,
+    media: { mime: string; dataBase64: string }[]
+  ): Promise<string> {
+    if (!this.cfg.apiKey) throw new Error('Chưa nhập API key của Agent trong Cài đặt.')
+    const models = [this.cfg.model || 'gemini-3.8-flash', FALLBACK_MODEL]
+    let lastErr: Error | null = null
+    for (const model of models) {
+      try {
+        const url = `${this.cfg.apiUrl.replace(/\/$/, '')}/models/${model}:generateContent`
+        const parts: unknown[] = [{ text: prompt }]
+        for (const m of media) parts.push({ inlineData: { mimeType: m.mime, data: m.dataBase64 } })
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': this.cfg.apiKey },
+          body: JSON.stringify({ contents: [{ parts }] }),
+          signal: AbortSignal.timeout(120_000),
+        })
+        if (!res.ok) {
+          const txt = await res.text().catch(() => '')
+          throw new Error(`Gemini HTTP ${res.status}: ${txt.slice(0, 300)}`)
+        }
+        const data = (await res.json()) as {
+          candidates?: { content?: { parts?: { text?: string }[] } }[]
+        }
+        const text = (data.candidates?.[0]?.content?.parts ?? []).map((p) => p.text ?? '').join('')
+        if (!text) throw new Error('Gemini trả về rỗng.')
+        return text
+      } catch (e) {
+        lastErr = e instanceof Error ? e : new Error(String(e))
+        const retryable = /HTTP (404|503|429)/.test(lastErr.message) || /timeout/i.test(lastErr.message)
+        log('warn', `Gemini vision model ${model} lỗi: ${lastErr.message.slice(0, 200)}`)
+        if (!retryable) break
+      }
+    }
+    throw lastErr ?? new Error('Gemini không phản hồi.')
+  }
+
+  private async visionScore(prompt: string, media: { mime: string; dataBase64: string }[]): Promise<VisionScore> {
+    const text = await this.callMedia(
+      `${prompt}\nTrả về DUY NHẤT JSON: {"score":0,"pass":true,"reasons":["..."]} — score 0..10, pass khi score>=7 và không lỗi nghiêm trọng, reasons nêu lỗi cụ thể bằng tiếng Việt.`,
+      media
+    )
+    return parseVisionScore(extractJson<unknown>(text))
+  }
+
+  async designCharacter(params: ProjectParams, script: ScriptDoc): Promise<CharacterBrief> {
+    const prompt = [
+      'Thiết kế nhân vật chính cho video AI từ kịch bản dưới đây. Nhân vật phải hợp nội dung, thể loại và bối cảnh; mô tả đủ để sinh ảnh nhất quán nhiều góc.',
+      `Kịch bản: ${script.title} — ${script.logline}`,
+      this.paramsText(params),
+      'Trả về DUY NHẤT JSON: {"description":"mô tả ngoại hình tiếng Anh: tuổi, dáng người, khuôn mặt, tóc, da","outfit":"trang phục chuẩn tiếng Anh, một bộ duy nhất dùng xuyên suốt","moleSide":"none|left|right"} — moleSide là phía màn hình của nốt ruồi dưới mắt khi nhìn thẳng, mặc định "none" trừ khi nhân vật cần nốt ruồi nhận diện.',
+    ].join('\n\n')
+    const r = await this.call(prompt, false)
+    const brief = extractJson<CharacterBrief>(r.text)
+    return {
+      description: String(brief.description ?? ''),
+      outfit: String(brief.outfit ?? ''),
+      moleSide: brief.moleSide === 'left' || brief.moleSide === 'right' ? brief.moleSide : 'none',
+    }
+  }
+
+  async scoreDatasheetImage(input: {
+    imageBase64: string
+    mime: string
+    angle: string
+    brief: CharacterBrief
+    expectFullBody: boolean
+  }): Promise<VisionScore> {
+    const mole =
+      input.brief.moleSide === 'none'
+        ? 'Nhân vật không có nốt ruồi: mặt phải sạch, không chấm/nốt ruồi lạ.'
+        : `Nốt ruồi nhận diện phải nằm dưới mắt phía ${input.brief.moleSide === 'left' ? 'trái' : 'phải'} màn hình, chỉ một nốt.`
+    const prompt = [
+      `Chấm ảnh datasheet nhân vật góc "${input.angle}" để làm tham chiếu nhận diện cho video AI.`,
+      `Nhân vật chuẩn: ${input.brief.description}. Trang phục chuẩn: ${input.brief.outfit}.`,
+      'Kiểm tra nghiêm ngặt: (1) hai mắt cùng hình dáng, mí hai bên khớp, con ngươi tròn và hướng nhìn hai mắt khớp, lông mi không bết/vẽ; (2) mặt không méo, tay không biến dạng; (3) trang phục đúng chuẩn; (4) đúng góc chụp yêu cầu.',
+      input.expectFullBody
+        ? 'Ảnh toàn thân: tỷ lệ khoảng 8 đầu người, chân dài khoảng 47-49% chiều cao, đầu kích thước tự nhiên không to quá khổ, thấy đủ từ đầu tới giày.'
+        : 'Ảnh chân dung: mặt rõ nét, mắt đọc rõ ở mức chi tiết.',
+      mole,
+      'Lỗi mắt (hai mắt khác hình/mí lệch/con ngươi lệch) hoặc mặt méo là lỗi nghiêm trọng, score tối đa 4.',
+    ].join('\n')
+    return this.visionScore(prompt, [{ mime: input.mime, dataBase64: input.imageBase64 }])
+  }
+
+  async scoreKeyframe(input: {
+    imageBase64: string
+    mime: string
+    referenceBase64: string[]
+    shotDescription: string
+  }): Promise<VisionScore> {
+    const prompt = [
+      'Chấm ảnh keyframe cho video AI. Ảnh đầu tiên là keyframe cần chấm; các ảnh sau là datasheet tham chiếu nhận diện.',
+      `Mô tả shot: ${input.shotDescription}`,
+      'Kiểm tra: (1) nhân vật trong keyframe là cùng một người với datasheet (mặt, tóc, trang phục); (2) tư thế/bối cảnh khớp mô tả shot; (3) mắt không lỗi (hai mắt khớp hình/mí, con ngươi tròn cùng hướng), tay không biến dạng nghiêm trọng.',
+      'Sai người hoặc mặt méo là lỗi nghiêm trọng, score tối đa 4.',
+    ].join('\n')
+    return this.visionScore(prompt, [
+      { mime: input.mime, dataBase64: input.imageBase64 },
+      ...input.referenceBase64.map((d) => ({ mime: input.mime, dataBase64: d })),
+    ])
+  }
+
+  async scoreTake(input: {
+    framesBase64: string[]
+    mime: string
+    referenceBase64: string[]
+    shot: Shot
+    params: ProjectParams
+  }): Promise<VisionScore> {
+    const prompt = [
+      'Chấm một take video AI qua các frame trích theo thứ tự thời gian. Các frame đầu là của take; ảnh cuối là datasheet tham chiếu nhận diện.',
+      `Shot yêu cầu: ${input.shot.action}. Cỡ cảnh: ${input.shot.framingAngles}. Máy: ${input.shot.cameraMovements}.`,
+      'Kiểm tra: (1) nhân vật đúng người trong datasheet xuyên suốt các frame; (2) hành động khớp yêu cầu shot; (3) mắt không lỗi nghiêm trọng, tay không biến dạng rõ, không vật thể lạ xuất hiện; (4) khung hình đúng cỡ cảnh, nhân vật không bị cắt mất đầu/chân ngoài ý muốn.',
+      'Sai người, mặt méo hoặc tay biến dạng nghiêm trọng: score tối đa 4.',
+    ].join('\n')
+    return this.visionScore(prompt, [
+      ...input.framesBase64.map((d) => ({ mime: input.mime, dataBase64: d })),
+      ...input.referenceBase64.map((d) => ({ mime: input.mime, dataBase64: d })),
+    ])
+  }
+
+  async scoreJoin(input: { prevLastBase64: string; nextFirstBase64: string; mime: string }): Promise<VisionScore> {
+    const prompt = [
+      'Chấm khớp nối hai shot video liên tiếp. Ảnh 1: frame cuối shot trước. Ảnh 2: frame đầu shot sau (sinh từ frame gần cuối shot trước).',
+      'Kiểm tra: cùng nhân vật, cùng bối cảnh/ánh sáng, tư thế nối tiếp tự nhiên, không nhảy vị trí đột ngột. Score cao khi hai frame gần như liên tục.',
+    ].join('\n')
+    return this.visionScore(prompt, [
+      { mime: input.mime, dataBase64: input.prevLastBase64 },
+      { mime: input.mime, dataBase64: input.nextFirstBase64 },
+    ])
+  }
+
+  async scoreIdentity(input: {
+    framesBase64: string[]
+    mime: string
+    referenceBase64: string[]
+  }): Promise<VisionScore> {
+    const prompt = [
+      'Chấm nhận diện clip test RefMod: các frame đầu trích từ clip test, ảnh cuối là datasheet chuẩn.',
+      'Kiểm tra nhân vật trong clip có phải cùng một người với datasheet không (mặt, tóc, dáng, trang phục), mắt có lỗi nghiêm trọng không. Sai người: score tối đa 3.',
+    ].join('\n')
+    return this.visionScore(prompt, [
+      ...input.framesBase64.map((d) => ({ mime: input.mime, dataBase64: d })),
+      ...input.referenceBase64.map((d) => ({ mime: input.mime, dataBase64: d })),
+    ])
+  }
+
+  async transcribeAudio(input: { audioBase64: string; mime: string; expectedLine: string }): Promise<{ transcript: string }> {
+    const text = await this.callMedia(
+      'Nghe đoạn audio và chép lại nguyên văn lời nói tiếng Việt trong đó. Chỉ trả về DUY NHẤT JSON: {"transcript":"..."} — không có lời nói thì transcript rỗng.',
+      [{ mime: input.mime, dataBase64: input.audioBase64 }]
+    )
+    const parsed = extractJson<{ transcript?: string }>(text)
+    return { transcript: String(parsed.transcript ?? '') }
+  }
+
+  async reviseShotPrompt(shot: Shot, script: ScriptDoc, params: ProjectParams, failureReasons: string[]): Promise<string> {
+    const prompt = [
+      'Sửa prompt video H3 của shot sau vì các take trước bị loại. Giữ đúng nhịp kịch bản, sáu trường quay phim và tag <Subject 1>; đơn giản hóa hành động khó (ít cử động tay gần mặt, một việc khó duy nhất), giữ nhận diện trong RefMod nên không tả mặt/tóc/trang phục.',
+      `Lý do take bị loại: ${failureReasons.join('; ')}`,
+      `Shot: ${JSON.stringify({ ...shot, promptH3: undefined })}`,
+      `Prompt hiện tại: ${shot.promptH3 ?? ''}`,
+      `Kịch bản: ${script.title} — ${script.logline}`,
+      this.paramsText(params),
+      'Trả về DUY NHẤT JSON: {"promptH3":"prompt mới đầy đủ"}',
+    ].join('\n\n')
+    const r = await this.call(prompt, false)
+    const parsed = extractJson<{ promptH3?: string }>(r.text)
+    return String(parsed.promptH3 ?? shot.promptH3 ?? '')
+  }
+
+  async shortenDialogue(line: string): Promise<string> {
+    const prompt = `Rút ngắn câu thoại tiếng Việt sau còn tối đa 8 chữ, giữ ý chính và cảm xúc: "${line}". Trả về DUY NHẤT JSON: {"line":"..."}`
+    const r = await this.call(prompt, false)
+    const parsed = extractJson<{ line?: string }>(r.text)
+    return String(parsed.line ?? line)
   }
 }

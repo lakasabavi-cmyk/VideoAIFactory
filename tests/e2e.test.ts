@@ -1,0 +1,278 @@
+/**
+ * E2E: chạy project thật qua PipelineRunner + StubAgent + mock ComfyUI
+ * (sinh file video/ảnh thật bằng ffmpeg) từ duyệt ý tưởng đến master.
+ */
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createHash } from 'node:crypto'
+import { startMockComfy, type MockComfy } from './mockComfy'
+import { PipelineRunner } from '../electron/main/pipelineRunner'
+import { StubAgent } from '../electron/main/agent/stub'
+import { initProjectStore, projectDir, saveProject } from '../electron/main/projectStore'
+import { resolveFfmpegBins, probeVideo, extractFramePng } from '../electron/main/ffmpeg'
+import { DEFAULT_HEALTH_RULES } from '../src/lib/pipeline/types'
+import type { ProjectParams, ProjectState } from '../src/lib/pipeline/types'
+import type { VideoAppSettings } from '../electron/main/settings'
+
+const appDir = join(import.meta.dirname, '..')
+const bins = resolveFfmpegBins()
+
+interface Harness {
+  mock: MockComfy
+  runner: PipelineRunner
+  root: string
+  states: ProjectState[]
+  cleanup: () => Promise<void>
+}
+
+async function makeHarness(opts: {
+  videoDelayMs?: number
+  gpuTemp?: () => number | null
+  health?: Partial<VideoAppSettings['health']>
+  onEvent?: (s: ProjectState, runner: PipelineRunner) => void
+}): Promise<Harness> {
+  const root = await mkdtemp(join(tmpdir(), 'vaf-e2e-'))
+  const projectsDir = join(root, 'projects')
+  initProjectStore(projectsDir)
+  const mock = await startMockComfy({ outDir: join(root, 'comfy-out'), videoDelayMs: opts.videoDelayMs ?? 30 })
+  const states: ProjectState[] = []
+  const settings = (): VideoAppSettings => ({
+    comfyUrl: mock.url,
+    workflowPath: '',
+    imageWorkflowPath: '',
+    language: 'vi',
+    agent: { providerId: 'stub', apiKey: '', model: '', apiUrl: '' },
+    health: { ...DEFAULT_HEALTH_RULES, batchRestMinMinutes: 0.01, ...opts.health },
+    genres: [],
+    projectsDir,
+    ffmpegPath: '',
+    voiceSamplePath: '',
+    stage2Upscale: true,
+  })
+  let runner: PipelineRunner
+  runner = new PipelineRunner({
+    agent: new StubAgent(),
+    settings,
+    gpu: async () => {
+      const tempC = opts.gpuTemp ? opts.gpuTemp() : 55
+      return tempC === null ? null : { tempC, utilPercent: 90, vramUsedMb: 6000, vramTotalMb: 8188 }
+    },
+    workflowsDir: join(appDir, 'workflows'),
+    onEvent: (e) => {
+      states.push(JSON.parse(JSON.stringify(e.state)) as ProjectState)
+      opts.onEvent?.(e.state, runner)
+    },
+    pollMs: 40,
+    promptPollMs: 20,
+  })
+  return {
+    mock,
+    runner,
+    root,
+    states,
+    cleanup: async () => {
+      await mock.close()
+      await rm(root, { recursive: true, force: true })
+    },
+  }
+}
+
+function makeState(projectId: string, params: ProjectParams, ideaText: string): ProjectState {
+  const now = new Date().toISOString()
+  const state: ProjectState = {
+    projectId,
+    createdAt: now,
+    updatedAt: now,
+    params,
+    idea: { text: ideaText, source: 'user' },
+    stage: 'script',
+    runStatus: 'running',
+    shots: [],
+    batches: [],
+    currentBatchIndex: 0,
+    shotStates: {},
+    gpuBusySecThisSession: 0,
+    warnings: [],
+  }
+  saveProject(state)
+  return state
+}
+
+const silentParams: ProjectParams = {
+  videoKind: 'short',
+  durationSec: 16,
+  content: 'Cô gái nhảy cùng mèo trong phòng khách buổi sáng',
+  genres: ['Nhảy', 'Hài hước'],
+  audioMode: 'cam',
+  aspectRatio: '9:16',
+}
+
+function videoSubsFor(mock: MockComfy, needle: string) {
+  return mock.submissions.filter(
+    (s) => s.kind === 'video' && JSON.stringify(s.api).includes(needle)
+  )
+}
+
+test('e2e: project Short 16s câm chạy đầu-cuối đến master đúng 384 frame', { timeout: 180000 }, async () => {
+  const h = await makeHarness({})
+  try {
+    const state = makeState('prj-silent', silentParams, 'Cô gái nhảy cùng mèo trong phòng khách buổi sáng')
+    const final = await h.runner.runProject(state)
+    assert.equal(final.runStatus, 'done', `warnings: ${final.warnings.join(' | ')}`)
+    assert.ok(final.masterFile, 'có master')
+    const masterPath = join(projectDir('prj-silent'), final.masterFile!)
+    const probe = await probeVideo(bins, masterPath)
+    assert.equal(probe.frames, 384, 'master đúng 16s*24 frame')
+    assert.equal(probe.hasAudio, false, 'bản câm không có audio')
+
+    // datasheet 6 ảnh + refmod
+    assert.equal(final.datasheet?.length, 6)
+    for (const d of final.datasheet!) {
+      assert.ok(existsSync(join(projectDir('prj-silent'), d.file)), `datasheet ${d.angle} tồn tại`)
+    }
+    assert.equal(final.refmod?.file, 'prj-silent_subject1.safetensors')
+    assert.ok(h.mock.refmods.includes('prj-silent_subject1.safetensors'))
+
+    // graph Extract nối 6 ảnh
+    const extractSub = h.mock.submissions.find((s) => s.kind === 'refmod')
+    assert.ok(extractSub, 'đã submit graph Extract')
+    const extractNode = Object.values(extractSub.api).find((n) => /extract/i.test(n.class_type))
+    assert.equal(extractNode?.inputs.name, 'prj-silent_subject1')
+    for (let i = 1; i <= 6; i++) assert.ok(extractNode?.inputs[`image_${i}`], `image_${i} có link`)
+
+    // shot S1 (FL2VA_LOCK): prompt, last frame, refmod, seed, độ dài
+    const s1 = videoSubsFor(h.mock, 'S1_take1_facefixed')[0]
+    assert.ok(s1, 'đã submit S1')
+    assert.ok(String(s1.api['140:131'].inputs.prompt).includes('<Subject 1>'))
+    assert.deepEqual(s1.api['140:131'].inputs.last_frame, ['184', 0], 'S1 khóa last frame')
+    assert.equal(s1.api['140:176'].inputs.refmod_1, 'prj-silent_subject1.safetensors')
+    const s1Take = final.shotStates['S1'].takes.find((t) => t.id === final.shotStates['S1'].selectedTakeId)
+    assert.equal(s1.api['150'].inputs.seed, s1Take?.seed, 'seed trong graph khớp seed ghi ở take')
+    const s1Shot = final.shots.find((s) => s.id === 'S1')!
+    assert.equal(s1.api['140:133'].inputs.value, (s1Take!.genFrames ?? 0) / 24)
+    assert.ok((s1Take!.genFrames ?? 0) >= s1Shot.framesUsed)
+
+    // CONTINUE S2: first frame upload đúng frame N-3 của take S1
+    const s2 = videoSubsFor(h.mock, 'S2_take1_facefixed')[0]
+    assert.ok(s2, 'đã submit S2')
+    assert.equal(s2.api['151'].inputs.image, 'prj-silent_S2_first.png')
+    assert.equal(s2.api['140:131'].inputs.last_frame, undefined, 'S2 không khóa last frame')
+    const uploaded = h.mock.uploads.get('prj-silent_S2_first.png')
+    assert.ok(uploaded, 'first frame S2 đã upload')
+    const checkPng = join(h.root, 'check-s2-first.png')
+    await extractFramePng(bins, join(projectDir('prj-silent'), s1Take!.file!), s1Shot.framesUsed - 3, checkPng)
+    const expected = await readFile(checkPng)
+    const hash = (b: Buffer) => createHash('sha256').update(b).digest('hex')
+    assert.equal(hash(uploaded), hash(expected), 'first frame S2 = frame N-3 thật của take S1')
+
+    // báo cáo QC + khớp nối
+    const report = JSON.parse(await readFile(join(projectDir('prj-silent'), 'qc-report.json'), 'utf8'))
+    assert.equal(report.totalFrames, 384)
+    assert.equal(report.joins.length, 2, '2 khớp CONTINUE (S2, S4)')
+    assert.equal(report.shots.length, 5)
+    for (const s of report.shots) assert.ok(typeof s.seed === 'number', `${s.shotId} có seed trong báo cáo`)
+  } finally {
+    await h.cleanup()
+  }
+})
+
+test('e2e: project có thoại giữ audio và khớp lời', { timeout: 180000 }, async () => {
+  const h = await makeHarness({})
+  try {
+    const params: ProjectParams = { ...silentParams, audioMode: 'thoai' }
+    const state = makeState('prj-dialogue', params, 'Cô gái nhảy cùng mèo trong phòng khách buổi sáng')
+    const final = await h.runner.runProject(state)
+    assert.equal(final.runStatus, 'done', `warnings: ${final.warnings.join(' | ')}`)
+    const probe = await probeVideo(bins, join(projectDir('prj-dialogue'), final.masterFile!))
+    assert.equal(probe.frames, 384)
+    assert.equal(probe.hasAudio, true, 'master thoại có audio')
+    const s2Take = final.shotStates['S2'].takes.find((t) => t.id === final.shotStates['S2'].selectedTakeId)
+    assert.equal(s2Take?.dialogueMatch, 1, 'thoại S2 khớp kịch bản')
+    const s4Take = final.shotStates['S4'].takes.find((t) => t.id === final.shotStates['S4'].selectedTakeId)
+    assert.equal(s4Take?.dialogueMatch, 1, 'thoại S4 khớp kịch bản')
+  } finally {
+    await h.cleanup()
+  }
+})
+
+test('e2e: tạm dừng sau S1 rồi chạy tiếp không render lại S1', { timeout: 180000 }, async () => {
+  let pausedOnce = false
+  const h = await makeHarness({
+    videoDelayMs: 500,
+    onEvent: (s, runner) => {
+      if (!pausedOnce && s.shotStates['S1']?.status === 'done') {
+        pausedOnce = true
+        runner.pause(s)
+      }
+    },
+  })
+  try {
+    const state = makeState('prj-pause', silentParams, 'Cô gái nhảy cùng mèo trong phòng khách buổi sáng')
+    const paused = await h.runner.runProject(state)
+    assert.equal(paused.runStatus, 'paused')
+    assert.equal(videoSubsFor(h.mock, 'S2_take').length, 0, 'S2 chưa submit khi đang tạm dừng')
+    const final = await h.runner.resumeProject(paused)
+    assert.equal(final.runStatus, 'done')
+    assert.equal(videoSubsFor(h.mock, 'S1_take1_facefixed').length, 1, 'S1 chỉ render 1 lần')
+    const probe = await probeVideo(bins, join(projectDir('prj-pause'), final.masterFile!))
+    assert.equal(probe.frames, 384)
+  } finally {
+    await h.cleanup()
+  }
+})
+
+test('e2e: nhiệt cao kích hoạt nghỉ làm mát rồi chạy tiếp', { timeout: 180000 }, async () => {
+  let calls = 0
+  const h = await makeHarness({
+    gpuTemp: () => {
+      calls++
+      return calls <= 6 ? 82 : 55
+    },
+    health: { batchRestMinMinutes: 0.02 },
+  })
+  try {
+    const params: ProjectParams = { ...silentParams, durationSec: 8 }
+    const state = makeState('prj-health', params, 'Cô gái nhảy cùng mèo trong phòng khách buổi sáng')
+    const final = await h.runner.runProject(state)
+    assert.equal(final.runStatus, 'done', `warnings: ${final.warnings.join(' | ')}`)
+    assert.ok(
+      h.states.some((s) => s.resting != null),
+      'đã có trạng thái nghỉ làm mát khi GPU 82°C'
+    )
+    const probe = await probeVideo(bins, join(projectDir('prj-health'), final.masterFile!))
+    assert.equal(probe.frames, 192)
+  } finally {
+    await h.cleanup()
+  }
+})
+
+test('e2e: nhiệt 85°C+ ngắt job, shot quay lại render và hoàn thành', { timeout: 180000 }, async () => {
+  let mockRef: MockComfy | null = null
+  const h = await makeHarness({
+    videoDelayMs: 600,
+    gpuTemp: () => {
+      if (!mockRef) return 55
+      // nóng trong lúc S1 đang render, nguội sau khi đã interrupt
+      const s1Running = mockRef.submissions.some(
+        (s) => s.kind === 'video' && !s.cancelled && JSON.stringify(s.api).includes('S1_take1_facefixed')
+      )
+      return mockRef.interruptCount === 0 && s1Running ? 90 : 55
+    },
+    health: { batchRestMinMinutes: 0.02 },
+  })
+  mockRef = h.mock
+  try {
+    const params: ProjectParams = { ...silentParams, durationSec: 8 }
+    const state = makeState('prj-hardstop', params, 'Cô gái nhảy cùng mèo trong phòng khách buổi sáng')
+    const final = await h.runner.runProject(state)
+    assert.equal(final.runStatus, 'done', `warnings: ${final.warnings.join(' | ')}`)
+    assert.ok(h.mock.interruptCount >= 1, 'đã gọi /interrupt khi quá nhiệt')
+    assert.ok(videoSubsFor(h.mock, 'S1_take1_facefixed').length >= 2, 'S1 submit lại sau khi ngắt')
+  } finally {
+    await h.cleanup()
+  }
+})

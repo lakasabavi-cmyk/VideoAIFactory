@@ -1,11 +1,15 @@
 import { buildH3Prompt } from '../../../src/lib/pipeline/prompt'
+import type { VisionScore } from '../../../src/lib/pipeline/qc'
 import type {
+  CharacterBrief,
   IdeaSuggestion,
   ProjectParams,
   ScriptDoc,
   Shot,
 } from '../../../src/lib/pipeline/types'
 import type { AgentProvider } from './types'
+
+const STUB_PASS: VisionScore = { score: 8.5, pass: true, reasons: ['Agent mẫu: chấm đạt cố định để test luồng.'] }
 
 /**
  * Agent mẫu (stub) — trả dữ liệu đúng định dạng JSON mà provider thật
@@ -185,5 +189,47 @@ export class StubAgent implements AgentProvider {
 
   async writePrompts(shots: Shot[], _script: ScriptDoc, params: ProjectParams): Promise<Shot[]> {
     return shots.map((s) => ({ ...s, promptH3: buildH3Prompt(s, params) }))
+  }
+
+  async designCharacter(params: ProjectParams, _script: ScriptDoc): Promise<CharacterBrief> {
+    return {
+      description:
+        params.character?.trim() ||
+        'A young Vietnamese woman in her mid-twenties, natural proportions, long dark hair, fresh natural makeup',
+      outfit: 'Casual everyday outfit in soft neutral tones, clean and simple',
+      moleSide: 'none',
+    }
+  }
+
+  async scoreDatasheetImage(): Promise<VisionScore> {
+    return { ...STUB_PASS }
+  }
+
+  async scoreKeyframe(): Promise<VisionScore> {
+    return { ...STUB_PASS }
+  }
+
+  async scoreTake(): Promise<VisionScore> {
+    return { ...STUB_PASS }
+  }
+
+  async scoreJoin(): Promise<VisionScore> {
+    return { ...STUB_PASS }
+  }
+
+  async scoreIdentity(): Promise<VisionScore> {
+    return { ...STUB_PASS }
+  }
+
+  async transcribeAudio(input: { expectedLine: string }): Promise<{ transcript: string }> {
+    return { transcript: input.expectedLine }
+  }
+
+  async reviseShotPrompt(shot: Shot): Promise<string> {
+    return `${shot.promptH3 ?? ''} Simpler motion: one clear action only, hands stay relaxed and away from the face.`
+  }
+
+  async shortenDialogue(line: string): Promise<string> {
+    return line.trim().split(/\s+/).slice(0, 8).join(' ')
   }
 }

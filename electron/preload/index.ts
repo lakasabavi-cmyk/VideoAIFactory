@@ -22,6 +22,12 @@ const api = {
   ): Promise<ProjectState> =>
     ipcRenderer.invoke('project:approve-run', params, ideaText, source, grounded),
   listProjects: (): Promise<ProjectState[]> => ipcRenderer.invoke('project:list'),
+  getProject: (projectId: string): Promise<ProjectState | null> =>
+    ipcRenderer.invoke('project:get', projectId),
+  openProjectFolder: (projectId: string): Promise<void> =>
+    ipcRenderer.invoke('project:open-folder', projectId),
+  openProjectFile: (projectId: string, relFile: string): Promise<void> =>
+    ipcRenderer.invoke('project:open-file', projectId, relFile),
   pause: (projectId: string): Promise<ProjectState | null> =>
     ipcRenderer.invoke('runner:pause', projectId),
   stopNow: (projectId: string): Promise<ProjectState | null> =>

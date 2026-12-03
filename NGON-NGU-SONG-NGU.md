@@ -79,3 +79,30 @@ ghi GIỮ VI thì giữ tiếng Việt.
 | Tải GPU và nhiệt độ (nvidia-smi) | GPU load and temperature (nvidia-smi) |
 | Danh sách Task | Task list |
 | Kết quả | Result |
+| Đã dừng | Stopped |
+| chạy tiếp khi dưới | resumes below |
+| còn nghỉ tối thiểu | minimum rest remaining |
+| Mở thư mục project | Open project folder |
+| đang render | rendering |
+| Bản final | Final |
+| Video master | Master video |
+| Mở file master | Open master file |
+| Báo cáo QC | QC report |
+| Nối | Join |
+| Điểm | Score |
+| Khớp thoại | Dialogue match |
+| bỏ | dropped |
+| frame trùng | duplicate frames |
+| tương đồng | similarity |
+| Trục hành động | Action axis |
+| Workflow ảnh H3 | H3 image workflow |
+| Để trống để dùng bản đóng gói trong app | Leave empty to use the bundled workflow |
+| Upscale stage 2 + sửa mặt (FaceFix) | Stage 2 upscale + face fix |
+| Tắt để render nhanh hơn ở độ phân giải stage 1, lấy bản ORIGINAL | Turn off for faster stage 1 renders using the ORIGINAL output |
+| Thư mục & công cụ | Folders & tools |
+| Thư mục project | Project folder |
+| Để trống để dùng thư mục mặc định của app | Leave empty for the app default folder |
+| Đường dẫn ffmpeg | ffmpeg path |
+| Để trống để tìm ffmpeg trong PATH | Leave empty to find ffmpeg in PATH |
+| Giọng mẫu cho shot thoại | Voice sample for dialogue shots |
+| Để trống để H3 tự sinh giọng từ prompt | Leave empty to let H3 generate the voice from the prompt |

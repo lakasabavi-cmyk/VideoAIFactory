@@ -1,0 +1,179 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { buildMockObjectInfo } from './fixtures/objectInfo'
+import { prepareVideoGraph, prepareImageGraph } from '../electron/main/workflows'
+import { buildRefmodGraph } from '../electron/main/refmod'
+import type { RawGraph } from '../electron/main/graphExpand'
+
+const appDir = join(import.meta.dirname, '..')
+
+async function loadWorkflow(name: string): Promise<RawGraph> {
+  return JSON.parse(await readFile(join(appDir, 'workflows', name), 'utf8')) as RawGraph
+}
+
+test('converter: workflow video mở subgraph, bypass pass-through, gán đúng slot', async () => {
+  const graph = await loadWorkflow('10eros_audio_refmod_goc_facefix_v3.json')
+  const info = buildMockObjectInfo({ refmodFiles: ['prj_subject1.safetensors'] })
+  const prep = prepareVideoGraph(graph, info, {
+    promptH3: '<Subject 1> test prompt',
+    framesUsed: 48,
+    aspectRatio: '9:16',
+    firstFrameName: 'prj_S1_first.png',
+    lastFrameName: 'prj_S1_last.png',
+    refmodFile: 'prj_subject1.safetensors',
+    seed: 424242,
+    filenamePrefix: 'video_factory/prj/S1_take1',
+    stage2Upscale: true,
+    testClip: false,
+  })
+  const api = prep.conversion.api
+
+  // node trong subgraph có execId dạng "140:131"
+  assert.ok(api['140:131'], 'có node ImageToVideo trong subgraph')
+  assert.equal(api['140:131'].inputs.prompt, '<Subject 1> test prompt')
+  assert.deepEqual(api['140:131'].inputs.first_frame, ['151', 0], 'first_frame nối từ LoadImage 151')
+  assert.deepEqual(api['140:131'].inputs.last_frame, ['184', 0], 'FL2VA: last_frame nối từ LoadImage 184')
+  assert.equal(api['151'].inputs.image, 'prj_S1_first.png')
+  assert.equal(api['184'].inputs.image, 'prj_S1_last.png')
+
+  // độ dài: PrimitiveFloat trong subgraph = genFrames/24
+  assert.equal(api['140:133'].inputs.value, 56 / 24)
+  // RefMod slot 1
+  assert.equal(api['140:176'].inputs.refmod_1, 'prj_subject1.safetensors')
+  // seed cố định
+  assert.equal(api['150'].inputs.seed, 424242)
+  // prompt ở node ReferenceToVideo gốc
+  assert.equal(api['221'].inputs.prompt, '<Subject 1> test prompt')
+  assert.deepEqual(api['221'].inputs['ref_images.ref_image_0'], ['151', 0])
+
+  // stage 2 đã bật: GetVideoComponents lấy VIDEO từ CreateVideo trong subgraph (140:130)
+  assert.deepEqual(api['219'].inputs.video, ['140:130', 0])
+  assert.ok(api['92'], 'SaveVideo FACE-FIXED có mặt')
+  assert.equal(api['92'].inputs.filename_prefix, 'video_factory/prj/S1_take1_facefixed')
+  assert.equal(api['155'].inputs.filename_prefix, 'video_factory/prj/S1_take1_original')
+
+  // bypass pass-through: 144 (SigmaShift) và 181 (AudioSync) không xuất hiện,
+  // model/latent chảy thẳng qua theo type
+  assert.equal(api['140:144'], undefined)
+  assert.equal(api['140:181'], undefined)
+  assert.deepEqual(api['140:173'].inputs.model, ['140:127', 0], '173 nhận model thẳng từ UNETLoader 127 qua bypass 144')
+  assert.deepEqual(api['140:126'].inputs.model, ['140:173', 0], '126 nhận model qua bypass 181')
+  assert.deepEqual(api['140:125'].inputs.latent_image, ['140:131', 1], '125 nhận latent qua bypass 181')
+
+  // node ghi chú frontend-only bị loại
+  for (const node of Object.values(api)) {
+    assert.notEqual(node.class_type, 'MarkdownNote')
+    assert.notEqual(node.class_type, 'Note')
+  }
+})
+
+test('converter: shot không khóa last frame thì LoadImage 184 bị loại', async () => {
+  const graph = await loadWorkflow('10eros_audio_refmod_goc_facefix_v3.json')
+  const info = buildMockObjectInfo({ refmodFiles: ['prj_subject1.safetensors'] })
+  const prep = prepareVideoGraph(graph, info, {
+    promptH3: '<Subject 1> x',
+    framesUsed: 48,
+    aspectRatio: '9:16',
+    firstFrameName: 'prj_S3_first.png',
+    refmodFile: 'prj_subject1.safetensors',
+    seed: 7,
+    filenamePrefix: 'video_factory/prj/S3_take1',
+    stage2Upscale: true,
+    testClip: false,
+  })
+  assert.equal(prep.conversion.api['184'], undefined, 'LoadImage last frame không link bị loại')
+  assert.equal(prep.conversion.api['140:131'].inputs.last_frame, undefined)
+})
+
+test('converter: test clip tắt stage 2 → chuỗi FaceFix bị prune, chỉ còn ORIGINAL', async () => {
+  const graph = await loadWorkflow('10eros_audio_refmod_goc_facefix_v3.json')
+  const info = buildMockObjectInfo({ refmodFiles: ['prj_subject1.safetensors'] })
+  const prep = prepareVideoGraph(graph, info, {
+    promptH3: '<Subject 1> test',
+    framesUsed: 48,
+    aspectRatio: '9:16',
+    firstFrameName: 'prj_refmod_test_first.png',
+    refmodFile: 'prj_subject1.safetensors',
+    seed: 99,
+    filenamePrefix: 'video_factory/prj/refmod_test',
+    stage2Upscale: true,
+    testClip: true,
+  })
+  assert.equal(prep.conversion.api['92'], undefined, 'SaveVideo FACE-FIXED bị mute trong test clip')
+  assert.equal(prep.conversion.api['219'], undefined, 'chuỗi FaceFix bị prune')
+  assert.ok(prep.conversion.api['155'], 'SaveVideo ORIGINAL còn')
+  assert.equal(prep.conversion.api['140:130'], undefined, 'CreateVideo stage 2 bypass → bị prune')
+  assert.ok(prep.conversion.api['140:172'], 'CreateVideo stage 1 còn')
+})
+
+test('converter: workflow ảnh gán prompt/seed/aspect/size và slot Picture', async () => {
+  const graph = await loadWorkflow('h3-image-v8.json')
+  const info = buildMockObjectInfo()
+  const prep = prepareImageGraph(graph, info, {
+    prompt: 'editorial fashion photography, test',
+    seed: 12345,
+    aspectRatio: '3:4',
+    megapixels: 16,
+    referenceFiles: ['front.png', 'full.png'],
+    filenamePrefix: 'video_factory/prj/datasheet_front',
+  })
+  const api = prep.conversion.api
+  const promptNode = Object.values(api).find((n) => n.class_type === 'PrimitiveStringMultiline')
+  assert.equal(promptNode?.inputs.value, 'editorial fashion photography, test')
+  const noise = Object.values(api).find((n) => n.class_type === 'RandomNoise')
+  assert.equal(noise?.inputs.noise_seed, 12345)
+  const selector = Object.values(api).find((n) => n.class_type === 'ResolutionSelector')
+  assert.equal(selector?.inputs.aspect_ratio, '3:4 (Portrait Standard)')
+  const bool16 = Object.values(api).find((n) => n.class_type === 'PrimitiveBoolean' && n.inputs.value === true)
+  assert.ok(bool16, 'boolean 16MP bật')
+  const loads = Object.values(api).filter((n) => n.class_type === 'LoadImage')
+  assert.equal(loads.length, 2, 'chỉ 2 slot Picture được dùng')
+  assert.deepEqual(loads.map((n) => n.inputs.image).sort(), ['front.png', 'full.png'])
+  const save = Object.values(api).find((n) => n.class_type === 'SaveImage')
+  assert.equal(save?.inputs.filename_prefix, 'video_factory/prj/datasheet_front')
+})
+
+test('converter: workflow ảnh không reference → không slot Picture nào', async () => {
+  const graph = await loadWorkflow('h3-image-v8.json')
+  const info = buildMockObjectInfo()
+  const prep = prepareImageGraph(graph, info, {
+    prompt: 'x',
+    seed: 1,
+    aspectRatio: '3:4',
+    megapixels: 16,
+    referenceFiles: [],
+    filenamePrefix: 'video_factory/prj/datasheet_front',
+  })
+  assert.equal(Object.values(prep.conversion.api).filter((n) => n.class_type === 'LoadImage').length, 0)
+  assert.ok(Object.values(prep.conversion.api).some((n) => n.class_type === 'SaveImage'))
+})
+
+test('refmod: graph Extract nối 6 ảnh datasheet vào image_1..6', () => {
+  const info = buildMockObjectInfo()
+  const files = ['a.png', 'b.png', 'c.png', 'd.png', 'e.png', 'f.png']
+  const built = buildRefmodGraph(info, files, 'prj_subject1')
+  assert.equal(built.expectedFile, 'prj_subject1.safetensors')
+  const extract = Object.values(built.api).find((n) => n.class_type === 'MiniMaxH3RefModExtract')
+  assert.ok(extract)
+  assert.equal(extract.inputs.name, 'prj_subject1')
+  for (let i = 1; i <= 6; i++) {
+    const link = extract.inputs[`image_${i}`] as [string, number]
+    assert.ok(Array.isArray(link), `image_${i} có link`)
+    assert.equal(built.api[link[0]].class_type, 'LoadImage')
+    assert.equal(built.api[link[0]].inputs.image, files[i - 1])
+  }
+})
+
+test('refmod: Extract 1 input ảnh → chuỗi ImageBatch gộp 6 ảnh', () => {
+  const info = buildMockObjectInfo({ extractSingleImage: true })
+  const files = ['a.png', 'b.png', 'c.png', 'd.png', 'e.png', 'f.png']
+  const built = buildRefmodGraph(info, files, 'prj_subject1')
+  const extract = Object.values(built.api).find((n) => n.class_type === 'MiniMaxH3RefModExtract')
+  assert.ok(extract)
+  const link = extract.inputs.image as [string, number]
+  assert.equal(built.api[link[0]].class_type, 'ImageBatch')
+  assert.equal(Object.values(built.api).filter((n) => n.class_type === 'ImageBatch').length, 5)
+  assert.equal(Object.values(built.api).filter((n) => n.class_type === 'LoadImage').length, 6)
+})

@@ -123,6 +123,41 @@ export function SettingsPage() {
         <label className="mt-3 block space-y-1">
           <span className={labelCls}>{t('Workflow 10Eros')}</span>
           <input className={inputCls} value={s.workflowPath} onChange={(e) => setS({ ...s, workflowPath: e.target.value })} placeholder="10eros_audio_refmod_goc_facefix_v3.json" />
+          <span className="block text-xs text-slate-500">{t('Để trống để dùng bản đóng gói trong app')}</span>
+        </label>
+        <label className="mt-3 block space-y-1">
+          <span className={labelCls}>{t('Workflow ảnh H3')}</span>
+          <input className={inputCls} value={s.imageWorkflowPath} onChange={(e) => setS({ ...s, imageWorkflowPath: e.target.value })} placeholder="h3-image-v8.json" />
+          <span className="block text-xs text-slate-500">{t('Để trống để dùng bản đóng gói trong app')}</span>
+        </label>
+        <label className="mt-3 flex items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={s.stage2Upscale}
+            onChange={(e) => setS({ ...s, stage2Upscale: e.target.checked })}
+            className="h-4 w-4 accent-indigo-500"
+          />
+          <span>{t('Upscale stage 2 + sửa mặt (FaceFix)')}</span>
+        </label>
+        <span className="block text-xs text-slate-500">{t('Tắt để render nhanh hơn ở độ phân giải stage 1, lấy bản ORIGINAL')}</span>
+      </section>
+
+      <section className="rounded-xl border border-slate-800 bg-slate-900 p-4">
+        <h2 className="mb-3 text-sm font-semibold">{t('Thư mục & công cụ')}</h2>
+        <label className="block space-y-1">
+          <span className={labelCls}>{t('Thư mục project')}</span>
+          <input className={inputCls} value={s.projectsDir} onChange={(e) => setS({ ...s, projectsDir: e.target.value })} placeholder="C:\\VideoAIFactory\\projects" />
+          <span className="block text-xs text-slate-500">{t('Để trống để dùng thư mục mặc định của app')}</span>
+        </label>
+        <label className="mt-3 block space-y-1">
+          <span className={labelCls}>{t('Đường dẫn ffmpeg')}</span>
+          <input className={inputCls} value={s.ffmpegPath} onChange={(e) => setS({ ...s, ffmpegPath: e.target.value })} placeholder="ffmpeg" />
+          <span className="block text-xs text-slate-500">{t('Để trống để tìm ffmpeg trong PATH')}</span>
+        </label>
+        <label className="mt-3 block space-y-1">
+          <span className={labelCls}>{t('Giọng mẫu cho shot thoại')}</span>
+          <input className={inputCls} value={s.voiceSamplePath} onChange={(e) => setS({ ...s, voiceSamplePath: e.target.value })} placeholder="voice.mp3" />
+          <span className="block text-xs text-slate-500">{t('Để trống để H3 tự sinh giọng từ prompt')}</span>
         </label>
       </section>
 

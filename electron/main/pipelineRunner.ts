@@ -1,160 +1,1154 @@
-// Điều phối pipeline sau khi duyệt ý tưởng: phân tích -> kịch bản ->
-// phân cảnh -> prompt -> chia batch. Cổng A dừng ở gói chữ; render
-// thật thuộc cổng C. Pause kiểm tra ở ranh giới từng bước.
+// Runner đầu-cuối: sau khi duyệt ý tưởng, app tự chạy kịch bản ->
+// datasheet -> RefMod -> keyframe -> render theo batch -> ghép master.
+// Mọi trạng thái lưu bền sau từng bước; pause/stop/resume và rule sức
+// khỏe máy thực thi thật bằng gpustats tiêm vào (test thay nhiệt giả).
+import fs from 'node:fs'
+import path from 'node:path'
+import { randomUUID } from 'node:crypto'
 import { splitBatches } from '../../src/lib/pipeline/batch'
+import { genFramesFor } from '../../src/lib/pipeline/estimate'
 import { decideHealth } from '../../src/lib/pipeline/health'
+import { buildH3Prompt } from '../../src/lib/pipeline/prompt'
 import {
-  markShotDone,
+  chooseBestTake,
+  combinedTakeScore,
+  dialogueMatchScore,
+  fixTotalFrames,
+  QC_PASS_SCORE,
+} from '../../src/lib/pipeline/qc'
+import {
   markShotRunning,
   nextPendingShot,
   requestPause,
-  resume,
   stopNow,
 } from '../../src/lib/pipeline/state'
 import { validateShotPlan } from '../../src/lib/pipeline/validate'
-import type { ProjectState } from '../../src/lib/pipeline/types'
+import type {
+  DatasheetImage,
+  ProjectState,
+  QcReport,
+  Shot,
+  TakeRecord,
+} from '../../src/lib/pipeline/types'
 import type { AgentProvider } from './agent/types'
-import { getGpuStats } from './gpustats'
+import {
+  collectOutputFiles,
+  downloadFile,
+  getObjectInfo,
+  interrupt,
+  makeBlankPng,
+  submitPrompt,
+  uploadImage,
+  waitForPrompt,
+  PromptCancelledError,
+  type ApiPrompt,
+  type HistoryEntry,
+  type ObjectInfo,
+} from './comfy'
+import {
+  audioMeanVolumeDb,
+  extractAudioWav,
+  extractFrameJpeg,
+  extractFramePng,
+  imageJpegBuffer,
+  makeBlackSegment,
+  measureJoinOverlap,
+  probeVideo,
+  resolveFfmpegBins,
+  stitchSegments,
+  type FfmpegBins,
+  type StitchSegment,
+} from './ffmpeg'
 import { log } from './logger'
-import { saveProject } from './projectStore'
-import { loadSettings } from './settings'
+import { projectDir, saveProject } from './projectStore'
+import { buildRefmodGraph, refmodInLoaderCombo } from './refmod'
+import type { VideoAppSettings } from './settings'
+import {
+  DATASHEET_ANGLES,
+  datasheetPrompt,
+  keyframePrompt,
+  loadWorkflowJson,
+  prepareImageGraph,
+  prepareVideoGraph,
+  type DatasheetAngle,
+} from './workflows'
+import type { RawGraph } from './graphExpand'
 
 export type RunnerEvent = { type: 'state'; state: ProjectState }
+
+export interface RunnerDeps {
+  agent: AgentProvider
+  settings: () => VideoAppSettings
+  gpu: () => Promise<{ tempC: number; utilPercent: number } | null>
+  workflowsDir: string
+  onEvent: (e: RunnerEvent) => void
+  pollMs?: number
+  promptPollMs?: number
+  sleep?: (ms: number) => Promise<void>
+}
+
+class HaltError extends Error {
+  constructor(public kind: 'paused' | 'stopped' | 'session') {
+    super(kind)
+  }
+}
+
+class HealthInterruptError extends Error {
+  constructor() {
+    super('health-interrupt')
+  }
+}
+
+const randomSeed = () => Math.floor(Math.random() * 2 ** 48)
 
 export class PipelineRunner {
   private pauseRequested = false
   private stopRequested = false
   private continuousBusySec = 0
-  private restingSince: number | null = null
+  private current: ProjectState | null = null
+  private currentPromptId: string | null = null
+  private connectErrors = 0
+  private objectInfo: ObjectInfo | null = null
+  private videoGraph: RawGraph | null = null
+  private imageGraph: RawGraph | null = null
+  private bins: FfmpegBins
 
-  constructor(
-    private agent: AgentProvider,
-    private onEvent: (e: RunnerEvent) => void
-  ) {}
+  constructor(private deps: RunnerDeps) {
+    this.bins = resolveFfmpegBins(deps.settings().ffmpegPath)
+  }
+
+  private get pollMs() {
+    return this.deps.pollMs ?? 10_000
+  }
+  private get promptPollMs() {
+    return this.deps.promptPollMs ?? 2000
+  }
+  private sleep(ms: number): Promise<void> {
+    return this.deps.sleep ? this.deps.sleep(ms) : new Promise<void>((r) => setTimeout(r, ms))
+  }
+  private comfyUrl() {
+    return this.deps.settings().comfyUrl
+  }
 
   private emit(state: ProjectState) {
+    state.updatedAt = new Date().toISOString()
+    this.current = state
     saveProject(state)
-    this.onEvent({ type: 'state', state })
+    this.deps.onEvent({ type: 'state', state })
   }
 
   pause(state: ProjectState): ProjectState {
     this.pauseRequested = true
-    const next = requestPause(state)
+    const cur = this.current?.projectId === state.projectId ? this.current : state
+    const next = { ...cur, pauseReason: 'Sẽ tạm dừng sau bước hiện tại' }
     this.emit(next)
     return next
   }
 
   stop(state: ProjectState): ProjectState {
     this.stopRequested = true
-    const next = stopNow(state)
+    const cur = this.current?.projectId === state.projectId ? this.current : state
+    if (this.currentPromptId) void interrupt(this.comfyUrl()).catch(() => undefined)
+    const next = stopNow(cur)
     this.emit(next)
     return next
   }
 
-  /** Kiểm tra rule sức khỏe máy; trả true khi được chạy tiếp. */
-  async healthGate(state: ProjectState, phase: 'between_shots' | 'between_batches'): Promise<boolean> {
-    const rules = loadSettings().health
-    const gpu = await getGpuStats().catch(() => null)
-    const restingSec = this.restingSince ? (Date.now() - this.restingSince) / 1000 : 0
-    const decision = decideHealth(
-      {
-        tempC: gpu ? gpu.tempC : null,
-        continuousBusySec: this.continuousBusySec,
-        sessionBusySec: state.gpuBusySecThisSession,
-        phase,
-        restingSec,
-      },
-      rules
-    )
-    if (decision.action === 'run') {
-      this.restingSince = null
-      return true
+  /** Ném HaltError nếu người dùng đã yêu cầu dừng; caller bắt và kết thúc êm. */
+  private checkpoint(state: ProjectState) {
+    if (this.stopRequested) {
+      this.emit(stopNow(state))
+      throw new HaltError('stopped')
     }
-    if (decision.action === 'stop_session') {
-      this.emit({ ...state, runStatus: 'paused', pauseReason: decision.reason })
-      return false
-    }
-    if (this.restingSince === null) this.restingSince = Date.now()
-    log('info', `Nghỉ làm mát: ${decision.reason}`)
-    return false
-  }
-
-  private async checkpoint(state: ProjectState): Promise<boolean> {
-    if (this.stopRequested) return false
     if (this.pauseRequested) {
       this.emit(requestPause(state))
-      return false
+      throw new HaltError('paused')
     }
-    return true
   }
 
-  /** Chạy luồng chữ Cổng A: phân tích -> kịch bản -> shot plan -> prompt -> batch. */
-  async runTextPipeline(state: ProjectState): Promise<ProjectState> {
-    this.pauseRequested = false
-    this.stopRequested = false
-    let cur: ProjectState = { ...state, runStatus: 'running', stage: 'script' }
-    this.emit(cur)
+  /**
+   * Cổng sức khỏe máy: nghỉ đến khi đủ thời gian + GPU mát, hoặc dừng phiên.
+   * Trả về khi được chạy tiếp; ném HaltError khi pause/stop/hết ngân sách.
+   */
+  private async healthGate(state: ProjectState, phase: 'between_shots' | 'between_batches'): Promise<ProjectState> {
+    const rules = this.deps.settings().health
+    let restingSince: number | null = null
+    let cur = state
+    for (;;) {
+      this.checkpoint(cur)
+      const gpu = await this.deps.gpu().catch(() => null)
+      const restingSec = restingSince ? (Date.now() - restingSince) / 1000 : 0
+      const decision = decideHealth(
+        {
+          tempC: gpu ? gpu.tempC : null,
+          continuousBusySec: this.continuousBusySec,
+          sessionBusySec: cur.gpuBusySecThisSession,
+          phase,
+          restingSec,
+        },
+        rules
+      )
+      if (decision.action === 'run') {
+        if (restingSince !== null) this.continuousBusySec = 0
+        if (cur.resting) {
+          cur = { ...cur, resting: null }
+          this.emit(cur)
+        }
+        return cur
+      }
+      if (decision.action === 'stop_session') {
+        cur = { ...cur, runStatus: 'paused', pauseReason: decision.reason, resting: null }
+        this.emit(cur)
+        throw new HaltError('session')
+      }
+      // rest / finish_current_then_rest / interrupt_now (ở ranh giới job đều là nghỉ)
+      if (restingSince === null) restingSince = Date.now()
+      const minRestSec = decision.action === 'rest' ? decision.minRestSec : 0
+      cur = {
+        ...cur,
+        resting: {
+          reason: decision.reason,
+          tempC: gpu ? gpu.tempC : null,
+          untilBelowC: decision.untilBelowC,
+          restingSince: new Date(restingSince).toISOString(),
+          minRestSec,
+        },
+      }
+      this.emit(cur)
+      log('info', `Nghỉ làm mát: ${decision.reason}`)
+      await this.sleep(this.pollMs)
+    }
+  }
 
-    const { analysis } = await this.agent.analyzeIdea(cur.idea.text, cur.params)
-    if (!(await this.checkpoint(cur))) return cur
+  /** Submit + chờ một job GPU, theo dõi nhiệt cứng giữa chừng. */
+  private async runGpuJob(
+    apiPrompt: Record<string, { class_type: string; inputs: Record<string, unknown> }>
+  ): Promise<{ entry: HistoryEntry; busySec: number; maxTempC: number | null }> {
+    const rules = this.deps.settings().health
+    const started = Date.now()
+    let maxTempC: number | null = null
+    const { promptId, nodeErrors } = await submitPrompt(this.comfyUrl(), apiPrompt, randomUUID())
+    this.currentPromptId = promptId
+    if (Object.keys(nodeErrors).length > 0) {
+      log('error', 'Submit có node_errors', { promptId, nodeErrors })
+    }
+    try {
+      const entry = await waitForPrompt(this.comfyUrl(), promptId, {
+        pollMs: this.promptPollMs,
+        sleep: (ms) => this.sleep(ms),
+        onPoll: async () => {
+          if (this.stopRequested) {
+            await interrupt(this.comfyUrl()).catch(() => undefined)
+            return 'cancel'
+          }
+          const gpu = await this.deps.gpu().catch(() => null)
+          if (gpu) {
+            maxTempC = maxTempC === null ? gpu.tempC : Math.max(maxTempC, gpu.tempC)
+            if (gpu.tempC >= rules.hardStopC) {
+              log('warn', `Nhiệt GPU ${gpu.tempC}°C chạm ngưỡng cứng — ngắt job`)
+              await interrupt(this.comfyUrl()).catch(() => undefined)
+              throw new HealthInterruptError()
+            }
+          }
+          return 'continue'
+        },
+      })
+      const busySec = (Date.now() - started) / 1000
+      this.continuousBusySec += busySec
+      this.connectErrors = 0
+      return { entry, busySec, maxTempC }
+    } finally {
+      this.currentPromptId = null
+    }
+  }
 
-    let script = await this.agent.writeScript(cur.idea.text, analysis, cur.params)
-    cur = { ...cur, script, stage: 'shots' }
-    this.emit(cur)
-    if (!(await this.checkpoint(cur))) return cur
+  /** Chạy job GPU; bị ngắt vì quá nhiệt thì nghỉ làm mát rồi chạy lại (tối đa 5 lần). */
+  private async runGpuJobWithHealthRetry(
+    state: ProjectState,
+    api: ApiPrompt
+  ): Promise<{ state: ProjectState; entry: HistoryEntry; busySec: number; maxTempC: number | null }> {
+    let cur = state
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const r = await this.runGpuJob(api)
+        return { state: cur, ...r }
+      } catch (e) {
+        if (e instanceof HealthInterruptError && attempt < 5) {
+          cur = await this.healthGate(cur, 'between_shots')
+          continue
+        }
+        throw e
+      }
+    }
+  }
 
-    let shots = await this.agent.breakdownShots(script, cur.params)
+  private async getObjectInfoCached(force = false): Promise<ObjectInfo> {
+    if (!this.objectInfo || force) this.objectInfo = await getObjectInfo(this.comfyUrl(), force)
+    return this.objectInfo
+  }
+
+  private loadGraphs() {
+    const s = this.deps.settings()
+    if (!this.videoGraph) {
+      const file = s.workflowPath?.trim() || path.join(this.deps.workflowsDir, '10eros_audio_refmod_goc_facefix_v3.json')
+      this.videoGraph = loadWorkflowJson(file)
+    }
+    if (!this.imageGraph) {
+      const file = s.imageWorkflowPath?.trim() || path.join(this.deps.workflowsDir, 'h3-image-v8.json')
+      this.imageGraph = loadWorkflowJson(file)
+    }
+    return { video: this.videoGraph, image: this.imageGraph }
+  }
+
+  private dir(state: ProjectState, ...parts: string[]) {
+    const d = path.join(projectDir(state.projectId), ...parts)
+    fs.mkdirSync(path.dirname(d), { recursive: true })
+    return d
+  }
+
+  private rel(state: ProjectState, abs: string) {
+    return path.relative(projectDir(state.projectId), abs)
+  }
+
+  private abs(state: ProjectState, rel: string) {
+    return path.join(projectDir(state.projectId), rel)
+  }
+
+  private progress(state: ProjectState, label: string): ProjectState {
+    const next = { ...state, stageProgress: label }
+    this.emit(next)
+    return next
+  }
+
+  // -------------------------------------------------------------------------
+  // Giai đoạn 1: kịch bản -> shot plan -> prompt -> batch
+  // -------------------------------------------------------------------------
+  private async stageScript(state: ProjectState): Promise<ProjectState> {
+    let cur = state
+    if (cur.script && cur.shots.length > 0 && cur.batches.length > 0) return cur
+    cur = this.progress({ ...cur, stage: 'script' }, 'Viết kịch bản')
+    const { analysis } = await this.deps.agent.analyzeIdea(cur.idea.text, cur.params)
+    this.checkpoint(cur)
+
+    let script = await this.deps.agent.writeScript(cur.idea.text, analysis, cur.params)
+    if (script.feasibility.verdict === 'bo' || script.feasibility.score < 8) {
+      const retry = await this.deps.agent.writeScript(
+        cur.idea.text,
+        `${analysis}\nBản trước bị chấm khả thi thấp: ${script.feasibility.notes.join('; ')}. Hãy đơn giản hóa hành động, giảm đạo cụ và việc khó.`,
+        cur.params
+      )
+      if (retry.feasibility.score > script.feasibility.score) script = retry
+      if (script.feasibility.verdict === 'bo') {
+        cur = { ...cur, warnings: [...cur.warnings, 'Kịch bản bị Agent chấm khó khả thi — vẫn chạy tiếp với bản tốt nhất'] }
+      }
+    }
+    cur = this.progress({ ...cur, script, stage: 'shots' }, 'Phân cảnh')
+    this.checkpoint(cur)
+
+    let shots = await this.deps.agent.breakdownShots(script, cur.params)
     let issues = validateShotPlan(shots, script, cur.params)
     if (issues.length > 0) {
-      // Vòng tự sửa 1 lần: phân cảnh lại, giữ bản ít lỗi hơn.
-      const retry = await this.agent.breakdownShots(script, cur.params)
+      const retry = await this.deps.agent.breakdownShots(script, cur.params)
       const retryIssues = validateShotPlan(retry, script, cur.params)
       if (retryIssues.length < issues.length) {
         shots = retry
         issues = retryIssues
       }
     }
-    cur = { ...cur, shots, stage: 'prompts', warnings: issues.map((i) => i.message) }
-    this.emit(cur)
-    if (!(await this.checkpoint(cur))) return cur
-
-    shots = await this.agent.writePrompts(shots, script, cur.params)
+    shots = fixTotalFrames(shots, Math.round(cur.params.durationSec * 24))
+    shots = await this.deps.agent.writePrompts(shots, script, cur.params)
     const batches = splitBatches(shots)
-    const shotStates: ProjectState['shotStates'] = {}
-    for (const s of shots) shotStates[s.id] = { shotId: s.id, status: 'pending', takes: [] }
+    const shotStates: ProjectState['shotStates'] = { ...cur.shotStates }
+    for (const s of shots) shotStates[s.id] ??= { shotId: s.id, status: 'pending', takes: [] }
     cur = {
       ...cur,
       shots,
       batches,
       shotStates,
       currentBatchIndex: 0,
-      stage: 'render',
-      runStatus: 'paused',
-      pauseReason: 'Cổng A xong phần chữ — render thuộc cổng C',
+      stage: 'datasheet',
+      warnings: [...cur.warnings, ...issues.map((i) => i.message)],
     }
     this.emit(cur)
     return cur
   }
 
-  /** Chạy tiếp từ trạng thái đã lưu (dùng cho resume ở các cổng sau). */
-  async resumeProject(state: ProjectState): Promise<ProjectState> {
-    this.pauseRequested = false
-    this.stopRequested = false
-    let cur = resume(state)
-    this.emit(cur)
-    if (cur.stage === 'script' || cur.stage === 'shots' || cur.stage === 'prompts' || !cur.script) {
-      return this.runTextPipeline(cur)
+  // -------------------------------------------------------------------------
+  // Giai đoạn 2: datasheet 6 ảnh + QC tự sinh lại
+  // -------------------------------------------------------------------------
+  private async generateImage(
+    state: ProjectState,
+    job: {
+      prompt: string
+      aspectRatio: ProjectState['params']['aspectRatio']
+      megapixels: number
+      seed: number
+      referenceFiles: string[]
+      filenamePrefix: string
     }
-    // Giai đoạn render (cổng C) sẽ nối vào đây; Cổng A chỉ xác nhận
-    // điểm chạy tiếp đúng shot chưa xong.
-    const np = nextPendingShot(cur)
-    if (np) {
-      cur = markShotRunning(cur, np.shotId)
+  ): Promise<{ buffer: Buffer; busySec: number }> {
+    const objectInfo = await this.getObjectInfoCached()
+    const { image } = this.loadGraphs()
+    const prepared = prepareImageGraph(image, objectInfo, job)
+    const { entry, busySec } = await this.runGpuJob(prepared.conversion.api)
+    const files = collectOutputFiles(entry, prepared.saveImageExecId)
+    if (files.length === 0) throw new Error('ComfyUI không trả ảnh nào cho job sinh ảnh')
+    const buffer = await downloadFile(this.comfyUrl(), files[0])
+    return { buffer, busySec }
+  }
+
+  private async stageDatasheet(state: ProjectState): Promise<ProjectState> {
+    let cur = state
+    const existing = new Map((cur.datasheet ?? []).map((d) => [d.angle, d]))
+    if (DATASHEET_ANGLES.every((a) => existing.has(a) && fs.existsSync(this.abs(cur, existing.get(a)!.file)))) {
+      return { ...cur, stage: 'refmod' }
+    }
+    if (!cur.characterBrief) {
+      cur = this.progress(cur, 'Thiết kế nhân vật')
+      const brief = await this.deps.agent.designCharacter(cur.params, cur.script!)
+      cur = { ...cur, characterBrief: brief }
       this.emit(cur)
-      cur = markShotDone(cur, np.shotId, { id: `take-${np.shotId}-1`, seed: 42, score: 0 }, 0)
-      cur = { ...cur, runStatus: 'paused', pauseReason: 'Render thật thuộc cổng C' }
+    }
+    const brief = cur.characterBrief!
+    const datasheet: DatasheetImage[] = [...(cur.datasheet ?? [])]
+
+    // Ảnh tham chiếu trống cho ảnh đầu tiên (giữ conditioning sửa mặt).
+    const blank = await uploadImage(this.comfyUrl(), 'blank-reference.png', makeBlankPng())
+    let frontUploadName: string | null = null
+    const frontExisting = existing.get('front')
+    if (frontExisting && fs.existsSync(this.abs(cur, frontExisting.file))) {
+      const up = await uploadImage(
+        this.comfyUrl(),
+        `${cur.projectId}_front.png`,
+        fs.readFileSync(this.abs(cur, frontExisting.file))
+      )
+      frontUploadName = up.name
+    }
+
+    for (const [idx, angle] of DATASHEET_ANGLES.entries()) {
+      this.checkpoint(cur)
+      if (existing.has(angle) && fs.existsSync(this.abs(cur, existing.get(angle)!.file))) continue
+      cur = this.progress(cur, `Sinh datasheet ${idx + 1}/${DATASHEET_ANGLES.length}`)
+      cur = await this.healthGate(cur, 'between_shots')
+      const refs = angle === 'front' ? [blank.name] : [frontUploadName ?? blank.name]
+      let best: { buffer: Buffer; score: number; seed: number; pass: boolean } | null = null
+      let attempts = 0
+      for (let attempt = 0; attempt < 3; attempt++) {
+        attempts++
+        const seed = randomSeed()
+        try {
+          const { buffer, busySec } = await this.generateImage(cur, {
+            prompt: datasheetPrompt(brief, angle),
+            aspectRatio: angle === 'full_body' ? cur.params.aspectRatio : '3:4',
+            megapixels: 16,
+            seed,
+            referenceFiles: refs,
+            filenamePrefix: `video_factory/${cur.projectId}/datasheet_${angle}`,
+          })
+          cur = { ...cur, gpuBusySecThisSession: cur.gpuBusySecThisSession + busySec }
+          const tmpFile = this.dir(cur, 'datasheet', `${angle}_try${attempt}.png`)
+          fs.writeFileSync(tmpFile, buffer)
+          const jpeg = await imageJpegBuffer(this.bins, tmpFile, 768)
+          const qc = await this.deps.agent.scoreDatasheetImage({
+            imageBase64: jpeg.toString('base64'),
+            mime: 'image/jpeg',
+            angle,
+            brief,
+            expectFullBody: angle === 'full_body',
+          })
+          if (!best || qc.score > best.score) best = { buffer, score: qc.score, seed, pass: qc.pass }
+          if (qc.pass) break
+        } catch (e) {
+          if (e instanceof HealthInterruptError) {
+            cur = await this.healthGate(cur, 'between_shots')
+            attempt--
+            continue
+          }
+          if (e instanceof PromptCancelledError || this.stopRequested) throw new HaltError('stopped')
+          log('warn', `Datasheet ${angle} lần ${attempt + 1} lỗi: ${e instanceof Error ? e.message : String(e)}`)
+        }
+      }
+      if (!best) throw new Error(`Không sinh được ảnh datasheet góc ${angle} sau 3 lần thử`)
+      const file = this.dir(cur, 'datasheet', `${angle}.png`)
+      fs.writeFileSync(file, best.buffer)
+      const record: DatasheetImage = {
+        angle,
+        file: this.rel(cur, file),
+        score: best.score,
+        attempts,
+        seed: best.seed,
+      }
+      datasheet.push(record)
+      if (!best.pass) {
+        cur = { ...cur, warnings: [...cur.warnings, `Datasheet góc ${angle} chưa đạt QC sau ${attempts} lần (điểm ${best.score}/10)`] }
+      }
+      if (angle === 'front') {
+        const up = await uploadImage(this.comfyUrl(), `${cur.projectId}_front.png`, best.buffer)
+        frontUploadName = up.name
+      }
+      cur = { ...cur, datasheet: [...datasheet] }
       this.emit(cur)
+    }
+    cur = { ...cur, datasheet, stage: 'refmod' }
+    this.emit(cur)
+    return cur
+  }
+
+  // -------------------------------------------------------------------------
+  // Giai đoạn 3: RefMod + clip test tự chấm nhận diện
+  // -------------------------------------------------------------------------
+  private async buildRefmodOnce(state: ProjectState): Promise<{ file: string; warnings: string[] }> {
+    const objectInfo = await this.getObjectInfoCached()
+    const names: string[] = []
+    for (const angle of DATASHEET_ANGLES) {
+      const rec = (state.datasheet ?? []).find((d) => d.angle === angle)
+      if (!rec) throw new Error(`Thiếu datasheet góc ${angle} để dựng RefMod`)
+      const up = await uploadImage(
+        this.comfyUrl(),
+        `${state.projectId}_ds_${angle}.png`,
+        fs.readFileSync(this.abs(state, rec.file))
+      )
+      names.push(up.name)
+    }
+    const name = `${state.projectId}_subject1`
+    const built = buildRefmodGraph(objectInfo, names, name)
+    await this.runGpuJobWithHealthRetry(state, built.api)
+    const fresh = await this.getObjectInfoCached(true)
+    const warnings = [...built.warnings]
+    if (!refmodInLoaderCombo(fresh, built.expectedFile)) {
+      warnings.push(`Chưa thấy ${built.expectedFile} trong danh sách RefMod của ComfyUI sau khi trích — vẫn gán vào workflow, ComfyUI sẽ báo lỗi rõ nếu file chưa vào models/refmods`)
+    }
+    return { file: built.expectedFile, warnings }
+  }
+
+  private async stageRefmod(state: ProjectState): Promise<ProjectState> {
+    let cur = state
+    if (cur.refmod?.file && cur.refmod.identityScore !== undefined) return { ...cur, stage: 'render' }
+    const objectInfo = await this.getObjectInfoCached()
+    const { video } = this.loadGraphs()
+
+    for (let round = 0; round < 2; round++) {
+      this.checkpoint(cur)
+      cur = this.progress(cur, round === 0 ? 'Dựng RefMod' : 'Dựng lại RefMod')
+      cur = await this.healthGate(cur, 'between_shots')
+      const built = await this.buildRefmodOnce(cur)
+      cur = { ...cur, warnings: [...cur.warnings, ...built.warnings] }
+
+      // Clip test ngắn: prompt trơn tag Subject 1, tắt upscale (lấy bản ORIGINAL).
+      cur = this.progress(cur, 'Render clip test RefMod')
+      const front = (cur.datasheet ?? []).find((d) => d.angle === 'front')!
+      const frontUp = await uploadImage(
+        this.comfyUrl(),
+        `${cur.projectId}_front.png`,
+        fs.readFileSync(this.abs(cur, front.file))
+      )
+      const prepared = prepareVideoGraph(video, objectInfo, {
+        promptH3:
+          'integrated_multimodal_description: [Shot 1] Photorealistic cinematic shot, medium shot. <Subject 1> stands in a bright simple room, turns slowly toward the camera and smiles gently. Smooth steady motion, no camera shake.',
+        firstFrameName: frontUp.name,
+        refmodFile: built.file,
+        framesUsed: 48,
+        seed: randomSeed(),
+        aspectRatio: cur.params.aspectRatio,
+        filenamePrefix: `video_factory/${cur.projectId}/refmod_test`,
+        stage2Upscale: false,
+        testClip: true,
+      })
+      const clipRun = await this.runGpuJobWithHealthRetry(cur, prepared.conversion.api)
+      cur = { ...clipRun.state, gpuBusySecThisSession: clipRun.state.gpuBusySecThisSession + clipRun.busySec }
+      const entry = clipRun.entry
+      const files = prepared.originalExecId ? collectOutputFiles(entry, prepared.originalExecId) : []
+      if (files.length === 0) throw new Error('Clip test RefMod không có file video trả về')
+      const clipFile = this.dir(cur, 'refmod', 'test-clip.mp4')
+      fs.writeFileSync(clipFile, await downloadFile(this.comfyUrl(), files[0]))
+
+      const probe = await probeVideo(this.bins, clipFile)
+      const frames: string[] = []
+      for (const frac of [0.15, 0.5, 0.85]) {
+        const idx = Math.max(0, Math.min(probe.frames - 1, Math.floor(probe.frames * frac)))
+        frames.push((await extractFrameJpeg(this.bins, clipFile, idx, 512)).toString('base64'))
+      }
+      const frontJpeg = await imageJpegBuffer(this.bins, this.abs(cur, front.file), 512)
+      const qc = await this.deps.agent.scoreIdentity({
+        framesBase64: frames,
+        mime: 'image/jpeg',
+        referenceBase64: [frontJpeg.toString('base64')],
+      })
+      cur = {
+        ...cur,
+        refmod: { file: built.file, testClipFile: this.rel(cur, clipFile), identityScore: qc.score },
+      }
+      this.emit(cur)
+      if (qc.pass) break
+      if (round === 0) {
+        cur = { ...cur, warnings: [...cur.warnings, `Clip test RefMod chưa đạt nhận diện (điểm ${qc.score}/10) — sinh lại datasheet mặt và dựng lại RefMod`] }
+        // Sinh lại hai ảnh quyết định nhận diện: cận mặt trước + toàn thân.
+        cur = {
+          ...cur,
+          datasheet: (cur.datasheet ?? []).filter((d) => d.angle !== 'front' && d.angle !== 'full_body'),
+        }
+        cur = await this.stageDatasheet(cur)
+      } else {
+        cur = { ...cur, warnings: [...cur.warnings, `RefMod vẫn chưa đạt nhận diện sau vòng sửa (điểm ${qc.score}/10) — chạy tiếp với bản hiện có`] }
+      }
+    }
+    cur = { ...cur, stage: 'render' }
+    this.emit(cur)
+    return cur
+  }
+
+  // -------------------------------------------------------------------------
+  // Giai đoạn 4: keyframe first/last cho NEW_ANGLE + FL2VA_LOCK
+  // -------------------------------------------------------------------------
+  private async stageKeyframes(state: ProjectState): Promise<ProjectState> {
+    let cur = state
+    const brief = cur.characterBrief!
+    const front = (cur.datasheet ?? []).find((d) => d.angle === 'front')!
+    const fullBody = (cur.datasheet ?? []).find((d) => d.angle === 'full_body')
+    const refNames: string[] = []
+    for (const rec of [front, fullBody].filter(Boolean) as DatasheetImage[]) {
+      const up = await uploadImage(
+        this.comfyUrl(),
+        `${cur.projectId}_ref_${rec.angle}.png`,
+        fs.readFileSync(this.abs(cur, rec.file))
+      )
+      refNames.push(up.name)
+    }
+    const frontJpeg = await imageJpegBuffer(this.bins, this.abs(cur, front.file), 512)
+    const keyframes = { ...(cur.keyframes ?? {}) }
+
+    for (const shot of cur.shots) {
+      if (shot.join === 'CONTINUE') continue
+      const kinds: ('first' | 'last')[] = shot.join === 'FL2VA_LOCK' ? ['first', 'last'] : ['first']
+      for (const kind of kinds) {
+        this.checkpoint(cur)
+        if (keyframes[shot.id]?.[kind] && fs.existsSync(this.abs(cur, keyframes[shot.id][kind]!))) continue
+        cur = this.progress(cur, `Sinh keyframe ${shot.id} (${kind === 'first' ? 'đầu' : 'cuối'})`)
+        cur = await this.healthGate(cur, 'between_shots')
+        let best: { buffer: Buffer; score: number; pass: boolean } | null = null
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            const { buffer, busySec } = await this.generateImage(cur, {
+              prompt: keyframePrompt(shot, cur.params, brief, kind),
+              aspectRatio: cur.params.aspectRatio,
+              megapixels: 16,
+              seed: randomSeed(),
+              referenceFiles: refNames,
+              filenamePrefix: `video_factory/${cur.projectId}/kf_${shot.id}_${kind}`,
+            })
+            cur = { ...cur, gpuBusySecThisSession: cur.gpuBusySecThisSession + busySec }
+            const tmp = this.dir(cur, 'keyframes', `${shot.id}_${kind}_try${attempt}.png`)
+            fs.writeFileSync(tmp, buffer)
+            const jpeg = await imageJpegBuffer(this.bins, tmp, 768)
+            const qc = await this.deps.agent.scoreKeyframe({
+              imageBase64: jpeg.toString('base64'),
+              mime: 'image/jpeg',
+              referenceBase64: [frontJpeg.toString('base64')],
+              shotDescription: kind === 'first' ? shot.firstFrame : shot.lastFrame,
+            })
+            if (!best || qc.score > best.score) best = { buffer, score: qc.score, pass: qc.pass }
+            if (qc.pass) break
+          } catch (e) {
+            if (e instanceof HealthInterruptError) {
+              cur = await this.healthGate(cur, 'between_shots')
+              attempt--
+              continue
+            }
+            if (e instanceof PromptCancelledError || this.stopRequested) throw new HaltError('stopped')
+            log('warn', `Keyframe ${shot.id} ${kind} lỗi: ${e instanceof Error ? e.message : String(e)}`)
+          }
+        }
+        if (!best) throw new Error(`Không sinh được keyframe ${kind} cho shot ${shot.id}`)
+        const file = this.dir(cur, 'keyframes', `${shot.id}_${kind}.png`)
+        fs.writeFileSync(file, best.buffer)
+        keyframes[shot.id] = { ...keyframes[shot.id], [kind]: this.rel(cur, file), score: best.score }
+        if (!best.pass) {
+          cur = { ...cur, warnings: [...cur.warnings, `Keyframe ${shot.id} (${kind}) chưa đạt QC (điểm ${best.score}/10)`] }
+        }
+        cur = { ...cur, keyframes: { ...keyframes } }
+        this.emit(cur)
+      }
     }
     return cur
   }
+
+  // -------------------------------------------------------------------------
+  // Giai đoạn 5: render từng shot theo batch, chọn take tự động
+  // -------------------------------------------------------------------------
+  private async scoreTakeFile(
+    state: ProjectState,
+    shot: Shot,
+    takeFile: string,
+    frontJpegB64: string
+  ): Promise<{ score: number; pass: boolean; reasons: string[]; dialogueMatch?: number }> {
+    const probe = await probeVideo(this.bins, takeFile)
+    const frames: string[] = []
+    for (const frac of [0.1, 0.5, 0.9]) {
+      const idx = Math.max(0, Math.min(probe.frames - 1, Math.floor(probe.frames * frac)))
+      frames.push((await extractFrameJpeg(this.bins, takeFile, idx, 512)).toString('base64'))
+    }
+    const vision = await this.deps.agent.scoreTake({
+      framesBase64: frames,
+      mime: 'image/jpeg',
+      referenceBase64: [frontJpegB64],
+      shot,
+      params: state.params,
+    })
+    let dialogueMatch: number | undefined
+    const reasons = [...vision.reasons]
+    if (state.params.audioMode === 'thoai' && shot.dialogue) {
+      if (!probe.hasAudio) {
+        dialogueMatch = 0
+        reasons.push('Take không có track tiếng')
+      } else {
+        const meanDb = await audioMeanVolumeDb(this.bins, takeFile)
+        const hasSpeech = meanDb !== null && meanDb > -45
+        if (!hasSpeech) {
+          dialogueMatch = 0
+          reasons.push('Take gần như im lặng, không nghe rõ tiếng nói')
+        } else {
+          const wav = await extractAudioWav(this.bins, takeFile)
+          const { transcript } = await this.deps.agent.transcribeAudio({
+            audioBase64: wav.toString('base64'),
+            mime: 'audio/wav',
+            expectedLine: shot.dialogue.line,
+          })
+          dialogueMatch = dialogueMatchScore(shot.dialogue.line, transcript)
+          if (dialogueMatch < 0.6) reasons.push(`Thoại ASR lệch chữ (khớp ${Math.round(dialogueMatch * 100)}%): "${transcript}"`)
+        }
+      }
+    }
+    const score = combinedTakeScore(vision, dialogueMatch)
+    const pass = vision.pass && (dialogueMatch === undefined || dialogueMatch >= 0.6)
+    return { score, pass, reasons, dialogueMatch }
+  }
+
+  private async renderShot(state: ProjectState, shot: Shot): Promise<ProjectState> {
+    let cur = state
+    const objectInfo = await this.getObjectInfoCached()
+    const { video } = this.loadGraphs()
+    const front = (cur.datasheet ?? []).find((d) => d.angle === 'front')!
+    const frontJpegB64 = (await imageJpegBuffer(this.bins, this.abs(cur, front.file), 512)).toString('base64')
+
+    // First frame: CONTINUE trích frame (framesUsed-3) từ take đã chọn của shot trước.
+    let firstFrameFile: string
+    if (shot.join === 'CONTINUE') {
+      const order = cur.batches.flatMap((b) => b.shotIds)
+      const prevId = order[order.indexOf(shot.id) - 1]
+      const prevState = cur.shotStates[prevId]
+      const prevTake = prevState?.takes.find((t) => t.id === prevState.selectedTakeId)
+      const prevShot = cur.shots.find((s) => s.id === prevId)
+      if (!prevTake?.file || !prevShot) throw new Error(`Shot CONTINUE ${shot.id} thiếu take của shot trước`)
+      firstFrameFile = this.dir(cur, 'frames', `${shot.id}_first.png`)
+      await extractFramePng(this.bins, this.abs(cur, prevTake.file), Math.max(0, prevShot.framesUsed - 3), firstFrameFile)
+    } else {
+      const kf = cur.keyframes?.[shot.id]?.first
+      if (!kf) throw new Error(`Shot ${shot.id} thiếu keyframe đầu`)
+      firstFrameFile = this.abs(cur, kf)
+    }
+    const firstUp = await uploadImage(this.comfyUrl(), `${cur.projectId}_${shot.id}_first.png`, fs.readFileSync(firstFrameFile))
+    let lastUpName: string | undefined
+    let lastFrameFile: string | undefined
+    if (shot.join === 'FL2VA_LOCK') {
+      const kfLast = cur.keyframes?.[shot.id]?.last
+      if (!kfLast) throw new Error(`Shot ${shot.id} thiếu keyframe cuối`)
+      lastFrameFile = this.abs(cur, kfLast)
+      const up = await uploadImage(this.comfyUrl(), `${cur.projectId}_${shot.id}_last.png`, fs.readFileSync(lastFrameFile))
+      lastUpName = up.name
+    }
+    let voiceUpName: string | undefined
+    const voicePath = this.deps.settings().voiceSamplePath?.trim()
+    if (voicePath && shot.dialogue && fs.existsSync(voicePath)) {
+      const up = await uploadImage(this.comfyUrl(), `${cur.projectId}_voice${path.extname(voicePath)}`, fs.readFileSync(voicePath))
+      voiceUpName = up.name
+    }
+
+    const st = { ...cur.shotStates[shot.id] }
+    st.status = 'running'
+    cur = { ...cur, shotStates: { ...cur.shotStates, [shot.id]: st } }
+    this.emit(cur)
+
+    let promptH3 = st.revisedPrompt ?? shot.promptH3 ?? buildH3Prompt(shot, cur.params)
+    let workingShot = shot
+    const allReasons: string[] = []
+    let selected: TakeRecord | null = null
+
+    const runTake = async (takeNo: number): Promise<TakeRecord | null> => {
+      const seed = randomSeed()
+      const prepared = prepareVideoGraph(video, objectInfo, {
+        promptH3,
+        firstFrameName: firstUp.name,
+        lastFrameName: lastUpName,
+        refmodFile: cur.refmod!.file,
+        framesUsed: shot.framesUsed,
+        seed,
+        aspectRatio: cur.params.aspectRatio,
+        filenamePrefix: `video_factory/${cur.projectId}/${shot.id}_take${takeNo}`,
+        stage2Upscale: this.deps.settings().stage2Upscale,
+        voiceSampleName: voiceUpName,
+      })
+      const { entry, busySec, maxTempC } = await this.runGpuJob(prepared.conversion.api)
+      cur = { ...cur, gpuBusySecThisSession: cur.gpuBusySecThisSession + busySec }
+      let files = prepared.faceFixedExecId ? collectOutputFiles(entry, prepared.faceFixedExecId) : []
+      let usedFallback = false
+      if (files.length === 0 && prepared.originalExecId) {
+        files = collectOutputFiles(entry, prepared.originalExecId)
+        usedFallback = files.length > 0
+      }
+      if (files.length === 0) throw new Error(`Shot ${shot.id} take ${takeNo}: ComfyUI không trả file video`)
+      const takeFile = this.dir(cur, 'takes', shot.id, `take-${takeNo}.mp4`)
+      fs.writeFileSync(takeFile, await downloadFile(this.comfyUrl(), files[0]))
+      const scored = await this.scoreTakeFile(cur, workingShot, takeFile, frontJpegB64)
+      allReasons.push(...scored.reasons)
+      const record: TakeRecord = {
+        id: `take-${shot.id}-${takeNo}`,
+        seed,
+        score: scored.score,
+        file: this.rel(cur, takeFile),
+        promptH3,
+        firstFrameFile: this.rel(cur, firstFrameFile),
+        lastFrameFile: lastFrameFile ? this.rel(cur, lastFrameFile) : undefined,
+        genFrames: prepared.genFrames,
+        renderSec: Math.round(busySec),
+        maxTempC,
+        dialogueMatch: scored.dialogueMatch,
+        note: usedFallback ? 'Dùng bản ORIGINAL vì thiếu bản FACE-FIXED' : undefined,
+      }
+      fs.writeFileSync(`${takeFile}.json`, JSON.stringify(record, null, 2), 'utf8')
+      const curSt = { ...cur.shotStates[shot.id] }
+      curSt.takes = [...curSt.takes, record]
+      curSt.renderSecTotal = (curSt.renderSecTotal ?? 0) + Math.round(busySec)
+      cur = { ...cur, shotStates: { ...cur.shotStates, [shot.id]: curSt } }
+      this.emit(cur)
+      return scored.pass ? record : null
+    }
+
+    let takeNo = (st.takes.length ?? 0)
+    // Vòng 1: tối đa 3 take.
+    for (let i = 0; i < 3 && !selected; i++) {
+      this.checkpoint(cur)
+      takeNo++
+      cur = this.progress(cur, `Render ${shot.id} take ${takeNo}`)
+      try {
+        selected = await runTake(takeNo)
+      } catch (e) {
+        if (e instanceof HealthInterruptError) {
+          cur = await this.healthGate(cur, 'between_shots')
+          takeNo--
+          i--
+          continue
+        }
+        if (e instanceof PromptCancelledError || this.stopRequested) throw new HaltError('stopped')
+        this.connectErrors++
+        log('warn', `Shot ${shot.id} take ${takeNo} lỗi: ${e instanceof Error ? e.message : String(e)}`)
+        if (this.connectErrors >= 3) {
+          cur = { ...cur, runStatus: 'error', pauseReason: 'ComfyUI mất kết nối liên tiếp — kiểm tra ComfyUI rồi bấm Chạy tiếp' }
+          this.emit(cur)
+          throw new HaltError('stopped')
+        }
+      }
+    }
+    // Vòng 2: sửa prompt (+ rút ngắn thoại nếu ASR là nguyên nhân), 2 take nữa.
+    if (!selected) {
+      const bestSoFar = chooseBestTake(cur.shotStates[shot.id].takes)
+      const asrFailed = bestSoFar?.dialogueMatch !== undefined && bestSoFar.dialogueMatch < 0.6
+      if (asrFailed && workingShot.dialogue) {
+        const shorter = await this.deps.agent.shortenDialogue(workingShot.dialogue.line)
+        workingShot = { ...workingShot, dialogue: { ...workingShot.dialogue, line: shorter } }
+        cur = {
+          ...cur,
+          shots: cur.shots.map((s) => (s.id === shot.id ? workingShot : s)),
+          warnings: [...cur.warnings, `Shot ${shot.id}: rút ngắn câu thoại thành "${shorter}" sau khi ASR lệch chữ`],
+        }
+      }
+      promptH3 = await this.deps.agent.reviseShotPrompt(workingShot, cur.script!, cur.params, allReasons.slice(-6))
+      if (asrFailed) promptH3 = buildH3Prompt(workingShot, cur.params)
+      const curSt = { ...cur.shotStates[shot.id], revisedPrompt: promptH3 }
+      cur = { ...cur, shotStates: { ...cur.shotStates, [shot.id]: curSt } }
+      this.emit(cur)
+      for (let i = 0; i < 2 && !selected; i++) {
+        this.checkpoint(cur)
+        takeNo++
+        cur = this.progress(cur, `Render ${shot.id} take ${takeNo} (prompt đã sửa)`)
+        try {
+          selected = await runTake(takeNo)
+        } catch (e) {
+          if (e instanceof HealthInterruptError) {
+            cur = await this.healthGate(cur, 'between_shots')
+            takeNo--
+            i--
+            continue
+          }
+          if (e instanceof PromptCancelledError || this.stopRequested) throw new HaltError('stopped')
+          log('warn', `Shot ${shot.id} take ${takeNo} lỗi: ${e instanceof Error ? e.message : String(e)}`)
+        }
+      }
+    }
+
+    const finalSt = { ...cur.shotStates[shot.id] }
+    const best = selected ?? chooseBestTake(finalSt.takes)
+    if (best) {
+      finalSt.selectedTakeId = best.id
+      finalSt.status = selected ? 'done' : 'warning'
+      if (!selected) {
+        finalSt.warning = `Shot ${shot.id} chưa đạt QC sau mọi vòng take — chọn take điểm cao nhất (${best.score}/10)`
+        cur = { ...cur, warnings: [...cur.warnings, finalSt.warning] }
+      }
+    } else {
+      finalSt.status = 'failed'
+      finalSt.warning = `Shot ${shot.id} không render được take nào`
+      cur = { ...cur, warnings: [...cur.warnings, finalSt.warning] }
+    }
+    cur = { ...cur, shotStates: { ...cur.shotStates, [shot.id]: finalSt } }
+    const np = nextPendingShot(cur)
+    cur = { ...cur, currentBatchIndex: np ? np.batchIndex : cur.batches.length }
+    this.emit(cur)
+    return cur
+  }
+
+  private async stageRender(state: ProjectState): Promise<ProjectState> {
+    let cur: ProjectState = { ...state, stage: 'render' }
+    this.emit(cur)
+    for (let bi = 0; bi < cur.batches.length; bi++) {
+      const batch = cur.batches[bi]
+      const pending = batch.shotIds.filter((id) => {
+        const st = cur.shotStates[id]
+        return !st || (st.status !== 'done' && st.status !== 'warning')
+      })
+      if (pending.length === 0) continue
+      if (bi > 0) {
+        cur = this.progress(cur, `Nghỉ giữa batch ${bi}/${cur.batches.length}`)
+        cur = await this.healthGate(cur, 'between_batches')
+      }
+      for (const shotId of batch.shotIds) {
+        const st = cur.shotStates[shotId]
+        if (st && (st.status === 'done' || st.status === 'warning') && st.selectedTakeId) continue
+        this.checkpoint(cur)
+        cur = await this.healthGate(cur, 'between_shots')
+        const shot = cur.shots.find((s) => s.id === shotId)!
+        cur = markShotRunning(cur, shotId)
+        this.emit(cur)
+        cur = await this.renderShot(cur, shot)
+      }
+    }
+    cur = { ...cur, stage: 'stitch' }
+    this.emit(cur)
+    return cur
+  }
+
+  // -------------------------------------------------------------------------
+  // Giai đoạn 6: ghép frame-accurate + báo cáo QC
+  // -------------------------------------------------------------------------
+  private async stageStitch(state: ProjectState): Promise<ProjectState> {
+    let cur = this.progress({ ...state, stage: 'stitch' }, 'Ghép video')
+    const order = cur.batches.flatMap((b) => b.shotIds)
+    const segments: StitchSegment[] = []
+    const joins: QcReport['joins'] = []
+    let masterDims = { width: 736, height: 1280 }
+    if (cur.params.aspectRatio === '16:9') masterDims = { width: 1280, height: 736 }
+    if (cur.params.aspectRatio === '1:1') masterDims = { width: 1024, height: 1024 }
+
+    let prevSeg: { shot: Shot; file: string } | null = null
+    for (const shotId of order) {
+      const shot = cur.shots.find((s) => s.id === shotId)!
+      const st = cur.shotStates[shotId]
+      const take = st?.takes.find((t) => t.id === st.selectedTakeId)
+      if (!take?.file) {
+        const black = this.dir(cur, 'takes', shotId, 'black.mp4')
+        await makeBlackSegment(this.bins, black, shot.framesUsed, masterDims.width, masterDims.height)
+        segments.push({ video: black, startFrame: 0, frameCount: shot.framesUsed, hasAudio: false })
+        prevSeg = null
+        continue
+      }
+      const takeFile = this.abs(cur, take.file)
+      const probe = await probeVideo(this.bins, takeFile)
+      masterDims = { width: probe.width || masterDims.width, height: probe.height || masterDims.height }
+      let startFrame = 0
+      if (shot.join === 'CONTINUE' && prevSeg) {
+        const measured = await measureJoinOverlap(
+          this.bins,
+          { video: prevSeg.file, framesUsed: prevSeg.shot.framesUsed },
+          { video: takeFile }
+        )
+        let overlap = measured?.overlap ?? 3
+        if (!measured) {
+          cur = { ...cur, warnings: [...cur.warnings, `Khớp nối ${prevSeg.shot.id}->${shot.id}: không đo được tương đồng, dự phòng bỏ 3 frame đầu`] }
+        }
+        const headroom = Math.max(0, probe.frames - shot.framesUsed)
+        if (overlap > headroom) {
+          cur = { ...cur, warnings: [...cur.warnings, `Khớp nối ${prevSeg.shot.id}->${shot.id}: trùng ${overlap} frame nhưng take chỉ dư ${headroom} frame — bỏ tối đa ${headroom}`] }
+          overlap = headroom
+        }
+        startFrame = overlap
+        joins.push({
+          fromShot: prevSeg.shot.id,
+          toShot: shot.id,
+          overlapDropped: overlap,
+          similarity: measured?.similarities[0],
+        })
+        // Chấm khớp nối bằng Agent vision (ghi cảnh báo nếu yếu).
+        try {
+          const prevLast = await extractFrameJpeg(this.bins, prevSeg.file, prevSeg.shot.framesUsed - 1, 384)
+          const nextFirst = await extractFrameJpeg(this.bins, takeFile, 0, 384)
+          const joinQc = await this.deps.agent.scoreJoin({
+            prevLastBase64: prevLast.toString('base64'),
+            nextFirstBase64: nextFirst.toString('base64'),
+            mime: 'image/jpeg',
+          })
+          if (joinQc.score < 5) {
+            cur = { ...cur, warnings: [...cur.warnings, `Khớp nối ${prevSeg.shot.id}->${shot.id} yếu (điểm ${joinQc.score}/10): ${joinQc.reasons.join('; ')}`] }
+          }
+        } catch (e) {
+          log('warn', `Chấm khớp nối ${shot.id} lỗi: ${e instanceof Error ? e.message : String(e)}`)
+        }
+      }
+      segments.push({
+        video: takeFile,
+        startFrame,
+        frameCount: shot.framesUsed,
+        hasAudio: probe.hasAudio,
+      })
+      prevSeg = { shot, file: takeFile }
+    }
+
+    const masterFile = this.dir(cur, 'master.mp4')
+    const targetFrames = Math.round(cur.params.durationSec * 24)
+    const result = await stitchSegments(this.bins, segments, masterFile, {
+      keepAudio: cur.params.audioMode === 'thoai',
+      targetFrames,
+    })
+    if (result.totalFrames !== targetFrames) {
+      cur = { ...cur, warnings: [...cur.warnings, `Master có ${result.totalFrames} frame, lệch mục tiêu ${targetFrames}`] }
+    }
+    if (result.paddedFrames > 0) {
+      cur = { ...cur, warnings: [...cur.warnings, `Master phải lặp frame cuối ${result.paddedFrames} frame để đủ thời lượng`] }
+    }
+
+    const report: QcReport = {
+      projectId: cur.projectId,
+      generatedAt: new Date().toISOString(),
+      title: cur.script?.title ?? cur.idea.text.slice(0, 60),
+      durationSec: cur.params.durationSec,
+      totalFrames: result.totalFrames,
+      masterFile: this.rel(cur, masterFile),
+      warnings: cur.warnings,
+      shots: order.map((shotId) => {
+        const shot = cur.shots.find((s) => s.id === shotId)!
+        const st = cur.shotStates[shotId]
+        const take = st?.takes.find((t) => t.id === st.selectedTakeId)
+        return {
+          shotId,
+          join: shot.join,
+          framesUsed: shot.framesUsed,
+          selectedTakeId: st?.selectedTakeId,
+          score: take?.score,
+          seed: take?.seed,
+          dialogueMatch: take?.dialogueMatch,
+          renderSec: st?.renderSecTotal,
+          warning: st?.warning,
+        }
+      }),
+      datasheet: (cur.datasheet ?? []).map((d) => ({ angle: d.angle, score: d.score, attempts: d.attempts })),
+      refmodIdentityScore: cur.refmod?.identityScore,
+      joins,
+    }
+    fs.writeFileSync(this.dir(cur, 'qc-report.json'), JSON.stringify(report, null, 2), 'utf8')
+    fs.writeFileSync(this.dir(cur, 'qc-report.md'), renderQcMarkdown(report, cur), 'utf8')
+
+    cur = { ...cur, masterFile: this.rel(cur, masterFile), qcReport: report, stage: 'done', runStatus: 'done', stageProgress: undefined }
+    this.emit(cur)
+    return cur
+  }
+
+  // -------------------------------------------------------------------------
+  async runProject(state: ProjectState): Promise<ProjectState> {
+    this.pauseRequested = false
+    this.stopRequested = false
+    this.continuousBusySec = 0
+    this.connectErrors = 0
+    this.bins = resolveFfmpegBins(this.deps.settings().ffmpegPath)
+    let cur: ProjectState = { ...state, runStatus: 'running', pauseReason: undefined, resting: null }
+    this.emit(cur)
+    try {
+      cur = await this.stageScript(cur)
+      this.checkpoint(cur)
+      cur = await this.stageDatasheet(cur)
+      this.checkpoint(cur)
+      cur = await this.stageRefmod(cur)
+      this.checkpoint(cur)
+      cur = await this.stageKeyframes(cur)
+      this.checkpoint(cur)
+      cur = await this.stageRender(cur)
+      this.checkpoint(cur)
+      cur = await this.stageStitch(cur)
+      return cur
+    } catch (e) {
+      if (e instanceof HaltError) return this.current ?? cur
+      if (e instanceof PromptCancelledError) {
+        const stopped = stopNow(this.current ?? cur)
+        this.emit(stopped)
+        return stopped
+      }
+      const message = e instanceof Error ? e.message : String(e)
+      log('error', `Pipeline lỗi: ${message}`)
+      const failed = { ...(this.current ?? cur), runStatus: 'error' as const, pauseReason: message }
+      this.emit(failed)
+      return failed
+    }
+  }
+
+  async resumeProject(state: ProjectState): Promise<ProjectState> {
+    return this.runProject(state)
+  }
+}
+
+function renderQcMarkdown(report: QcReport, state: ProjectState): string {
+  const lines: string[] = []
+  lines.push(`# Báo cáo QC — ${report.title}`)
+  lines.push('')
+  lines.push(`- Project: ${report.projectId}`)
+  lines.push(`- Thời lượng: ${report.durationSec}s (${report.totalFrames} frame @24fps)`)
+  lines.push(`- Master: ${report.masterFile}`)
+  if (report.refmodIdentityScore !== undefined) lines.push(`- Điểm nhận diện RefMod: ${report.refmodIdentityScore}/10`)
+  lines.push('')
+  lines.push('## Shot')
+  lines.push('')
+  lines.push('| Shot | Nối | Frame | Take | Điểm | Seed | Khớp thoại | Render (s) |')
+  lines.push('|---|---|---|---|---|---|---|---|')
+  for (const s of report.shots) {
+    lines.push(
+      `| ${s.shotId} | ${s.join} | ${s.framesUsed} | ${s.selectedTakeId ?? '-'} | ${s.score ?? '-'} | ${s.seed ?? '-'} | ${s.dialogueMatch !== undefined ? `${Math.round(s.dialogueMatch * 100)}%` : '-'} | ${s.renderSec ?? '-'} |`
+    )
+  }
+  if (report.joins.length > 0) {
+    lines.push('')
+    lines.push('## Khớp nối CONTINUE')
+    lines.push('')
+    for (const j of report.joins) {
+      lines.push(`- ${j.fromShot} -> ${j.toShot}: bỏ ${j.overlapDropped} frame trùng${j.similarity !== undefined ? ` (tương đồng frame đầu ${j.similarity})` : ''}`)
+    }
+  }
+  if (report.datasheet && report.datasheet.length > 0) {
+    lines.push('')
+    lines.push('## Datasheet')
+    lines.push('')
+    for (const d of report.datasheet) lines.push(`- ${d.angle}: ${d.score}/10 (${d.attempts} lần sinh)`)
+  }
+  lines.push('')
+  lines.push('## Cảnh báo')
+  lines.push('')
+  if (report.warnings.length === 0) lines.push('- Không có cảnh báo.')
+  for (const w of report.warnings) lines.push(`- ${w}`)
+  lines.push('')
+  lines.push('## Kịch bản')
+  lines.push('')
+  if (state.script) {
+    lines.push(`**${state.script.title}** — ${state.script.logline}`)
+    lines.push('')
+    for (const b of state.script.beats) {
+      lines.push(`- **${b.title}**: ${b.action}${b.dialogue ? ` — "${b.dialogue.line}"` : ''}`)
+    }
+  }
+  lines.push('')
+  return lines.join('\n')
 }

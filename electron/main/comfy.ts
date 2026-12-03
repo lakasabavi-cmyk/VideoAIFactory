@@ -11,8 +11,17 @@
 //   POST /interrupt      stop current run
 //   POST /queue          { clear: true } to clear the pending queue
 //   GET  /view?filename=&subfolder=&type=  image/video bytes
+import { deflateSync } from 'node:zlib'
 
 import { log } from './logger'
+import {
+  expandGraphToApi,
+  widgetInputName,
+  type ApiPrompt,
+  type ExpandedNodeInfo,
+  type RawGraph,
+  type RawNode,
+} from './graphExpand'
 import { tr, tf } from './i18n'
 
 export type ComfyDevice = {
@@ -208,9 +217,12 @@ export async function getHistoryOne(
 
 let objectInfoCache: { at: number; data: ObjectInfo } | null = null
 
-export async function getObjectInfo(comfyUrl: string): Promise<ObjectInfo> {
+export async function getObjectInfo(
+  comfyUrl: string,
+  forceRefresh = false
+): Promise<ObjectInfo> {
   const now = Date.now()
-  if (objectInfoCache && now - objectInfoCache.at < 60_000) {
+  if (!forceRefresh && objectInfoCache && now - objectInfoCache.at < 60_000) {
     return objectInfoCache.data
   }
   const data = (await fetchJson(
@@ -269,7 +281,6 @@ export async function interrupt(comfyUrl: string): Promise<void> {
  * giữ hiệu quả sửa mặt mà không mang theo cảnh nào.
  */
 export function makeBlankPng(size = 512, rgb: [number, number, number] = [128, 128, 128]): Buffer {
-  const zlib = require('node:zlib') as typeof import('node:zlib')
   const crcTable: number[] = []
   for (let n = 0; n < 256; n++) {
     let c = n
@@ -301,7 +312,7 @@ export function makeBlankPng(size = 512, rgb: [number, number, number] = [128, 1
     row[3 + x * 3] = rgb[2]
   }
   const raw = Buffer.concat(Array.from({ length: size }, () => row))
-  const idat = zlib.deflateSync(raw)
+  const idat = deflateSync(raw)
   return Buffer.concat([
     Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
     chunk('IHDR', ihdr),
@@ -314,7 +325,8 @@ export async function uploadImage(
   comfyUrl: string,
   filename: string,
   data: Buffer,
-  overwrite = true
+  overwrite = true,
+  subfolder = ''
 ): Promise<{ name: string; subfolder: string; type: string }> {
   const form = new FormData()
   form.append(
@@ -325,520 +337,355 @@ export async function uploadImage(
     filename
   )
   form.append('overwrite', overwrite ? 'true' : 'false')
-  const res = await fetch(`${base(comfyUrl)}/upload/image`, {
-    method: 'POST',
-    body: form,
-  })
-  if (!res.ok) {
-    const text = await res.text().catch(() => '')
-    throw new Error(tf('Upload ảnh thất bại: HTTP {0} {1}', res.status, text.slice(0, 200)))
+  if (subfolder) form.append('subfolder', subfolder)
+  let lastErr: Error | null = null
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const res = await fetch(`${base(comfyUrl)}/upload/image`, {
+        method: 'POST',
+        body: form,
+        signal: AbortSignal.timeout(60_000),
+      })
+      if (!res.ok) {
+        const text = await res.text().catch(() => '')
+        throw new Error(tf('Upload ảnh thất bại: HTTP {0} {1}', res.status, text.slice(0, 200)))
+      }
+      return (await res.json()) as { name: string; subfolder: string; type: string }
+    } catch (e) {
+      lastErr = e instanceof Error ? e : new Error(String(e))
+      if (attempt < 2) await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)))
+    }
   }
-  return (await res.json()) as { name: string; subfolder: string; type: string }
+  throw lastErr ?? new Error(tr('Upload ảnh thất bại'))
+}
+
+/** Tải file output từ ComfyUI qua /view (có retry giới hạn). */
+export async function downloadFile(
+  comfyUrl: string,
+  file: HistoryOutputFile
+): Promise<Buffer> {
+  const url = viewUrl(comfyUrl, file)
+  let lastErr: Error | null = null
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(120_000) })
+      if (!res.ok) throw new Error(`HTTP ${res.status} khi tải ${file.filename}`)
+      return Buffer.from(await res.arrayBuffer())
+    } catch (e) {
+      lastErr = e instanceof Error ? e : new Error(String(e))
+      if (attempt < 2) await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)))
+    }
+  }
+  throw lastErr ?? new Error(tr('Tải file từ ComfyUI thất bại'))
+}
+
+/** Gom mọi file output của một node từ history (images/videos/gifs/files). */
+export function collectOutputFiles(
+  entry: HistoryEntry,
+  execId: string
+): HistoryOutputFile[] {
+  const out = (entry.outputs ?? {})[execId] as
+    | Record<string, unknown>
+    | undefined
+  if (!out) return []
+  const files: HistoryOutputFile[] = []
+  for (const key of ['images', 'videos', 'gifs', 'files']) {
+    const arr = out[key]
+    if (!Array.isArray(arr)) continue
+    for (const f of arr as HistoryOutputFile[]) {
+      if (f && typeof f.filename === 'string') files.push(f)
+    }
+  }
+  return files
+}
+
+export class PromptCancelledError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'PromptCancelledError'
+  }
+}
+
+export interface WaitOptions {
+  timeoutMs?: number
+  pollMs?: number
+  /** Gọi mỗi vòng poll; trả 'cancel' để hủy chờ (runner tự interrupt). */
+  onPoll?: () => Promise<'continue' | 'cancel'> | 'continue' | 'cancel'
+  sleep?: (ms: number) => Promise<void>
+}
+
+/**
+ * Chờ prompt xong: poll /history/{id}; prompt biến mất khỏi queue mà
+ * không có history = bị hủy/lỗi. Timeout mặc định 60 phút cho video dài.
+ */
+export async function waitForPrompt(
+  comfyUrl: string,
+  promptId: string,
+  opts?: WaitOptions
+): Promise<HistoryEntry> {
+  const timeoutMs = opts?.timeoutMs ?? 60 * 60 * 1000
+  const pollMs = opts?.pollMs ?? 2000
+  const sleep = opts?.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)))
+  const started = Date.now()
+  let missingFromQueueSince: number | null = null
+  for (;;) {
+    if (Date.now() - started > timeoutMs) {
+      throw new Error(tf('ComfyUI chạy quá lâu (>{0} phút) — đã bỏ chờ prompt {1}', Math.round(timeoutMs / 60000), promptId))
+    }
+    if (opts?.onPoll) {
+      const verdict = await opts.onPoll()
+      if (verdict === 'cancel') throw new PromptCancelledError(tr('Đã hủy chờ prompt'))
+    }
+    const entry = await getHistoryOne(comfyUrl, promptId)
+    if (entry) {
+      if (entry.status?.status_str === 'error') {
+        const msgs = (entry.status.messages ?? []).join(' ').slice(0, 500)
+        throw new Error(tf('ComfyUI báo lỗi khi chạy prompt: {0}', msgs || promptId))
+      }
+      return entry
+    }
+    // Chưa có history: kiểm tra prompt còn trong queue không.
+    try {
+      const q = await getQueue(comfyUrl)
+      const alive =
+        q.running.some((e) => e.prompt_id === promptId) ||
+        q.pending.some((e) => e.prompt_id === promptId)
+      if (!alive) {
+        if (missingFromQueueSince === null) missingFromQueueSince = Date.now()
+        else if (Date.now() - missingFromQueueSince > 15_000) {
+          throw new Error(tr('Prompt biến mất khỏi hàng đợi ComfyUI mà không có kết quả — có thể đã bị hủy hoặc ComfyUI khởi động lại'))
+        }
+      } else {
+        missingFromQueueSince = null
+      }
+    } catch (e) {
+      if (e instanceof Error && e.message.includes('biến mất')) throw e
+      // Lỗi mạng tạm thời khi đọc queue: tiếp tục chờ.
+    }
+    await sleep(pollMs)
+  }
 }
 
 // ---------------------------------------------------------------------------
-// Graph (ComfyUI UI save format) -> API format conversion.
-// Mirrors ComfyUI's own export: widget values map to the node's declared
-// inputs in definition order (required, then optional), skipping inputs
-// that are already linked. A widget input is an INT / FLOAT / STRING /
-// BOOLEAN spec, or a combo (array of choices). Anything else (MODEL, CLIP,
-// IMAGE, LATENT, ...) is a connection, not a widget.
+// Graph (UI save format) -> API format: dùng engine graphExpand (bung
+// subgraph, bypass pass-through theo type, loại muted/unlinked). Phần
+// dưới giữ API cũ (graphToApi/detectOverrides) cho workflow phẳng như
+// H3 Image, chạy trên engine mới.
 // ---------------------------------------------------------------------------
 
-export type GraphNode = {
-  id: number
-  type: string
-  title?: string
-  mode?: number
-  widgets_values?: unknown[]
-  inputs?: { name: string; type: string; link: number | null }[]
-}
+export type GraphNode = RawNode
+export type GraphWorkflow = RawGraph
+export type { ApiPrompt }
 
-export type GraphWorkflow = {
-  nodes: GraphNode[]
-  links: [number, number, number, number, number, string][]
-  version?: number
-}
-
-export type ApiPrompt = Record<
-  string,
-  { class_type: string; inputs: Record<string, unknown> }
->
-
-export type Conversion = {
+export interface Conversion {
   api: ApiPrompt
-  /** node id -> widget index -> input name, so overrides can target the
-   *  same input the converter used. */
-  widgetMap: Record<number, Record<number, string>>
-  /** Node đã loại khỏi payload vì muted (mode 2), bypassed (mode 4),
-   *  hoặc không có link nào trong graph (node ghi chú frontend-only). */
-  excludedNodeIds: number[]
-}
-
-const PRIMITIVE_WIDGET_TYPES = new Set([
-  'INT',
-  'FLOAT',
-  'STRING',
-  'BOOLEAN',
-  // "COMBO" là kiểu chuỗi mà /object_info thật trả cho dropdown ở một số
-  // bản ComfyUI (thay vì mảng các lựa chọn) — phải coi là widget, nếu
-  // không combo bị bỏ qua và mọi widget sau lệch 1 ô (lỗi node 24/37
-  // tối 30/11/2026: aspect_ratio mất, scheduler mất, steps="simple").
-  'COMBO',
-])
-
-function isWidgetSpec(spec: unknown): boolean {
-  // Spec /object_info: [type, options] — type là string ('INT', 'IMAGE',
-  // 'COMBO'…) hoặc mảng lựa chọn (combo dropdown). Chỉ INT/FLOAT/STRING/
-  // BOOLEAN/COMBO và combo mới có widget; MODEL/CLIP/VAE/LATENT/IMAGE…
-  // chỉ nối bằng link.
-  // (Bản cũ trả true cho MỌI spec dạng mảng — kể cả ['IMAGE', {}] — nên
-  // input nối link mà không phải widget vẫn "ăn" 1 slot widgets_values;
-  // lỗi này lộ ra ở v0.1.2 khi vòng lặp map widget bắt đầu tiêu thụ slot
-  // cho input đã link: node 34 SaveImage mất filename_prefix, node 33
-  // VAEDecodeTiled lệch tile_size.)
-  if (Array.isArray(spec)) {
-    if (Array.isArray(spec[0])) return true // combo dropdown
-    return typeof spec[0] === 'string' && PRIMITIVE_WIDGET_TYPES.has(spec[0])
-  }
-  if (typeof spec !== 'string') return false
-  return PRIMITIVE_WIDGET_TYPES.has(spec)
+  nodes: Map<string, ExpandedNodeInfo>
+  widgetMap: Map<string, Record<number, string>>
+  excludedExecIds: string[]
 }
 
 export function graphToApi(
   graph: GraphWorkflow,
   objectInfo: ObjectInfo,
-  opts?: { includeNodeIds?: Set<number>; excludeNodeIds?: Set<number> }
+  opts?: {
+    includeNodeIds?: Set<number>
+    excludeNodeIds?: Set<number>
+    overrides?: Map<string, Record<string, unknown>>
+    modeOverrides?: Map<string, number>
+  }
 ): Conversion {
-  const api: ApiPrompt = {}
-  const widgetMap: Record<number, Record<number, string>> = {}
-
-  const linkById = new Map<number, [number, number, number, number, number, string]>()
-  for (const link of graph.links ?? []) linkById.set(link[0], link)
-
-  // BUG (tính năng 9, đọc từ file workflow thật): ComfyUI export loại node
-  // muted (mode 2) và bypassed (mode 4) khỏi API payload — converter cũ
-  // đưa MỌI node vào nên mỗi lần submit đều có nguy cơ: (a) ComfyUI nhận
-  // cả 9 ảnh tham chiếu cũ (node 42–50 Picture 2–10, mode 4) dù người dùng
-  // không chọn, (b) chuỗi upsampler 9B (node 12–17, mode 2) chạy theo dù
-  // "Enhance prompt" đang tắt. Sửa: loại node mode 2/4, TRỪ node nào
-  // người gọi chỉ định đưa trở lại qua opts.includeNodeIds (slot Picture
-  // người dùng đã chọn ảnh — coi như mode 0). Link nào bắt nguồn từ node
-  // bị loại cũng bỏ theo, không để node còn sống trỏ tới node đã mất
-  // (vd node 18 ComfySwitchNode bỏ input on_true từ node 17 muted;
-  // node 30 H3 bỏ images.image_2..image_10 từ node 42–50 bypassed).
-  // Ngoài ra loại mọi node KHÔNG CÓ LINK nào trong graph (không link vào,
-  // không link ra): node không link thì không thể ảnh hưởng tới ảnh output
-  // (output chỉ chảy qua link), và node ghi chú MarkdownNote (id 60, 61)
-  // là frontend-only — backend ComfyUI không có type đó nên submit bị
-  // HTTP 400 missing_node_type (lỗi Hung gặp tối 30/11/2026).
-  // widgetMap vẫn ghi cho MỌI node (kể cả node bị loại) để detectOverrides
-  // tìm được slot Picture khi cần đưa trở lại.
-  const include = opts?.includeNodeIds ?? new Set<number>()
-  const exclude = opts?.excludeNodeIds ?? new Set<number>()
-  const excluded = new Set<number>()
-  // Node nào có link trong graph: link tuple là
-  // [id, node-nguồn, slot-nguồn, node-đích, slot-đích, type].
-  const linkedNodeIds = new Set<number>()
-  for (const link of graph.links ?? []) {
-    linkedNodeIds.add(link[1])
-    linkedNodeIds.add(link[3])
+  const modeOverrides = new Map(opts?.modeOverrides ?? [])
+  for (const id of opts?.includeNodeIds ?? []) modeOverrides.set(String(id), 0)
+  for (const id of opts?.excludeNodeIds ?? []) modeOverrides.set(String(id), 2)
+  const r = expandGraphToApi(graph, objectInfo, {
+    overrides: opts?.overrides,
+    modeOverrides,
+  })
+  return {
+    api: r.api,
+    nodes: r.nodes,
+    widgetMap: r.widgetMap,
+    excludedExecIds: r.excludedExecIds,
   }
-  for (const node of graph.nodes ?? []) {
-    if (include.has(node.id)) continue
-    // excludeNodeIds (v0.3.5): loại node đang bật theo yêu cầu người gọi
-    // — dùng cho Picture 1 khi không chọn ảnh tham chiếu: ảnh mặc định
-    // trong workflow (IMG_0680.jpg, ảnh nhà Hung) lái bối cảnh khi prompt
-    // cảnh yếu, nên không chọn ảnh = không đưa node này vào payload.
-    if (exclude.has(node.id)) {
-      excluded.add(node.id)
-    } else if (node.mode === 2 || node.mode === 4) {
-      excluded.add(node.id)
-    } else if (!linkedNodeIds.has(node.id)) {
-      excluded.add(node.id)
-    }
-  }
-
-  for (const node of graph.nodes ?? []) {
-    const map: Record<number, string> = {}
-    widgetMap[node.id] = map
-
-    // Linked inputs first — bỏ link từ node đã bị loại.
-    const linked: Record<string, unknown> = {}
-    const linkedNames = new Set<string>()
-    for (const inp of node.inputs ?? []) {
-      if (inp.link == null) continue
-      const link = linkById.get(inp.link)
-      if (!link) continue
-      if (excluded.has(link[1])) continue
-      // Link origin id PHẢI là string: định dạng API của ComfyUI dùng id
-      // dạng chuỗi (frontend: ExecutionId = string; graphToPrompt ghi
-      // [origin_id, origin_slot] với origin_id là string). Ghi số (41)
-      // khiến server lỗi KeyError trong validate_inputs (execution.py:
-      // `prompt[o_id]` không ép kiểu) -> HTTP 400
-      // "Exception when validating node: 33" / "...: 18" cho MỌI submit
-      // (lỗi Hung gặp 20:44 + 21:21 + 21:27:50, cả khi đã upload đúng ảnh
-      // 000_19.png — vì lỗi nằm ở link, không phải ở ảnh/prompt/seed).
-      linked[inp.name] = [String(link[1]), link[2]]
-      linkedNames.add(inp.name)
-    }
-
-    // Widget values in definition order. Ghi map cho MỌI node (kể cả node
-    // bị loại) để detectOverrides tìm được slot Picture khi cần đưa trở
-    // lại payload — chỉ phần `api` mới bỏ node bị loại.
-    const spec = objectInfo[node.type]?.input
-    const ordered: [string, unknown][] = []
-    // Thứ tự duyệt: input_order của server nếu có (chuẩn nhất), nếu
-    // không thì required rồi optional. Thứ tự này phải khớp thứ tự
-    // widgets_values, nếu không combo/seed bị lệch (lỗi node 24/37).
-    const specInputOrder = (spec as { input_order?: unknown } | undefined)
-      ?.input_order
-    if (Array.isArray(specInputOrder)) {
-      const all: Record<string, unknown> = {
-        ...(spec?.required ?? {}),
-        ...(spec?.optional ?? {}),
-      }
-      for (const name of specInputOrder) {
-        if (typeof name === 'string' && name in all) {
-          ordered.push([name, all[name]])
-        }
-      }
-      // Input nào không có trong input_order thì thêm vào cuối.
-      for (const [name, typeSpec] of Object.entries(all)) {
-        if (!ordered.some(([n]) => n === name)) {
-          ordered.push([name, typeSpec])
-        }
-      }
-    } else {
-      if (spec?.required) ordered.push(...Object.entries(spec.required))
-      if (spec?.optional) ordered.push(...Object.entries(spec.optional))
-    }
-    const widgets = node.widgets_values ?? []
-    let wi = 0
-    for (const [name, typeSpec] of ordered) {
-      if (!isWidgetSpec(typeSpec)) continue
-      // BUG v0.1.2 (30/11 tối): widgets_values có 1 giá trị cho MỖI input
-      // dạng widget theo thứ tự spec, KỂ CẢ input đã link (vd node 24
-      // ResolutionSelector widgets [<tỉ lệ>, 16, 32] dù megapixels đã
-      // link từ node 23; node 18 widgets [False] dù switch đã link).
-      // Vòng lặp cũ bỏ qua input đã link mà KHÔNG tiêu thụ slot nên các
-      // widget sau bị lệch trái 1 ô — node 24 nhận multiple=16 (giá trị
-      // stale của megapixels) thay vì 32 đúng theo workflow (bảng node 60:
-      // 3:4/16 MP = 3552x4736, 9:16/16 MP = 3072x5472, đều là bội của 32;
-      // target MP tính theo MiP). LƯU Ý: ở 16 MP hai multiple cho cùng
-      // kích thước (3552/4736 chia hết cho cả 32 lẫn 16) nên lỗi multiple
-      // một mình KHÔNG giải thích được lỗi 400 lần này nếu Hung chạy 16 MP;
-      // ở Draft 1 MP (880x1184) và 8 MP (2512x3344) thì multiple=16 cho
-      // chiều rộng sai chuẩn 32 thật. Fix này vẫn bắt buộc và đúng (khôi
-      // phục đúng giá trị workflow), nhưng đừng coi là nguyên nhân chắc
-      // chắn duy nhất — nguyên nhân thật còn tùy cỡ ảnh (đang hỏi Hung);
-      // log đủ node_errors (FIX 2) mới chỉ đúng nguyên nhân nếu sau fix
-      // vẫn lỗi. Sửa: input dạng widget LUÔN tiêu thụ 1 slot (wi++);
-      // chỉ ghi map khi CHƯA link (link thắng, giá trị widget stale chỉ
-      // chiếm chỗ).
-      if (wi >= widgets.length) break
-      if (!linkedNames.has(name)) map[wi] = name
-      wi++
-      // Seed (RandomNoise 35): UI lưu thêm 1 giá trị control_after_generate
-      // ('fixed'/'increment'/'decrement'/'randomize') ngay sau seed trong
-      // widgets_values, nhưng spec thật chỉ có noise_seed (control_after_
-      // generate là option của seed, không phải input riêng). Nếu spec
-      // không liệt kê control_after_generate mà widgets_values còn 1 giá
-      // trị chuỗi ngay sau seed thì bỏ qua thêm 1 ô, nếu không mọi widget
-      // sau seed bị lệch. (Stub có liệt kê control_after_generate nên
-      // trường hợp này không lệch — chỉ lệch với spec thật.)
-      if (
-        (name === 'seed' || name === 'noise_seed') &&
-        !ordered.some(([n]) => n === 'control_after_generate') &&
-        wi < widgets.length &&
-        typeof widgets[wi] === 'string'
-      ) {
-        wi++
-      }
-    }
-
-    if (excluded.has(node.id)) continue
-
-    const inputs: Record<string, unknown> = { ...linked }
-    for (const [wiStr, name] of Object.entries(map)) {
-      inputs[name] = widgets[Number(wiStr)]
-    }
-    api[String(node.id)] = { class_type: node.type, inputs }
-  }
-
-  return { api, widgetMap, excludedNodeIds: [...excluded].sort((a, b) => a - b) }
 }
 
-// ---------------------------------------------------------------------------
-// Override detection: find the nodes the user actually edits, by type +
-// title, so the app keeps working across workflow variants (v7 facepass,
-// v8 original-only, ...). Returns node ids + the input name of each widget.
-// ---------------------------------------------------------------------------
-
 export type PictureSlotRef = {
-  /** Số slot Picture trong workflow (1–10). */
   slot: number
-  nodeId: number
-  /** Tên input chứa tên file ảnh (LoadImage: widget đầu, thường "image"). */
+  execId: string
   input: string
 }
 
 export type DetectedOverrides = {
-  prompt?: { nodeId: number; input: string }
-  seed?: { nodeId: number; input: string; controlInput?: string }
-  picture1?: { nodeId: number; input: string }
-  /** 10 slot Picture (tính năng 9): mọi node LoadImage có title
-   *  "Picture N", xếp theo số slot. Node bypassed (mode 4) vẫn detect
-   *  được ở đây — graphToApi chỉ đưa slot trở lại payload khi người
-   *  dùng đã chọn ảnh cho slot đó. */
+  prompt?: { execId: string; input: string }
+  seed?: { execId: string; input: string; controlInput?: string }
+  picture1?: { execId: string; input: string }
   pictures?: PictureSlotRef[]
-  aspect?: { nodeId: number; input: string; options?: string[]; current?: string }
-  /** Kích thước ảnh (tính năng 6, sửa 30/11 tối): node 20
-   *  PrimitiveBoolean "16 MP". fullMp / draftMp đọc động từ
-   *  widgets_values của node 22 ("Full megapixels") và node 21
-   *  ("Draft megapixels") — KHÔNG hard-code vì số MP khác nhau theo
-   *  từng file workflow (file chuẩn hiện tại: Full = 16, Draft = 1).
-   *  draftNodeId/draftInput + fullNodeId/fullInput là node PrimitiveFloat
-   *  21/22 để submit ghi đè đúng số MP đã chọn (node 20 chỉ là công tắc
-   *  chọn giữa 2 node này). */
+  aspect?: { execId: string; input: string; options?: string[]; current?: string }
   size?: {
-    nodeId: number
+    execId: string
     input: string
     fullMp: number
     draftMp: number
-    draftNodeId?: number
+    draftExecId?: string
     draftInput?: string
-    fullNodeId?: number
+    fullExecId?: string
     fullInput?: string
   }
-  /** Lưu ảnh (tính năng 7): node SaveImage — widget đầu là filename_prefix. */
-  saveImage?: { nodeId: number; input: string }
-  /** Realism LoRA: node LoraLoaderModelOnly "Realism LoRA" nằm giữa
-   *  UNETLoader và CFGGuider/BasicScheduler. nameInput = input chọn file
-   *  LoRA (combo), strengthInput = input cường độ (float). Submit ghi đè
-   *  cả hai từ Cài đặt; tắt Realism thì strength = 0 (node giữ nguyên
-   *  trong chuỗi model, không đổi dây). */
-  lora?: { nodeId: number; nameInput: string; strengthInput: string }
+  saveImage?: { execId: string; input: string }
+  lora?: { execId: string; nameInput: string; strengthInput: string }
 }
 
+function comboOptions(spec: unknown): string[] | undefined {
+  if (!Array.isArray(spec)) return undefined
+  if (Array.isArray(spec[0])) return spec[0] as string[]
+  if (
+    spec[0] === 'COMBO' &&
+    spec[1] &&
+    typeof spec[1] === 'object' &&
+    Array.isArray((spec[1] as { options?: unknown }).options)
+  ) {
+    return (spec[1] as { options: string[] }).options
+  }
+  if (spec.every((v) => typeof v === 'string')) return spec as string[]
+  return undefined
+}
+
+/** Nhận diện node ghi đè của workflow ảnh theo loại + tiêu đề (không dựa số thứ tự). */
 export function detectOverrides(
   graph: GraphWorkflow,
   conversion: Conversion,
   objectInfo: ObjectInfo
 ): DetectedOverrides {
-  const nodes = graph.nodes ?? []
   const out: DetectedOverrides = {}
-  const widgetInput = (nodeId: number, index: number): string | undefined =>
-    conversion.widgetMap[nodeId]?.[index]
+  const rootNodes = graph.nodes ?? []
+  const widgetInput = (execId: string, index: number): string | undefined => {
+    const fromMap = conversion.widgetMap.get(execId)?.[index]
+    if (fromMap) return fromMap
+    // Node bị bypass ở lượt convert đầu không có trong widgetMap — suy tên input từ spec
+    const node = rootNodes.find((n) => String(n.id) === execId)
+    return node ? widgetInputName(objectInfo, node.type, index) : undefined
+  }
+  const byId = (id: number) => rootNodes.find((n) => n.id === id)
 
-  // Prompt: PrimitiveStringMultiline titled exactly "PROMPT" first, then
-  // one whose title contains PROMPT, else the first one. Exact-first
-  // matters: node 13/14 ("Upsampler system prompt") also contain PROMPT.
   const promptNode =
-    nodes.find(
-      (n) =>
-        n.type === 'PrimitiveStringMultiline' &&
-        (n.title ?? '').toUpperCase() === 'PROMPT'
+    rootNodes.find(
+      (n) => n.type === 'PrimitiveStringMultiline' && (n.title ?? '').toUpperCase() === 'PROMPT'
     ) ??
-    nodes.find(
+    rootNodes.find(
       (n) =>
         n.type === 'PrimitiveStringMultiline' &&
         (n.title ?? '').toUpperCase().includes('PROMPT')
-    ) ?? nodes.find((n) => n.type === 'PrimitiveStringMultiline')
+    ) ??
+    rootNodes.find((n) => n.type === 'PrimitiveStringMultiline')
   if (promptNode) {
-    const input = widgetInput(promptNode.id, 0)
-    if (input) out.prompt = { nodeId: promptNode.id, input }
+    const input = widgetInput(String(promptNode.id), 0)
+    if (input) out.prompt = { execId: String(promptNode.id), input }
   }
 
-  // Seed: RandomNoise or SeedNode — first widget is the seed number.
   const seedNode =
-    nodes.find((n) => n.type === 'RandomNoise') ??
-    nodes.find((n) => n.type === 'SeedNode')
+    rootNodes.find((n) => n.type === 'RandomNoise') ??
+    rootNodes.find((n) => n.type === 'SeedNode')
   if (seedNode) {
-    const input = widgetInput(seedNode.id, 0)
+    const input = widgetInput(String(seedNode.id), 0)
     if (input) {
-      out.seed = { nodeId: seedNode.id, input }
-      const control = widgetInput(seedNode.id, 1)
+      out.seed = { execId: String(seedNode.id), input }
+      const control = widgetInput(String(seedNode.id), 1)
       if (control) out.seed.controlInput = control
     }
   }
 
-  // Picture 1: LoadImage titled "Picture 1", else the first LoadImage.
-  const picNode =
-    nodes.find(
-      (n) =>
-        n.type === 'LoadImage' && (n.title ?? '').includes('Picture 1')
-    ) ?? nodes.find((n) => n.type === 'LoadImage')
-  if (picNode) {
-    const input = widgetInput(picNode.id, 0)
-    if (input) out.picture1 = { nodeId: picNode.id, input }
-  }
-
-  // 10 slot Picture (tính năng 9): mọi node LoadImage có title
-  // "Picture N" (N = 1–10), xếp theo số slot. Workflow khác không đặt
-  // tên Picture thì fallback: LoadImage đầu tiên = slot 1.
   const picSlots: PictureSlotRef[] = []
-  for (const n of nodes) {
+  for (const n of rootNodes) {
     if (n.type !== 'LoadImage') continue
     const m = (n.title ?? '').match(/Picture\s*(\d+)/i)
     if (!m) continue
-    const input = widgetInput(n.id, 0)
-    if (input) picSlots.push({ slot: Number(m[1]), nodeId: n.id, input })
+    const input = widgetInput(String(n.id), 0)
+    if (input) picSlots.push({ slot: Number(m[1]), execId: String(n.id), input })
   }
-  if (picSlots.length === 0 && picNode) {
-    const input = widgetInput(picNode.id, 0)
-    if (input) picSlots.push({ slot: 1, nodeId: picNode.id, input })
+  if (picSlots.length === 0) {
+    const first = rootNodes.find((n) => n.type === 'LoadImage')
+    if (first) {
+      const input = widgetInput(String(first.id), 0)
+      if (input) picSlots.push({ slot: 1, execId: String(first.id), input })
+    }
   }
   picSlots.sort((a, b) => a.slot - b.slot)
-  if (picSlots.length > 0) out.pictures = picSlots
+  if (picSlots.length > 0) {
+    out.pictures = picSlots
+    const p1 = picSlots.find((p) => p.slot === 1) ?? picSlots[0]
+    out.picture1 = { execId: p1.execId, input: p1.input }
+  }
 
-  // Aspect ratio: ResolutionSelector — input "aspect_ratio" là combo tỉ lệ.
-  // Tìm cả input lẫn spec theo TÊN (không lấy phần tử [0] — thứ tự key
-  // trong /object_info thật không đảm bảo; widgetMap đánh chỉ số theo vị
-  // trí input trong spec, nên widgetInput(id, 0) chỉ đúng khi aspect_ratio
-  // là input đầu tiên, mà server thật có thể xếp megapixels trước).
-  // Combo có 2 dạng: [danh-sách, config] (stub) và ["COMBO", {options}]
-  // (server thật — dạng này detect cũ bỏ qua nên options về undefined,
-  // dropdown rơi về FALLBACK_ASPECTS sai tên 4:3, Hung gặp lỗi 02:24
-  // 01/12/2026: '4:3 (Landscape Standard)' not in list).
-  const aspectNode = nodes.find((n) => n.type === 'ResolutionSelector')
+  const aspectNode = rootNodes.find((n) => n.type === 'ResolutionSelector')
   if (aspectNode) {
-    const widgetNames = Object.values(
-      conversion.widgetMap[aspectNode.id] ?? {}
-    )
-    const input = widgetNames.includes('aspect_ratio')
-      ? 'aspect_ratio'
-      : widgetInput(aspectNode.id, 0)
+    const names = Object.values(conversion.widgetMap.get(String(aspectNode.id)) ?? {})
+    const input = names.includes('aspect_ratio') ? 'aspect_ratio' : widgetInput(String(aspectNode.id), 0)
     if (input) {
       const spec = objectInfo['ResolutionSelector']?.input
-      const required = spec?.required as
-        | Record<string, unknown>
-        | undefined
-      const aspectSpec =
-        (required?.['aspect_ratio'] as unknown) ??
-        (required ? Object.values(required)[0] : undefined)
-      let options: string[] | undefined
-      if (Array.isArray(aspectSpec)) {
-        if (Array.isArray(aspectSpec[0])) {
-          options = aspectSpec[0] as string[]
-        } else if (
-          aspectSpec[0] === 'COMBO' &&
-          aspectSpec[1] &&
-          typeof aspectSpec[1] === 'object' &&
-          Array.isArray(
-            (aspectSpec[1] as { options?: unknown }).options
-          )
-        ) {
-          options = (aspectSpec[1] as { options: string[] }).options
-        } else if (aspectSpec.every((v) => typeof v === 'string')) {
-          options = aspectSpec as string[]
-        }
-      }
-      // Giá trị tỉ lệ workflow đang để sẵn (để hiện kích thước pixel
-      // khi người dùng chọn "(Theo workflow)").
+      const required = spec?.required as Record<string, unknown> | undefined
+      const options = comboOptions(required?.['aspect_ratio'])
       const curRaw = conversion.api[String(aspectNode.id)]?.inputs?.[input]
-      const current = typeof curRaw === 'string' ? curRaw : undefined
-      out.aspect = { nodeId: aspectNode.id, input, options, current }
+      out.aspect = {
+        execId: String(aspectNode.id),
+        input,
+        options,
+        current: typeof curRaw === 'string' ? curRaw : undefined,
+      }
     }
   }
 
-  // Kích thước ảnh (tính năng 6, sửa 30/11 tối): node 20
-  // PrimitiveBoolean "16 MP (off = 1 MP draft)" — widget đầu là boolean
-  // True/False. Số MP đọc ĐỘNG từ node 22 ("Full megapixels") và node 21
-  // ("Draft megapixels") — không hard-code vì số MP khác nhau theo từng
-  // file workflow (file chuẩn hiện tại: Full = 16, Draft = 1). Giữ luôn
-  // id + input của node 21/22 để submit ghi đè đúng số MP đã chọn.
-  const sizeNode = nodes.find(
-    (n) =>
-      n.type === 'PrimitiveBoolean' &&
-      (n.title ?? '').toUpperCase().includes('16 MP')
+  const sizeNode = rootNodes.find(
+    (n) => n.type === 'PrimitiveBoolean' && (n.title ?? '').toUpperCase().includes('16 MP')
   )
   if (sizeNode) {
-    const input = widgetInput(sizeNode.id, 0)
-    const draftNode = nodes.find(
-      (n) =>
-        n.type === 'PrimitiveFloat' &&
-        (n.title ?? '').toUpperCase().includes('DRAFT MEGAPIXELS')
+    const input = widgetInput(String(sizeNode.id), 0)
+    const draftNode = rootNodes.find(
+      (n) => n.type === 'PrimitiveFloat' && (n.title ?? '').toUpperCase().includes('DRAFT MEGAPIXELS')
     )
-    const fullNode = nodes.find(
-      (n) =>
-        n.type === 'PrimitiveFloat' &&
-        (n.title ?? '').toUpperCase().includes('FULL MEGAPIXELS')
+    const fullNode = rootNodes.find(
+      (n) => n.type === 'PrimitiveFloat' && (n.title ?? '').toUpperCase().includes('FULL MEGAPIXELS')
     )
     const draftMp = Number(draftNode?.widgets_values?.[0])
     const fullMp = Number(fullNode?.widgets_values?.[0])
     if (input && Number.isFinite(draftMp) && Number.isFinite(fullMp)) {
       out.size = {
-        nodeId: sizeNode.id,
+        execId: String(sizeNode.id),
         input,
         fullMp,
         draftMp,
-        draftNodeId: draftNode?.id,
-        draftInput: draftNode ? widgetInput(draftNode.id, 0) : undefined,
-        fullNodeId: fullNode?.id,
-        fullInput: fullNode ? widgetInput(fullNode.id, 0) : undefined,
+        draftExecId: draftNode ? String(draftNode.id) : undefined,
+        draftInput: draftNode ? widgetInput(String(draftNode.id), 0) : undefined,
+        fullExecId: fullNode ? String(fullNode.id) : undefined,
+        fullInput: fullNode ? widgetInput(String(fullNode.id), 0) : undefined,
       }
     }
   }
 
-  // Lưu ảnh (tính năng 7): node SaveImage — widget đầu là filename_prefix
-  // (images là input nối link nên bị bỏ qua, filename_prefix là widget 0).
-  const saveImageNode = nodes.find((n) => n.type === 'SaveImage')
+  const saveImageNode = rootNodes.find((n) => n.type === 'SaveImage')
   if (saveImageNode) {
-    const input = widgetInput(saveImageNode.id, 0)
-    if (input) out.saveImage = { nodeId: saveImageNode.id, input }
+    const input = widgetInput(String(saveImageNode.id), 0)
+    if (input) out.saveImage = { execId: String(saveImageNode.id), input }
   }
 
-  // Realism LoRA: node LoraLoaderModelOnly (ưu tiên title chứa
-  // "Realism"). Tìm input theo TÊN trong widgetMap — thứ tự input của
-  // server thật không đảm bảo (model là link, lora_name + strength_model
-  // là widget; widgetMap chỉ chứa widget nên tra theo tên là chắc nhất).
   const loraNode =
-    nodes.find(
-      (n) =>
-        n.type === 'LoraLoaderModelOnly' &&
-        (n.title ?? '').toUpperCase().includes('REALISM')
-    ) ?? nodes.find((n) => n.type === 'LoraLoaderModelOnly')
+    rootNodes.find(
+      (n) => n.type === 'LoraLoaderModelOnly' && (n.title ?? '').toUpperCase().includes('REALISM')
+    ) ?? rootNodes.find((n) => n.type === 'LoraLoaderModelOnly')
   if (loraNode) {
-    const names = Object.values(conversion.widgetMap[loraNode.id] ?? {})
-    const nameInput = names.includes('lora_name')
-      ? 'lora_name'
-      : widgetInput(loraNode.id, 0)
-    const strengthInput = names.includes('strength_model')
-      ? 'strength_model'
-      : widgetInput(loraNode.id, 1)
-    if (nameInput && strengthInput) {
-      out.lora = { nodeId: loraNode.id, nameInput, strengthInput }
-    }
+    const names = Object.values(conversion.widgetMap.get(String(loraNode.id)) ?? {})
+    const nameInput = names.includes('lora_name') ? 'lora_name' : widgetInput(String(loraNode.id), 0)
+    const strengthInput = names.includes('strength_model') ? 'strength_model' : widgetInput(String(loraNode.id), 1)
+    if (nameInput && strengthInput) out.lora = { execId: String(loraNode.id), nameInput, strengthInput }
   }
 
+  void byId
   return out
 }
 
-/** Danh sách file LoRA ComfyUI đang có (combo lora_name của
- *  LoraLoaderModelOnly trong /object_info). Combo có 2 dạng như
- *  ResolutionSelector: [danh-sách, config] và ["COMBO", {options}]. */
-export function loraOptionsFromObjectInfo(
-  objectInfo: ObjectInfo
-): string[] {
+export function loraOptionsFromObjectInfo(objectInfo: ObjectInfo): string[] {
   const spec = objectInfo['LoraLoaderModelOnly']?.input
   const required = spec?.required as Record<string, unknown> | undefined
-  const loraSpec = required?.['lora_name']
-  if (Array.isArray(loraSpec)) {
-    if (Array.isArray(loraSpec[0])) return loraSpec[0] as string[]
-    if (
-      loraSpec[0] === 'COMBO' &&
-      loraSpec[1] &&
-      typeof loraSpec[1] === 'object' &&
-      Array.isArray((loraSpec[1] as { options?: unknown }).options)
-    ) {
-      return (loraSpec[1] as { options: string[] }).options
-    }
-    if (loraSpec.every((v) => typeof v === 'string')) {
-      return loraSpec as string[]
-    }
-  }
-  return []
+  return comboOptions(required?.['lora_name']) ?? []
 }
 
 export async function submitPrompt(

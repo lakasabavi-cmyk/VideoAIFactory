@@ -11,16 +11,28 @@ import type { AgentConfig } from './agent/types'
 
 export interface VideoAppSettings {
   comfyUrl: string
+  /** File workflow video 10Eros (trống = bản đóng gói trong app). */
   workflowPath: string
+  /** File workflow ảnh H3 (trống = bản đóng gói trong app). */
+  imageWorkflowPath: string
   language: 'vi' | 'en'
   agent: AgentConfig
   health: HealthRules
   genres: string[]
+  /** Thư mục chứa project (trống = userData/projects). */
+  projectsDir: string
+  /** Đường dẫn ffmpeg (trống = tìm trong PATH). */
+  ffmpegPath: string
+  /** File giọng mẫu cho shot thoại (trống = giọng native của H3). */
+  voiceSamplePath: string
+  /** Bật stage 2 upscale + FaceFix của workflow video. */
+  stage2Upscale: boolean
 }
 
 export const DEFAULT_SETTINGS: VideoAppSettings = {
   comfyUrl: 'http://127.0.0.1:8188',
   workflowPath: '',
+  imageWorkflowPath: '',
   language: 'vi',
   agent: {
     providerId: 'gemini',
@@ -30,6 +42,10 @@ export const DEFAULT_SETTINGS: VideoAppSettings = {
   },
   health: { ...DEFAULT_HEALTH_RULES },
   genres: [],
+  projectsDir: '',
+  ffmpegPath: '',
+  voiceSamplePath: '',
+  stage2Upscale: true,
 }
 
 function settingsPath(): string {

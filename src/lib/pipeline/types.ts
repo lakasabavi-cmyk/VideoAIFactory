@@ -138,12 +138,77 @@ export type ShotStatus =
   | 'warning'
   | 'failed'
 
+/** Một take đã render của shot, kèm sidecar để chạy lại đúng take. */
+export interface TakeRecord {
+  id: string
+  seed: number
+  score: number
+  /** Đường dẫn file take trong thư mục project (tương đối). */
+  file?: string
+  promptH3?: string
+  firstFrameFile?: string
+  lastFrameFile?: string
+  genFrames?: number
+  renderSec?: number
+  maxTempC?: number | null
+  /** Điểm khớp thoại ASR 0..1 (shot có thoại). */
+  dialogueMatch?: number
+  note?: string
+}
+
 export interface ShotState {
   shotId: string
   status: ShotStatus
   selectedTakeId?: string
-  takes: { id: string; seed: number; score: number; note?: string }[]
+  takes: TakeRecord[]
   warning?: string
+  /** Prompt đã sửa ở vòng sửa prompt (nếu có). */
+  revisedPrompt?: string
+  /** Tổng giây render của shot (mọi take). */
+  renderSecTotal?: number
+}
+
+/** Mô tả nhân vật Agent thiết kế cho datasheet (nhận diện tạo từ chữ). */
+export interface CharacterBrief {
+  /** Mô tả ngoại hình đầy đủ (tuổi, dáng, tóc, mặt) bằng tiếng Anh cho prompt ảnh. */
+  description: string
+  /** Trang phục chuẩn của nhân vật trong project. */
+  outfit: string
+  /** Nốt ruồi: phía màn hình khi nhìn thẳng ('left' = trái màn hình). */
+  moleSide: 'left' | 'right' | 'none'
+}
+
+export interface DatasheetImage {
+  angle: 'front' | 'three_quarter_right' | 'three_quarter_left' | 'profile' | 'back' | 'full_body'
+  /** Đường dẫn tương đối trong thư mục project. */
+  file: string
+  score: number
+  attempts: number
+  seed: number
+}
+
+export interface QcReport {
+  projectId: string
+  generatedAt: string
+  title: string
+  durationSec: number
+  totalFrames: number
+  masterFile: string
+  warnings: string[]
+  shots: {
+    shotId: string
+    join: JoinKind
+    framesUsed: number
+    selectedTakeId?: string
+    score?: number
+    seed?: number
+    dialogueMatch?: number
+    renderSec?: number
+    warning?: string
+  }[]
+  datasheet?: { angle: string; score: number; attempts: number }[]
+  refmodIdentityScore?: number
+  joins: { fromShot: string; toShot: string; overlapDropped: number; similarity?: number }[]
 }
 
 export interface ProjectState {
@@ -162,6 +227,22 @@ export interface ProjectState {
   shotStates: Record<string, ShotState>
   gpuBusySecThisSession: number
   warnings: string[]
+  /** Nhãn bước đang chạy cho UI (vd "Sinh datasheet 3/6"). */
+  stageProgress?: string
+  characterBrief?: CharacterBrief
+  datasheet?: DatasheetImage[]
+  refmod?: { file: string; testClipFile?: string; identityScore?: number }
+  keyframes?: Record<string, { first?: string; last?: string; score?: number }>
+  masterFile?: string
+  qcReport?: QcReport
+  /** Trạng thái nghỉ làm mát hiện tại (null khi không nghỉ). */
+  resting?: {
+    reason: string
+    tempC: number | null
+    untilBelowC: number
+    restingSince: string
+    minRestSec: number
+  } | null
 }
 
 export interface HealthRules {

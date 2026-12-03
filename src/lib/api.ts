@@ -7,6 +7,7 @@ import type {
 export interface SettingsDto {
   comfyUrl: string
   workflowPath: string
+  imageWorkflowPath: string
   language: 'vi' | 'en'
   agent: { providerId: 'gemini' | 'stub'; apiKey: string; model: string; apiUrl: string }
   health: {
@@ -18,6 +19,10 @@ export interface SettingsDto {
     sessionBudgetHours: number
   }
   genres: string[]
+  projectsDir: string
+  ffmpegPath: string
+  voiceSamplePath: string
+  stage2Upscale: boolean
 }
 
 export interface VideoApi {
@@ -27,6 +32,9 @@ export interface VideoApi {
   suggestIdeas(params: ProjectParams): Promise<IdeaSuggestion[]>
   approveAndRun(params: ProjectParams, ideaText: string, source: 'agent' | 'user', grounded?: boolean): Promise<ProjectState>
   listProjects(): Promise<ProjectState[]>
+  getProject(projectId: string): Promise<ProjectState | null>
+  openProjectFolder(projectId: string): Promise<void>
+  openProjectFile(projectId: string, relFile: string): Promise<void>
   pause(projectId: string): Promise<ProjectState | null>
   stopNow(projectId: string): Promise<ProjectState | null>
   resume(projectId: string): Promise<ProjectState | null>
@@ -43,3 +51,8 @@ declare global {
 }
 
 export const api: VideoApi = window.videoApi
+
+/** URL media:// cho file trong thư mục project (video master, ảnh). */
+export function mediaUrl(projectId: string, relFile: string): string {
+  return `media://${projectId}/${relFile.split('/').map(encodeURIComponent).join('/')}`
+}

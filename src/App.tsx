@@ -94,7 +94,7 @@ export default function App() {
       <main className="min-h-0 flex-1">
         <div className={`h-full ${page === 'workshop' ? '' : 'hidden'}`}>
           <div className="flex h-full min-h-0 gap-3 p-3">
-            <ProgressPage projectId={projectId} />
+            <ProgressPage projectId={projectId} onSelectProject={setProjectId} />
             <IdeaPage onStarted={(id) => setProjectId(id)} />
             <ResultPage projectId={projectId} />
           </div>
