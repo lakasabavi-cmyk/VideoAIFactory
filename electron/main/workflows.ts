@@ -325,6 +325,9 @@ export function prepareVideoApi(
   for (const [, n] of byType('SeedNode')) n.inputs.seed = job.seed
   for (const [, n] of byType('MiniMaxH3RefModsLoader')) {
     n.inputs.mod_1 = job.refmodFile ? resolveLoaderValue(objectInfo, job.refmodFile) : '(none)'
+    if (job.refmodFile && 'show_info' in n.inputs) {
+      n.inputs.show_info = job.refmodFile.endsWith('.safetensors') ? job.refmodFile : `${job.refmodFile}.safetensors`
+    }
   }
 
   const firstImg = entries.find(([, n]) => n.class_type === 'LoadImage' && titleOf(n).includes('first frame'))

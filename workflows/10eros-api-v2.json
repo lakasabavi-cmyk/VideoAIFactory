@@ -1,0 +1,906 @@
+{
+  "92": {
+    "inputs": {
+      "filename_prefix": "ffmpeg/bin/video/tay/upscale",
+      "format": "auto",
+      "format.codec": "auto",
+      "codec": "auto",
+      "video": [
+        "234",
+        0
+      ]
+    },
+    "class_type": "SaveVideo",
+    "_meta": {
+      "title": "Save FACE-FIXED (was: Save UPSCALED)",
+      "cnr_id": "comfy-core",
+      "ver": "0.33.0"
+    }
+  },
+  "115": {
+    "inputs": {
+      "aspect_ratio": "9:16 (Portrait Widescreen)",
+      "megapixels": 0.9,
+      "multiple": 32
+    },
+    "class_type": "ResolutionSelector",
+    "_meta": {
+      "title": "Step 1 resolution (8GB=480P)",
+      "cnr_id": "comfy-core",
+      "ver": "0.33.0"
+    }
+  },
+  "150": {
+    "inputs": {
+      "seed": 163249309879939
+    },
+    "class_type": "SeedNode",
+    "_meta": {
+      "title": "Seed — randomize each run",
+      "cnr_id": "comfy-core",
+      "ver": "0.33.0"
+    }
+  },
+  "151": {
+    "inputs": {
+      "image": "caochongnang_00019_.png"
+    },
+    "class_type": "LoadImage",
+    "_meta": {
+      "title": "Facefix frame (Bypass t2v).",
+      "cnr_id": "comfy-core",
+      "ver": "0.33.2"
+    }
+  },
+  "152": {
+    "inputs": {
+      "aspect_ratio": "9:16 (Portrait Widescreen)",
+      "megapixels": 0.9,
+      "multiple": 32
+    },
+    "class_type": "ResolutionSelector",
+    "_meta": {
+      "title": "Step 2 upscale size (8GB=720P)",
+      "cnr_id": "comfy-core",
+      "ver": "0.33.0"
+    }
+  },
+  "155": {
+    "inputs": {
+      "filename_prefix": "ffmpeg/bin/video/tay/Thuviendongtac",
+      "format": "auto",
+      "format.codec": "auto",
+      "codec": "auto",
+      "video": [
+        "140:172",
+        0
+      ]
+    },
+    "class_type": "SaveVideo",
+    "_meta": {
+      "title": "Save ORIGINAL (before upscale)",
+      "cnr_id": "comfy-core",
+      "ver": "0.33.0"
+    }
+  },
+  "215": {
+    "inputs": {
+      "unet_name": "10Eros_Max_h3_TURBO-hybrid_beta3_int8_convrot_skip_edges.safetensors",
+      "weight_dtype": "default"
+    },
+    "class_type": "UNETLoader",
+    "_meta": {
+      "title": "H3 model"
+    }
+  },
+  "216": {
+    "inputs": {
+      "clip_name": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+      "type": "minimax",
+      "device": "default"
+    },
+    "class_type": "CLIPLoader",
+    "_meta": {
+      "title": "Text encoder"
+    }
+  },
+  "217": {
+    "inputs": {
+      "vae_name": "minimax_h3_video_vae_fp16.safetensors"
+    },
+    "class_type": "VAELoader",
+    "_meta": {
+      "title": "Load VAE — video"
+    }
+  },
+  "218": {
+    "inputs": {
+      "vae_name": "minimax_h3_audio_vae_fp32.safetensors"
+    },
+    "class_type": "VAELoader",
+    "_meta": {
+      "title": "Load VAE — audio"
+    }
+  },
+  "219": {
+    "inputs": {
+      "video": [
+        "140:172",
+        0
+      ]
+    },
+    "class_type": "GetVideoComponents",
+    "_meta": {
+      "title": "Get Video Components"
+    }
+  },
+  "220": {
+    "inputs": {
+      "detector": "bbox\\face_yolov8m.pt",
+      "confidence": 0.35,
+      "crop_factor": 3,
+      "canvas_width": 768,
+      "canvas_height": 768,
+      "canvas_mode": "auto_capped_768",
+      "smooth_window": 21,
+      "size_smooth_window": 51,
+      "smooth_method": "gaussian",
+      "size_mode": "per_frame",
+      "identity_track": true,
+      "identity_threshold": 0.28,
+      "select": "largest_face",
+      "fallback_detector": "none",
+      "fallback_head_frac": 0.5,
+      "select_index": 0,
+      "identity_model": "insightface",
+      "cut_detection": "none",
+      "cut_threshold": 3,
+      "absent_shots": "off",
+      "X": 0,
+      "Y": 0,
+      "frame_index": 0,
+      "images": [
+        "219",
+        0
+      ],
+      "identity_reference": [
+        "151",
+        0
+      ]
+    },
+    "class_type": "H3FaceTrackCrop",
+    "_meta": {
+      "title": "H3 Face Track + Crop"
+    }
+  },
+  "221": {
+    "inputs": {
+      "prompt": "subject 1, A character standing straight, right arm lifting in smooth wave motion starting from wrist to elbow to shoulder reaching overhead, wave motion transfers across shoulders and head tilts following, left arm rises in same wave pattern reaching overhead, both arms lower in flowing wave motion from shoulders to elbows to wrists while body sways gently, ending with hands crossed over heart and slight head bow, elegant and fluid movement, smooth transitions, full body shot, 10 seconds",
+      "width": [
+        "220",
+        4
+      ],
+      "height": [
+        "220",
+        5
+      ],
+      "length": [
+        "220",
+        6
+      ],
+      "ref_image_size": "match",
+      "clip": [
+        "216",
+        0
+      ],
+      "vae": [
+        "217",
+        0
+      ],
+      "audio_vae": [
+        "218",
+        0
+      ],
+      "ref_images.ref_image_0": [
+        "151",
+        0
+      ],
+      "ref_audios.ref_audio_0": [
+        "219",
+        1
+      ]
+    },
+    "class_type": "MiniMaxH3ReferenceToVideo",
+    "_meta": {
+      "title": "3. Conditioning + EMPTY AV latent"
+    }
+  },
+  "222": {
+    "inputs": {
+      "av_latent": [
+        "221",
+        1
+      ],
+      "images": [
+        "220",
+        0
+      ],
+      "vae": [
+        "217",
+        0
+      ]
+    },
+    "class_type": "H3InjectVideoLatent",
+    "_meta": {
+      "title": "H3 Inject Video Latent (img2img)"
+    }
+  },
+  "223": {
+    "inputs": {
+      "model": [
+        "215",
+        0
+      ],
+      "av_latent": [
+        "222",
+        0
+      ],
+      "audio_vae": [
+        "218",
+        0
+      ],
+      "audio": [
+        "219",
+        1
+      ]
+    },
+    "class_type": "MiniMaxH3NativeAudioLock",
+    "_meta": {
+      "title": "5. Lock audio -> LIPSYNC"
+    }
+  },
+  "224": {
+    "inputs": {
+      "denoise_multiplier_small_face": 1,
+      "denoise_multiplier_large_face": 0.35,
+      "scale_mode": "absolute_px",
+      "face_px_small": 30,
+      "face_px_large": 120,
+      "gamma": 1,
+      "smooth_frames": 9,
+      "model": [
+        "223",
+        0
+      ],
+      "av_latent": [
+        "223",
+        1
+      ],
+      "transform": [
+        "220",
+        1
+      ]
+    },
+    "class_type": "H3PerFrameDenoise",
+    "_meta": {
+      "title": "H3 Per-Frame Denoise"
+    }
+  },
+  "225": {
+    "inputs": {
+      "scheduler": "simple",
+      "steps": 8,
+      "denoise": 0.4,
+      "model": [
+        "224",
+        2
+      ]
+    },
+    "class_type": "BasicScheduler",
+    "_meta": {
+      "title": "6. DENOISE - the key dial"
+    }
+  },
+  "226": {
+    "inputs": {
+      "model": [
+        "224",
+        2
+      ],
+      "conditioning": [
+        "221",
+        0
+      ]
+    },
+    "class_type": "BasicGuider",
+    "_meta": {
+      "title": "Guider"
+    }
+  },
+  "227": {
+    "inputs": {
+      "sampler_name": "er_sde"
+    },
+    "class_type": "KSamplerSelect",
+    "_meta": {
+      "title": "Sampler"
+    }
+  },
+  "228": {
+    "inputs": {
+      "noise_seed": 42
+    },
+    "class_type": "RandomNoise",
+    "_meta": {
+      "title": "Noise (fix while testing)"
+    }
+  },
+  "229": {
+    "inputs": {
+      "noise": [
+        "228",
+        0
+      ],
+      "guider": [
+        "226",
+        0
+      ],
+      "sampler": [
+        "227",
+        0
+      ],
+      "sigmas": [
+        "225",
+        0
+      ],
+      "latent_image": [
+        "224",
+        0
+      ]
+    },
+    "class_type": "SamplerCustomAdvanced",
+    "_meta": {
+      "title": "7. Sample"
+    }
+  },
+  "230": {
+    "inputs": {
+      "samples": [
+        "229",
+        0
+      ],
+      "vae": [
+        "217",
+        0
+      ]
+    },
+    "class_type": "VAEDecode",
+    "_meta": {
+      "title": "8. Decode refined crops"
+    }
+  },
+  "231": {
+    "inputs": {
+      "paste_region": "face_only",
+      "mask_dilation": 24,
+      "feather": 24,
+      "colour_match": 1,
+      "blend": 1,
+      "undetected_frames": "fade_out",
+      "feather_scales_with_crop": false,
+      "base_images": [
+        "219",
+        0
+      ],
+      "refined_crops": [
+        "230",
+        0
+      ],
+      "transform": [
+        "220",
+        1
+      ]
+    },
+    "class_type": "H3FaceStitch",
+    "_meta": {
+      "title": "H3 Face Stitch Back"
+    }
+  },
+  "234": {
+    "inputs": {
+      "fps": [
+        "219",
+        2
+      ],
+      "bit_depth": "auto",
+      "color_space": "sRGB",
+      "chroma_subsampling": "auto",
+      "codec": "none",
+      "images": [
+        "231",
+        0
+      ],
+      "audio": [
+        "219",
+        1
+      ]
+    },
+    "class_type": "CreateVideo",
+    "_meta": {
+      "title": "Create Video"
+    }
+  },
+  "239": {
+    "inputs": {
+      "image": "Thuviendongtac_00013__lastframe.png"
+    },
+    "class_type": "LoadImage",
+    "_meta": {
+      "title": "First frame (Bypass t2v).",
+      "cnr_id": "comfy-core",
+      "ver": "0.33.2"
+    }
+  },
+  "140:119": {
+    "inputs": {
+      "vae_name": "minimax_h3_video_vae_fp16.safetensors"
+    },
+    "class_type": "VAELoader",
+    "_meta": {
+      "title": "Load VAE",
+      "cnr_id": "comfy-core",
+      "ver": "0.33.0"
+    }
+  },
+  "140:120": {
+    "inputs": {
+      "vae_name": "minimax_h3_audio_vae_fp32.safetensors"
+    },
+    "class_type": "VAELoader",
+    "_meta": {
+      "title": "Load VAE",
+      "cnr_id": "comfy-core",
+      "ver": "0.33.0"
+    }
+  },
+  "140:123": {
+    "inputs": {
+      "sampler_name": "euler"
+    },
+    "class_type": "KSamplerSelect",
+    "_meta": {
+      "title": "Sampler",
+      "cnr_id": "comfy-core",
+      "ver": "0.33.0"
+    }
+  },
+  "140:124": {
+    "inputs": {
+      "scheduler": "simple",
+      "steps": 6,
+      "denoise": 1,
+      "model": [
+        "140:173",
+        0
+      ]
+    },
+    "class_type": "BasicScheduler",
+    "_meta": {
+      "title": "Scheduler (stage 1)",
+      "cnr_id": "comfy-core",
+      "ver": "0.33.0"
+    }
+  },
+  "140:125": {
+    "inputs": {
+      "noise": [
+        "140:129",
+        0
+      ],
+      "guider": [
+        "140:126",
+        0
+      ],
+      "sampler": [
+        "140:123",
+        0
+      ],
+      "sigmas": [
+        "140:124",
+        0
+      ],
+      "latent_image": [
+        "140:131",
+        1
+      ]
+    },
+    "class_type": "SamplerCustomAdvanced",
+    "_meta": {
+      "title": "SamplerCustomAdvanced",
+      "cnr_id": "comfy-core",
+      "ver": "0.33.0"
+    }
+  },
+  "140:126": {
+    "inputs": {
+      "model": [
+        "140:173",
+        0
+      ],
+      "conditioning": [
+        "140:179",
+        0
+      ]
+    },
+    "class_type": "BasicGuider",
+    "_meta": {
+      "title": "Basic Guider",
+      "cnr_id": "comfy-core",
+      "ver": "0.33.0"
+    }
+  },
+  "140:127": {
+    "inputs": {
+      "unet_name": "10Eros_Max_h3_TURBO-hybrid_beta3_int8_convrot_skip_edges.safetensors",
+      "weight_dtype": "default"
+    },
+    "class_type": "UNETLoader",
+    "_meta": {
+      "title": "Load Diffusion Model",
+      "cnr_id": "comfy-core",
+      "ver": "0.33.0"
+    }
+  },
+  "140:128": {
+    "inputs": {
+      "clip_name": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+      "type": "minimax",
+      "device": "default"
+    },
+    "class_type": "CLIPLoader",
+    "_meta": {
+      "title": "Load CLIP",
+      "cnr_id": "comfy-core",
+      "ver": "0.33.0"
+    }
+  },
+  "140:129": {
+    "inputs": {
+      "noise_seed": [
+        "150",
+        0
+      ]
+    },
+    "class_type": "RandomNoise",
+    "_meta": {
+      "title": "RandomNoise",
+      "cnr_id": "comfy-core",
+      "ver": "0.33.0"
+    }
+  },
+  "140:131": {
+    "inputs": {
+      "prompt": "Shot 2, 8-16s. [FIRST FRAME: last frame of Shot 1.] Her right foot plants firm, and her left leg kicks up sharply to the side in one clean arc, her arms sweeping across her chest and opening out as the leg reaches its peak, and the kick flows straight into a high-knee march in place, right foot leading, knees lifting in rhythm, arms swinging naturally by her sides with relaxed half-closed fingers, hips swaying with each step. Mid-march she pivots 90 degrees to profile, the turn carried by the stepping feet, her head turning with her body and her eyes travelling with the turn. Her breathing never stops: chest rising and falling, shoulders rolling softly between steps. Camera: static medium-wide shot, 35mm, focus holding on her eyes as she turns, same warm golden key, no camera move, the pivot carries the change.",
+      "width": [
+        "115",
+        0
+      ],
+      "height": [
+        "115",
+        1
+      ],
+      "length": [
+        "140:132",
+        1
+      ],
+      "clip": [
+        "140:128",
+        0
+      ],
+      "vae": [
+        "140:119",
+        0
+      ],
+      "first_frame": [
+        "239",
+        0
+      ]
+    },
+    "class_type": "MiniMaxH3ImageToVideo",
+    "_meta": {
+      "title": "MiniMax H3 Image to Video",
+      "cnr_id": "comfy-core",
+      "ver": "0.33.0"
+    }
+  },
+  "140:132": {
+    "inputs": {
+      "expression": "max(5, round(a * 24)) + (5 - (max(5, round(a * 24)) % 17)) % 17",
+      "values.a": [
+        "140:133",
+        0
+      ]
+    },
+    "class_type": "ComfyMathExpression",
+    "_meta": {
+      "title": "Math Expression",
+      "cnr_id": "comfy-core",
+      "ver": "0.33.0"
+    }
+  },
+  "140:133": {
+    "inputs": {
+      "value": 8
+    },
+    "class_type": "PrimitiveFloat",
+    "_meta": {
+      "title": "Float (duration)",
+      "cnr_id": "comfy-core",
+      "ver": "0.33.0"
+    }
+  },
+  "140:161": {
+    "inputs": {
+      "chunk_length": 1020,
+      "temporal_overlap": 34,
+      "anchor_strength": 0.999
+    },
+    "class_type": "MMH3TemporalSplitParams",
+    "_meta": {
+      "title": "Temporal split (chunk >= clip frames = OFF)",
+      "cnr_id": "Comfyui-MMH3-UltimateUpscale",
+      "aux_id": "bbaudio-2025/Comfyui-MMH3-UltimateUpscale",
+      "ver": "0.1.0"
+    }
+  },
+  "140:162": {
+    "inputs": {
+      "upscale_width": 1280,
+      "upscale_height": 736,
+      "tile_size_mode": "specific_size",
+      "tile_width": 640,
+      "tile_height": 480,
+      "grid_rows": 2,
+      "grid_cols": 4,
+      "spatial_w_overlap": 128,
+      "spatial_h_overlap": 128,
+      "fade_width": 32,
+      "fade_height": 32,
+      "min_tile_size": 256,
+      "overlap_mode": "earlier",
+      "overlap_blend": "midpoint",
+      "masked_area_noise": 0,
+      "brightness_match": false,
+      "dynamic_fade": "off",
+      "dynamic_fade_min": 32
+    },
+    "class_type": "MMH3SpatialSplitParams",
+    "_meta": {
+      "title": "Spatial tiles (tile >= upscale size = OFF)",
+      "cnr_id": "Comfyui-MMH3-UltimateUpscale",
+      "aux_id": "bbaudio-2025/Comfyui-MMH3-UltimateUpscale",
+      "ver": "0.1.0"
+    }
+  },
+  "140:165": {
+    "inputs": {
+      "noise_seed": 881532791339213
+    },
+    "class_type": "RandomNoise",
+    "_meta": {
+      "title": "Upscale noise",
+      "cnr_id": "comfy-core",
+      "ver": "0.33.0"
+    }
+  },
+  "140:167": {
+    "inputs": {
+      "scheduler": "simple",
+      "steps": 6,
+      "denoise": 0.12,
+      "model": [
+        "140:173",
+        0
+      ]
+    },
+    "class_type": "BasicScheduler",
+    "_meta": {
+      "title": "Stage 2 sigmas",
+      "cnr_id": "comfy-core",
+      "ver": "0.33.0"
+    }
+  },
+  "140:170": {
+    "inputs": {
+      "samples": [
+        "140:125",
+        0
+      ],
+      "vae": [
+        "140:119",
+        0
+      ]
+    },
+    "class_type": "VAEDecode",
+    "_meta": {
+      "title": "Stage 1 decode (original)",
+      "cnr_id": "comfy-core",
+      "ver": "0.33.0"
+    }
+  },
+  "140:171": {
+    "inputs": {
+      "samples": [
+        "140:125",
+        0
+      ],
+      "vae": [
+        "140:120",
+        0
+      ]
+    },
+    "class_type": "VAEDecodeAudio",
+    "_meta": {
+      "title": "Stage 1 audio (original)",
+      "cnr_id": "comfy-core",
+      "ver": "0.33.0"
+    }
+  },
+  "140:172": {
+    "inputs": {
+      "fps": 24,
+      "bit_depth": 8,
+      "color_space": "sRGB",
+      "chroma_subsampling": "none",
+      "codec": "none",
+      "images": [
+        "140:170",
+        0
+      ],
+      "audio": [
+        "140:171",
+        0
+      ]
+    },
+    "class_type": "CreateVideo",
+    "_meta": {
+      "title": "Original (before upscale)",
+      "cnr_id": "comfy-core",
+      "ver": "0.33.0"
+    }
+  },
+  "140:173": {
+    "inputs": {
+      "attention": "comfy kitchen attention",
+      "model": [
+        "140:127",
+        0
+      ]
+    },
+    "class_type": "ModelAttentionBackend",
+    "_meta": {
+      "title": "Attention (Comfy Kitchen INT8)",
+      "cnr_id": "comfy-core",
+      "ver": "0.33.0"
+    }
+  },
+  "140:175": {
+    "inputs": {
+      "sampler_name": "euler"
+    },
+    "class_type": "KSamplerSelect",
+    "_meta": {
+      "title": "Stage 2 sampler",
+      "cnr_id": "comfy-core",
+      "ver": "0.33.0"
+    }
+  },
+  "140:176": {
+    "inputs": {
+      "mod_1": "tien_to_to",
+      "strength_1": 1,
+      "copies_1": 1,
+      "components_1": "All",
+      "visual_strength_1": 1,
+      "audio_strength_1": 1,
+      "mod_2": "(none)",
+      "strength_2": 1,
+      "copies_2": 1,
+      "components_2": "All",
+      "visual_strength_2": 1,
+      "audio_strength_2": 1,
+      "mod_3": "(none)",
+      "strength_3": 1,
+      "copies_3": 1,
+      "components_3": "All",
+      "visual_strength_3": 1,
+      "audio_strength_3": 1,
+      "mod_4": "(none)",
+      "strength_4": 1,
+      "copies_4": 1,
+      "components_4": "All",
+      "visual_strength_4": 1,
+      "audio_strength_4": 1,
+      "mod_5": "(none)",
+      "strength_5": 1,
+      "copies_5": 1,
+      "components_5": "All",
+      "visual_strength_5": 1,
+      "audio_strength_5": 1,
+      "mod_6": "(none)",
+      "strength_6": 1,
+      "copies_6": 1,
+      "components_6": "All",
+      "visual_strength_6": 1,
+      "audio_strength_6": 1,
+      "mod_7": "(none)",
+      "strength_7": 1,
+      "copies_7": 1,
+      "components_7": "All",
+      "visual_strength_7": 1,
+      "audio_strength_7": 1,
+      "mod_8": "(none)",
+      "strength_8": 1,
+      "copies_8": 1,
+      "components_8": "All",
+      "visual_strength_8": 1,
+      "audio_strength_8": 1,
+      "show_info": "lakasanguyen.safetensors",
+      "max_total_tokens": 0
+    },
+    "class_type": "MiniMaxH3RefModsLoader",
+    "_meta": {
+      "title": "Load H3 RefMods (RefMod test)"
+    }
+  },
+  "140:179": {
+    "inputs": {
+      "override": false,
+      "retention": 1,
+      "curve_direction": "constant",
+      "scramble_seed": -1,
+      "curve_shape": "linear",
+      "curve_value": 1,
+      "graph_preset": "(none)",
+      "scramble_mode": "shuffle",
+      "scramble_keep": 1,
+      "max_total_tokens": 0,
+      "save_preset_as": "",
+      "conditioning": [
+        "140:131",
+        0
+      ],
+      "mods": [
+        "140:176",
+        0
+      ]
+    },
+    "class_type": "MiniMaxH3RefModApply",
+    "_meta": {
+      "title": "Apply H3 RefMod 1"
+    }
+  },
+  "140:180": {
+    "inputs": {
+      "override": false,
+      "retention": 1,
+      "curve_direction": "constant",
+      "scramble_seed": -1,
+      "curve_shape": "linear",
+      "curve_value": 1,
+      "graph_preset": "(none)",
+      "scramble_mode": "shuffle",
+      "scramble_keep": 1,
+      "max_total_tokens": 0,
+      "save_preset_as": "",
+      "mods": [
+        "140:176",
+        0
+      ]
+    },
+    "class_type": "MiniMaxH3RefModApply",
+    "_meta": {
+      "title": "Apply H3 RefMod 2"
+    }
+  }
+}

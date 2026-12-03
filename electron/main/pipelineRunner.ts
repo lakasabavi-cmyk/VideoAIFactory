@@ -299,7 +299,7 @@ export class PipelineRunner {
   private loadGraphs() {
     const s = this.deps.settings()
     if (!this.videoGraph) {
-      const file = s.workflowPath?.trim() || path.join(this.deps.workflowsDir, '10eros_audio_refmod_goc_facefix_v2.json')
+      const file = s.workflowPath?.trim() || path.join(this.deps.workflowsDir, '10eros-api-v2.json')
       this.videoGraph = loadWorkflowJson(file)
     }
     if (!this.imageGraph) {
@@ -786,7 +786,7 @@ export class PipelineRunner {
       )
       names.push(up.name)
     }
-    const name = `${state.projectId}_subject1`
+    const name = 'VideoAiFactory_subject1' // tên cố định: project mới ghi đè file cũ, loader luôn nhận
     // Ưu tiên workflow mẫu TaoRefModeNhanVat.json của người dùng (thông số Extract
     // anh đã chỉnh sẵn); lỗi thì dựng graph từ /object_info như trước.
     let built: ReturnType<typeof buildRefmodGraph>

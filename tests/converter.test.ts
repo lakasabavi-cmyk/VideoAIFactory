@@ -83,7 +83,7 @@ test('converter: lệch thứ tự widget thì combo tự chữa (graph_preset)'
   const apply = info['MiniMaxH3RefModApply'].input.required
   const entries = Object.entries(apply)
   // Spec thật thiếu ô curve so với file UI: mọi giá trị sau seed trượt một vị trí.
-  const kept = entries.filter(([n]) => n !== 'curve')
+  const kept = entries.filter(([n]) => n !== 'curve_shape')
   info['MiniMaxH3RefModApply'].input.required = Object.fromEntries(kept)
   const prepared = prepareVideoGraph(graph, info as never, {
     promptH3: '<Subject 1> test',
@@ -98,7 +98,7 @@ test('converter: lệch thứ tự widget thì combo tự chữa (graph_preset)'
   })
   const applyNode = prepared.conversion.api['140:179']
   assert.ok(applyNode, 'có node Apply 140:179')
-  assert.equal(applyNode.inputs.graph_preset, 'constant', 'graph_preset đúng giá trị')
+  assert.equal(applyNode.inputs.curve_direction, 'constant', 'curve_direction đúng giá trị')
   assert.equal(typeof applyNode.inputs.curve_value, 'number', 'curve_value là số, không phải chữ linear')
 })
 
