@@ -49,7 +49,8 @@ const SPATIAL_WIDGETS: unknown[] = [1280, 736, 'specific_size', 128, 32, 2, 4, '
 export function buildMockObjectInfo(opts: MockObjectInfoOptions = {}): Record<string, any> {
   const refmodOptions = ['(none)', 'lakasanguyen.safetensors', ...(opts.refmodFiles ?? [])]
   const loaderSpecs: [string, unknown][] = LOADER_WIDGETS.map((v, i) => {
-    if (i === 0) return ['refmod_1', COMBO(refmodOptions)]
+    if (i === 0) return ['show_info', COMBO(refmodOptions)]
+    if (i === 1) return ['mod_1', COMBO(refmodOptions)]
     if (typeof v === 'string') return [`w_${i}`, S]
     if (typeof v === 'boolean') return [`w_${i}`, B]
     return [`w_${i}`, F]
@@ -64,6 +65,10 @@ export function buildMockObjectInfo(opts: MockObjectInfoOptions = {}): Record<st
     UNETLoader: { input: { required: winputs([['unet_name', COMBO(['10Eros_Max_h3_TURBO-hybrid_beta3_int8_convrot_skip_edges.safetensors', 'minimax_h3_image_pruned_int8_convrot.safetensors'])], ['weight_dtype', COMBO(['default', 'fp8_e4m3fn'])]]) }, output: ['MODEL'], output_name: ['MODEL'] },
     CLIPLoader: { input: { required: winputs([['clip_name', COMBO(['qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors'])], ['type', COMBO(['minimax', 'stable_diffusion'])], ['device', COMBO(['default', 'cpu'])]]) }, output: ['CLIP'], output_name: ['CLIP'] },
     VAELoader: { input: { required: winputs([['vae_name', COMBO(['minimax_h3_video_vae_fp16.safetensors', 'minimax_h3_audio_vae_fp16.safetensors', 'minimax_h3_image_vae_fp16.safetensors'])]]) }, output: ['VAE'], output_name: ['VAE'] },
+    LoadImageOutput: {
+      input: { required: winputs([['image', COMBO(['a.png'])], ['upload', ['BOOLEAN', {}]]]) },
+      output: ['IMAGE', 'MASK'], output_name: ['IMAGE', 'MASK'],
+    },
     LoadImage: { input: { required: winputs([['image', COMBO(['mock-input.png'])]]) }, output: ['IMAGE', 'MASK'], output_name: ['IMAGE', 'MASK'] },
     LoadAudio: { input: { required: winputs([['audio', COMBO(['mock-audio.mp3'])]]) }, output: ['AUDIO'], output_name: ['AUDIO'] },
     SaveImage: { input: { required: winputs([['images', T('IMAGE')], ['filename_prefix', S]]) }, output: [], output_name: [], output_node: true },

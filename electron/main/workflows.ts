@@ -139,6 +139,21 @@ const STAGE2_TYPES = new Set([
   'MiniMaxH3ImageToVideo',
 ])
 
+/** Vị trí widget của một input trong widgets_values, theo thứ tự spec. */
+function widgetIndexFor(objectInfo: ObjectInfo, classType: string, inputName: string): number {
+  const spec = objectInfo[classType]?.input
+  const all = { ...(spec?.required ?? {}), ...(spec?.optional ?? {}) } as Record<string, unknown>
+  let idx = -1
+  for (const [name, s] of Object.entries(all)) {
+    const type = Array.isArray(s) ? (Array.isArray(s[0]) ? 'COMBO' : String(s[0])) : String(s)
+    if (['STRING', 'INT', 'FLOAT', 'BOOLEAN', 'COMBO'].includes(type)) {
+      idx++
+      if (name === inputName) return idx
+    }
+  }
+  return -1
+}
+
 export function prepareVideoGraph(
   baseGraph: RawGraph,
   objectInfo: ObjectInfo,
@@ -174,11 +189,15 @@ export function prepareVideoGraph(
     }
   }
 
-  // RefMod slot 1: widget đầu của MiniMaxH3RefModsLoader trong subgraph.
-  // Không dùng RefMod thì đặt "(none)" để loader không nạp LoRA nào.
+  // RefMod slot 1: widget mod_1 của MiniMaxH3RefModsLoader (vị trí theo
+  // spec thật — v2 có show_info đứng trước mod_1). Không dùng RefMod thì
+  // đặt "(none)" để loader không nạp LoRA nào.
   for (const loader of innerNodes(def, 'MiniMaxH3RefModsLoader')) {
     const w = [...(loader.widgets_values ?? [])]
-    w[0] = job.refmodFile ?? '(none)'
+    const modIdx = widgetIndexFor(objectInfo, 'MiniMaxH3RefModsLoader', 'mod_1')
+    if (modIdx >= 0) w[modIdx] = job.refmodFile ?? '(none)'
+    const infoIdx = widgetIndexFor(objectInfo, 'MiniMaxH3RefModsLoader', 'show_info')
+    if (infoIdx >= 0 && job.refmodFile) w[infoIdx] = job.refmodFile
     loader.widgets_values = w
   }
 
@@ -188,6 +207,12 @@ export function prepareVideoGraph(
   firstImg.widgets_values = [job.firstFrameName, 'image']
   firstImg.mode = 0
   addRootLink(graph, firstImg.id, 0, instId, 'first_frame', 'IMAGE')
+  // Facefix frame: ảnh nhận diện cho chuỗi FaceFix = chính first frame của shot.
+  const facefixImg = rootNode(graph, 'LoadImage', 'Facefix frame')
+  if (facefixImg) {
+    facefixImg.widgets_values = [job.firstFrameName, 'image']
+    facefixImg.mode = 0
+  }
 
   // Last frame: chỉ nối khi shot khóa last frame (FL2VA_LOCK); không khóa
   // thì để trống — node LoadImage không link sẽ tự bị loại khỏi payload.

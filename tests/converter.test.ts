@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { buildMockObjectInfo } from './fixtures/objectInfo'
 import { prepareVideoGraph, prepareImageGraph } from '../electron/main/workflows'
@@ -12,6 +13,57 @@ const appDir = join(import.meta.dirname, '..')
 async function loadWorkflow(name: string): Promise<RawGraph> {
   return JSON.parse(await readFile(join(appDir, 'workflows', name), 'utf8')) as RawGraph
 }
+
+test('refmod: node Extract cổng động autogrow vẫn nối đủ 7 ảnh', () => {
+  const info = JSON.parse(JSON.stringify(buildMockObjectInfo())) as Record<string, { input: { required: Record<string, unknown>; optional?: Record<string, unknown> } }>
+  // Máy thật: Extract không khai báo cổng IMAGE tĩnh, chỉ có cổng động autogrow.
+  info['MiniMaxH3RefModExtract'].input = {
+    required: { vae: ['VAE'], name: ['STRING', {}] },
+    optional: {
+      images: ['COMFY_AUTOGROW_V3', { template: { input: { required: { image: ['IMAGE'] } } }, prefix: 'image_', min: 0, max: 20 }],
+    },
+  }
+  const template = {
+    '1': { class_type: 'MiniMaxH3RefModExtract', inputs: { name: 'x', vae: ['5', 0] } },
+    '2': { class_type: 'MiniMaxH3RefModSave', inputs: { filename_prefix: 'x', mods: ['1', 0] } },
+    '5': { class_type: 'VAELoader', inputs: { vae_name: 'minimax_h3_video_vae_fp16.safetensors' } },
+  }
+  const files = Array.from({ length: 7 }, (_, i) => `anh_${i + 1}.png`)
+  const built = buildRefmodFromTemplate(template, info as never, files, 'prj-x_subject1')
+  const extract = Object.values(built.api).find((n) => /extract/i.test(n.class_type))!
+  for (let i = 0; i < 7; i++) assert.ok(extract.inputs[`images.image_${i + 1}`], `images.image_${i + 1} có link`)
+  assert.equal(extract.inputs.name, 'prj-x_subject1')
+})
+
+test('refmod: workflow mẫu UI bỏ bypass 7 LoadImageOutput, nối refs_image đúng thứ tự', () => {
+  const template = JSON.parse(readFileSync(join(process.cwd(), 'workflows/TaoRefModeNhanVat.json'), 'utf8'))
+  const files = Array.from({ length: 7 }, (_, i) => `anh_${i + 1}.png`)
+  const built = buildRefmodFromTemplate(template, buildMockObjectInfo() as never, files, 'prj-x_subject1')
+  const extract = Object.values(built.api).find((n) => /extract/i.test(n.class_type))!
+  for (let i = 0; i < 7; i++) {
+    const link = extract.inputs[`refs_image.ref_image_${i}`] as [string, number]
+    assert.ok(link, `ref_image_${i} có link`)
+    assert.equal(built.api[link[0]].class_type, 'LoadImage')
+    assert.equal(built.api[link[0]].inputs.image, files[i], `ref_image_${i} nhận ảnh ${i + 1}`)
+  }
+  assert.equal(extract.inputs.name, 'prj-x_subject1')
+  const save = Object.values(built.api).find((n) => /refmodsave/i.test(n.class_type))!
+  assert.equal(save.inputs.filename_prefix, 'prj-x_subject1')
+})
+
+test('refmod: spec không có cổng nào thì dùng tên image_1..image_N', () => {
+  const info = JSON.parse(JSON.stringify(buildMockObjectInfo())) as Record<string, { input: { required: Record<string, unknown>; optional?: Record<string, unknown> } }>
+  info['MiniMaxH3RefModExtract'].input = { required: { vae: ['VAE'], name: ['STRING', {}] } }
+  const template = {
+    '1': { class_type: 'MiniMaxH3RefModExtract', inputs: { name: 'x', vae: ['5', 0] } },
+    '2': { class_type: 'MiniMaxH3RefModSave', inputs: { filename_prefix: 'x', mods: ['1', 0] } },
+    '5': { class_type: 'VAELoader', inputs: { vae_name: 'minimax_h3_video_vae_fp16.safetensors' } },
+  }
+  const files = Array.from({ length: 7 }, (_, i) => `anh_${i + 1}.png`)
+  const built = buildRefmodFromTemplate(template, info as never, files, 'prj-x_subject1')
+  const extract = Object.values(built.api).find((n) => /extract/i.test(n.class_type))!
+  for (let i = 1; i <= 7; i++) assert.ok(extract.inputs[`image_${i}`], `image_${i} có link`)
+})
 
 test('converter: workflow video mở subgraph, bypass pass-through, gán đúng slot', async () => {
   const graph = await loadWorkflow('10eros_audio_refmod_goc_facefix_v3.json')
@@ -41,7 +93,7 @@ test('converter: workflow video mở subgraph, bypass pass-through, gán đúng 
   // độ dài: PrimitiveFloat trong subgraph = genFrames/24
   assert.equal(api['140:133'].inputs.value, 56 / 24)
   // RefMod slot 1
-  assert.equal(api['140:176'].inputs.refmod_1, 'prj_subject1.safetensors')
+  assert.equal(api['140:176'].inputs.mod_1, 'prj_subject1.safetensors')
   // seed cố định
   assert.equal(api['150'].inputs.seed, 424242)
   // prompt ở node ReferenceToVideo gốc

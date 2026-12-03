@@ -1,6 +1,8 @@
 // Dựng RefMod Subject 1: tìm node Extract trong /object_info lúc chạy,
 // dựng graph tối thiểu (LoadImage -> Extract [-> Save]) theo schema thật.
 import type { ApiPrompt, ObjectInfo } from './comfy'
+import { log } from './logger'
+import { expandGraphToApi, type RawGraph } from './graphExpand'
 
 export function findRefmodExtractType(objectInfo: ObjectInfo): string | null {
   const types = Object.keys(objectInfo)
@@ -34,12 +36,40 @@ function specInputs(objectInfo: ObjectInfo, classType: string): SpecInput[] {
       let type = ''
       if (Array.isArray(s)) type = Array.isArray(s[0]) ? 'COMBO' : String(s[0])
       else type = String(s)
+      // Cổng động autogrow (ComfyUI mới): spec là [COMFY_AUTOGROW..., {template, prefix}]
+      // — tên cổng thật là prefix + số (vd image_1..image_20), không nằm trong danh sách tĩnh.
+      if (/AUTOGROW/i.test(type) && Array.isArray(s) && s[1] && typeof s[1] === 'object') {
+        const cfg = s[1] as {
+          prefix?: string
+          template?: { input?: { required?: Record<string, unknown>; optional?: Record<string, unknown> } }
+        }
+        const tmpl = { ...(cfg.template?.input?.required ?? {}), ...(cfg.template?.input?.optional ?? {}) }
+        const tmplType = Object.values(tmpl).map((v) => (Array.isArray(v) ? String(v[0]) : String(v)))[0] ?? 'IMAGE'
+        const prefix = cfg.prefix ?? ''
+        for (let i = 1; i <= 24; i++) out.push({ name: prefix ? `${name}.${prefix}${i}` : `${name}_${i}`, type: tmplType, required: false })
+        continue
+      }
       out.push({ name, type, required })
     }
   }
   push(spec?.required as Record<string, unknown> | undefined, true)
   push(spec?.optional as Record<string, unknown> | undefined, false)
   return out
+}
+
+/**
+ * Tên cổng ảnh của node Extract. Danh mục /object_info không liệt kê cổng
+ * (node cổng động) thì dùng tên chuẩn image_1..image_N và ghi spec vào
+ * Nhật ký để đối chiếu nếu server vẫn từ chối.
+ */
+function refmodImageInputs(objectInfo: ObjectInfo, classType: string, count: number): SpecInput[] {
+  const found = specInputs(objectInfo, classType).filter((i) => i.type === 'IMAGE')
+  if (found.length > 0) return found
+  log(
+    'warn',
+    `Node ${classType} không khai báo cổng IMAGE trong /object_info; dùng tên cổng động image_1..image_${count}. Spec: ${JSON.stringify(objectInfo[classType]?.input ?? {}).slice(0, 4000)}`,
+  )
+  return Array.from({ length: count }, (_, i) => ({ name: `image_${i + 1}`, type: 'IMAGE', required: false }))
 }
 
 export interface RefmodGraph {
@@ -69,10 +99,7 @@ export function buildRefmodGraph(
     )
   }
   const inputs = specInputs(objectInfo, extractType)
-  const imageInputs = inputs.filter((i) => i.type === 'IMAGE')
-  if (imageInputs.length === 0) {
-    throw new Error(`Node ${extractType} không có input IMAGE nào trong /object_info`)
-  }
+  const imageInputs = refmodImageInputs(objectInfo, extractType, imageFiles.length)
 
   const api: ApiPrompt = {}
   const extractInputs: Record<string, unknown> = {}
@@ -149,20 +176,21 @@ export function buildRefmodGraph(
  * chỉ nối 7 ảnh datasheet vào các input IMAGE và đổi tên file theo project.
  */
 export function buildRefmodFromTemplate(
-  template: ApiPrompt,
+  template: ApiPrompt | RawGraph,
   objectInfo: ObjectInfo,
   imageFiles: string[],
   name: string,
 ): RefmodGraph {
+  if (Array.isArray((template as RawGraph).nodes)) {
+    return buildRefmodFromUiTemplate(template as RawGraph, objectInfo, imageFiles, name)
+  }
   const api: ApiPrompt = JSON.parse(JSON.stringify(template)) as ApiPrompt
   const extractEntry = Object.entries(api).find(([, n]) => /refmodextract/i.test(n.class_type))
   if (!extractEntry) throw new Error('Workflow mẫu không có node MiniMaxH3RefModExtract')
   const [extractId, extractNode] = extractEntry
   const warnings: string[] = []
 
-  const inputs = specInputs(objectInfo, extractNode.class_type)
-  const imageInputs = inputs.filter((i) => i.type === 'IMAGE')
-  if (imageInputs.length === 0) throw new Error(`Node ${extractNode.class_type} không có input IMAGE trong /object_info`)
+  const imageInputs = refmodImageInputs(objectInfo, extractNode.class_type, imageFiles.length)
 
   const loadIds: string[] = []
   imageFiles.forEach((file, i) => {
@@ -235,4 +263,58 @@ export function refmodInLoaderCombo(objectInfo: ObjectInfo, file: string): boole
     if (options.includes(file)) return true
   }
   return false
+}
+
+
+/**
+ * Workflow mẫu dạng UI (file Save thường): 7 LoadImage( Output) đang bypass
+ * nối sẵn vào refs_image.ref_image_0..6 của Extract. Bỏ bypass các node đó,
+ * thay file ảnh bằng datasheet theo thứ tự ref_image_N, đổi tên project,
+ * rồi chuyển UI -> API bằng converter chung.
+ */
+function buildRefmodFromUiTemplate(
+  graph: RawGraph,
+  objectInfo: ObjectInfo,
+  imageFiles: string[],
+  name: string,
+): RefmodGraph {
+  const warnings: string[] = []
+  const nodes = new Map((graph.nodes ?? []).map((n) => [n.id, n]))
+  const extract = (graph.nodes ?? []).find((n) => /refmodextract/i.test(n.type))
+  if (!extract) throw new Error('Workflow mẫu không có node MiniMaxH3RefModExtract')
+  const links = (graph.links ?? []) as unknown[][]
+  const imageLinks = links
+    .filter((l) => Number(l[3]) === extract.id)
+    .map((l) => {
+      const inputName = extract.inputs?.[Number(l[4])]?.name ?? ''
+      const m = /(\d+)$/.exec(inputName)
+      return { srcId: Number(l[1]), inputName, order: m ? Number(m[1]) : 99 }
+    })
+    .filter((x) => /image/i.test(x.inputName))
+    .sort((a, b) => a.order - b.order)
+  if (imageLinks.length === 0) throw new Error('Workflow mẫu không có LoadImage nào nối vào Extract')
+
+  const modeOverrides = new Map<string, number>()
+  const overrides = new Map<string, Record<string, unknown>>()
+  imageLinks.forEach((link, i) => {
+    modeOverrides.set(String(link.srcId), 0)
+    if (imageFiles[i]) overrides.set(String(link.srcId), { image: imageFiles[i] })
+  })
+  if (imageFiles.length > imageLinks.length) {
+    warnings.push(`Workflow mẫu chỉ có ${imageLinks.length} cổng ảnh, dùng ${imageLinks.length} ảnh datasheet đầu`)
+  }
+  overrides.set(String(extract.id), { name })
+  const save = (graph.nodes ?? []).find((n) => /refmodsave/i.test(n.type))
+  if (save) overrides.set(String(save.id), { filename_prefix: name })
+
+  const { api } = expandGraphToApi(graph, objectInfo, { modeOverrides, overrides })
+  // LoadImageOutput đọc thư mục output; app upload ảnh vào input nên đổi sang LoadImage.
+  for (const node of Object.values(api)) {
+    if (node.class_type === 'LoadImageOutput') node.class_type = 'LoadImage'
+  }
+  const extractEntry = Object.entries(api).find(([, n]) => /refmodextract/i.test(n.class_type))
+  if (!extractEntry) throw new Error('Chuyển đổi workflow mẫu không ra node Extract')
+  const wired = Object.keys(extractEntry[1].inputs).filter((k) => /image/i.test(k))
+  if (wired.length === 0) throw new Error('Node Extract trong workflow mẫu chưa nối được ảnh nào')
+  return { api, extractExecId: extractEntry[0], expectedFile: `${name}.safetensors`, warnings }
 }

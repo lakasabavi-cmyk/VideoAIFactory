@@ -793,7 +793,7 @@ export class PipelineRunner {
     const templateFile = path.join(this.deps.workflowsDir, 'TaoRefModeNhanVat.json')
     if (fs.existsSync(templateFile)) {
       try {
-        const template = JSON.parse(fs.readFileSync(templateFile, 'utf8')) as ApiPrompt
+        const template = JSON.parse(fs.readFileSync(templateFile, 'utf8'))
         built = buildRefmodFromTemplate(template, objectInfo, names, name)
       } catch (e) {
         log('warn', `Workflow mẫu RefMod lỗi, dựng graph dự phòng: ${e instanceof Error ? e.message : String(e)}`)

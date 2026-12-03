@@ -144,7 +144,7 @@ test('e2e: project Short 16s câm chạy đầu-cuối đến master đúng 384 
     assert.ok(extractSub, 'đã submit graph Extract')
     const extractNode = Object.values(extractSub.api).find((n) => /extract/i.test(n.class_type))
     assert.equal(extractNode?.inputs.name, 'prj-silent_subject1')
-    for (let i = 1; i <= 7; i++) assert.ok(extractNode?.inputs[`image_${i}`], `image_${i} có link`)
+    for (let i = 0; i < 7; i++) assert.ok(extractNode?.inputs[`refs_image.ref_image_${i}`], `ref_image_${i} có link`)
 
     // shot S1 (FL2VA_LOCK): prompt, last frame, refmod, seed, độ dài
     const s1 = videoSubsFor(h.mock, 'S1_take1_facefixed')[0]
@@ -154,9 +154,9 @@ test('e2e: project Short 16s câm chạy đầu-cuối đến master đúng 384 
     assert.equal(s1.api['239'].inputs.image, 'prj-silent_S1_first.png', 'first frame vào node First frame')
     assert.equal(s1.api['151'].inputs.image, 'prj-silent_S1_first.png', 'first frame vào Facefix frame')
     assert.deepEqual(s1.api['140:131'].inputs.first_frame, ['239', 0], 'ImageToVideo nối first_frame')
-    // Last frame: node LoadImage riêng nối vào last_frame của ImageToVideo
-    assert.deepEqual(s1.api['140:131'].inputs.last_frame, ['last_frame_img', 0], 'S1 khóa last frame')
-    assert.equal(s1.api['last_frame_img'].inputs.image, 'prj-silent_S1_last.png', 'last frame vào node LoadImage')
+    // Last frame: node LoadImage Last frame (184) bỏ bypass nối vào last_frame
+    assert.deepEqual(s1.api['140:131'].inputs.last_frame, ['184', 0], 'S1 khóa last frame')
+    assert.equal(s1.api['184'].inputs.image, 'prj-silent_S1_last.png', 'last frame vào node LoadImage')
     // LoRA RefMod vào slot mod_1 của RefModsLoader
     assert.equal(s1.api['140:176'].inputs.mod_1, 'prj-silent_subject1.safetensors', 'lora vào mod_1')
     const s1Take = final.shotStates['S1'].takes.find((t) => t.id === final.shotStates['S1'].selectedTakeId)
@@ -170,7 +170,7 @@ test('e2e: project Short 16s câm chạy đầu-cuối đến master đúng 384 
     assert.ok(s2, 'đã submit S2')
     assert.equal(s2.api['151'].inputs.image, 'prj-silent_S2_first.png')
     assert.equal(s2.api['140:131'].inputs.last_frame, undefined, 'S2 không khóa last frame')
-    assert.equal(s2.api['last_frame_img'], undefined, 'S2 không có node last frame')
+    assert.equal(s2.api['184'], undefined, 'S2 không có node last frame (giữ bypass)')
     assert.equal(s2.api['239'].inputs.image, 'prj-silent_S2_first.png', 'first frame S2 vào node First frame')
     assert.equal(s2.api['140:176'].inputs.mod_1, 'prj-silent_subject1.safetensors', 'lora vào mod_1 ở S2')
     const uploaded = h.mock.uploads.get('prj-silent_S2_first.png')
