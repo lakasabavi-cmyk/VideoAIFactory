@@ -366,18 +366,21 @@ export class PipelineRunner {
             ? undefined
             : s.dialogue,
       }))
-    let shots = normalizeShots(await this.deps.agent.breakdownShots(script, cur.params))
+    const buildShots = async (): Promise<Shot[]> => {
+      let list = normalizeShots(await this.deps.agent.breakdownShots(script, cur.params))
+      list = fixTotalFrames(list, Math.round(cur.params.durationSec * 24))
+      return this.deps.agent.writePrompts(list, script, cur.params)
+    }
+    let shots = await buildShots()
     let issues = validateShotPlan(shots, script, cur.params)
     if (issues.length > 0) {
-      const retry = normalizeShots(await this.deps.agent.breakdownShots(script, cur.params))
+      const retry = await buildShots()
       const retryIssues = validateShotPlan(retry, script, cur.params)
       if (retryIssues.length < issues.length) {
         shots = retry
         issues = retryIssues
       }
     }
-    shots = fixTotalFrames(shots, Math.round(cur.params.durationSec * 24))
-    shots = await this.deps.agent.writePrompts(shots, script, cur.params)
     const batches = splitBatches(shots)
     const shotStates: ProjectState['shotStates'] = { ...cur.shotStates }
     for (const s of shots) shotStates[s.id] ??= { shotId: s.id, status: 'pending', takes: [] }

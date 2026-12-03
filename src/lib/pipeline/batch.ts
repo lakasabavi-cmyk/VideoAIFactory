@@ -25,7 +25,7 @@ export function splitBatches(shots: Shot[], caps: BatchCaps = DEFAULT_BATCH_CAPS
       id: `batch-${batches.length + 1}`,
       shotIds: cur.map((s) => s.id),
       estimatedMinutes: Math.round(curMinutes * 10) / 10,
-      sceneBlocks: [...new Set(cur.map((s) => s.sceneBlock))],
+      sceneBlocks: [...new Set(cur.map((s) => s.sceneBlock ?? 'scene-1'))],
     })
     cur = []
     curMinutes = 0

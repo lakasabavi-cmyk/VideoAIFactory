@@ -73,33 +73,19 @@ test('stub end-to-end: ý tưởng -> kịch bản -> shot plan hợp lệ', asy
 test('validator bắt thiếu trường và frame >= 120', async () => {
   const { script, shots } = await stubPlan()
   const bad: Shot[] = shots.map((s) => ({ ...s }))
-  bad[0] = { ...bad[0], blocking: '', framesUsed: 130 }
+  bad[0] = { ...bad[0], promptH3: '', framesUsed: 130 }
   const issues = validateShotPlan(bad, script, params)
-  assert.ok(issues.some((i) => i.field === 'blocking'))
+  assert.ok(issues.some((i) => i.field === 'promptH3'))
   assert.ok(issues.some((i) => i.field === 'framesUsed'))
 })
 
-test('validator bắt tiêu cự sai cỡ cảnh', async () => {
+test('validator: không chấm ống kính/trục của Agent, chỉ khóa thao tác', async () => {
   const { script, shots } = await stubPlan()
   const bad = shots.map((s) => ({ ...s }))
-  bad[0] = {
-    ...bad[0],
-    shotSize: 'can_mat',
-    compositionLens: { ...bad[0].compositionLens, focalMm: 35 },
-  }
+  bad[0] = { ...bad[0], lens: '35mm cận mặt' }
+  bad[1] = { ...bad[1], actionAxis: 'trục ngang, phải sang trái' }
   const issues = validateShotPlan(bad, script, params)
-  assert.ok(issues.some((i) => i.field === 'compositionLens'))
-})
-
-test('validator bắt lật trục ở shot CONTINUE', async () => {
-  const { script, shots } = await stubPlan()
-  const bad = shots.map((s) => ({ ...s }))
-  bad[1] = {
-    ...bad[1],
-    actionAxis: { ...bad[1].actionAxis, movementDirection: 'phải sang trái' },
-  }
-  const issues = validateShotPlan(bad, script, params)
-  assert.ok(issues.some((i) => i.field === 'actionAxis' && i.shotId === 'S2'))
+  assert.deepEqual(issues, [])
 })
 
 test('thoại: câu dài quá 15 chữ bị bắt', async () => {
@@ -223,7 +209,7 @@ test('stop-now: shot đang chạy quay về pending', async () => {
   assert.equal(nextPendingShot(st)?.shotId, 'S1')
 })
 
-test('prompt H3 không tả nhận diện, có đủ sáu trường', async () => {
+test('prompt H3 không tả nhận diện, có chi tiết quay phim', async () => {
   const { shots } = await stubPlan()
   const p = buildH3Prompt(shots[0], params)
   assert.ok(p.includes('<Subject 1>'))
@@ -231,27 +217,23 @@ test('prompt H3 không tả nhận diện, có đủ sáu trường', async () =
   assert.ok(p.includes('50mm'))
 })
 
-import { cleanIdea, ideaIssues, stripParentheticals } from '../src/lib/pipeline/ideas'
+import { cleanIdea, ideaIssues } from '../src/lib/pipeline/ideas'
 
-test('ideas: bỏ ngoặc đơn nhét mô tả nhân vật khỏi summary', () => {
-  const dirty = 'Một cô gái đạp xe thong thả (Cô gấu trẻ người việt nam nhảy cùng một con mèo), gió hất mũ.'
-  assert.equal(stripParentheticals(dirty), 'Một cô gái đạp xe thong thả, gió hất mũ.')
-  const cleaned = cleanIdea({ id: 'i1', title: 'Gió trêu (bản 1)', hook: 'Khăn bay', summary: dirty, grounded: false } as never)
-  assert.ok(!cleaned.summary.includes('('))
+test('ideas: cleanIdea chỉ cắt khoảng trắng, giữ nguyên văn của Agent', () => {
+  const cleaned = cleanIdea({ id: 'i1', title: '  Gió trêu  ', hook: 'Khăn  bay', summary: 'Một cô gái đạp xe thong thả (gió hất mũ).', grounded: false } as never)
   assert.equal(cleaned.title, 'Gió trêu')
+  assert.equal(cleaned.summary, 'Một cô gái đạp xe thong thả (gió hất mũ).')
 })
 
-test('ideas: QC bắt ngoặc đơn, summary dài và cụm lặp', () => {
-  const bad = [1, 2, 3].map((n) => ({
-    id: `i${n}`,
-    title: `Ý ${n}`,
-    hook: 'hook',
-    summary: 'Cô gái (mô tả nhân vật bị nhét vào đây) đạp xe ven hồ buổi sáng sớm tinh mơ.',
-    grounded: false,
-  })) as never[]
+test('ideas: QC cấu trúc bắt thiếu trường và trùng tiêu đề, không chấm văn', () => {
+  const bad = [
+    { id: 'i1', title: 'Ý một', hook: 'hook', summary: 'Câu chuyện một.', grounded: false },
+    { id: 'i2', title: 'Ý một', hook: '', summary: 'Câu chuyện hai.', grounded: false },
+  ] as never[]
   const issues = ideaIssues(bad as never)
-  assert.ok(issues.some((x) => x.includes('ngoặc đơn')))
-  assert.ok(issues.some((x) => x.includes('lặp')))
+  assert.ok(issues.some((x) => x.includes('ít nhất 3')))
+  assert.ok(issues.some((x) => x.includes('thiếu hook')))
+  assert.ok(issues.some((x) => x.includes('trùng tiêu đề')))
 })
 
 test('stub: ý tưởng theo nội dung người dùng, không khóa đạp xe, không ngoặc đơn', async () => {

@@ -14,7 +14,7 @@ export const EN: Record<string, string> = {
   "Thể loại": "Genre",
   "Nhân vật chính (tùy chọn)": "Main character (optional)",
   "Bối cảnh (tùy chọn)": "Setting (optional)",
-  "Âm thanh": "Audio",
+  "Âm thanh": "Sound",
   "Video câm": "Silent video",
   "Video có thoại": "Video with dialogue",
   "Agent gợi ý ý tưởng": "Agent suggests ideas",
@@ -130,5 +130,15 @@ export const EN: Record<string, string> = {
   "Prompt tạo ảnh": "Image prompt",
   "Agent chỉ dùng để sáng tạo nội dung và viết prompt, nên gói miễn phí hoặc gói tháng giá rẻ là đủ dùng.": "The Agent only creates content and writes prompts, so a free tier or a cheap monthly plan is enough.",
   "Muse Spark / Wonder của Meta — gợi ý ý tưởng, viết kịch bản và prompt": "Meta Muse Spark / Wonder — ideas, scripts and prompts",
-  "Lấy key tại dev.meta.ai — key chỉ lưu trên máy này": "Get a key at dev.meta.ai — the key stays on this machine"
+  "Lấy key tại dev.meta.ai — key chỉ lưu trên máy này": "Get a key at dev.meta.ai — the key stays on this machine",
+  "Thời lượng": "Duration",
+  "Phong cách": "Style",
+  "Nhịp": "Beat",
+  "Góc máy & chuyển động": "Camera angle & movement",
+  "Hình ảnh chi tiết": "Visual detail",
+  "Âm thanh & lời bình": "Audio & voiceover",
+  "nhịp": "beats",
+  "Ống kính": "Lens",
+  "Bố cục": "Composition",
+  "Ánh sáng": "Lighting"
 }

@@ -73,15 +73,25 @@ export class StubAgent implements AgentProvider {
     return {
       title: ideaText.slice(0, 60),
       logline: ideaText,
+      style: 'Tươi sáng, đời thường, giàu năng lượng',
+      soundDesign: 'Nhạc nền nhẹ nhàng, tiếng môi trường tự nhiên',
       beats: [
         {
           id: 'beat-1',
           title: 'Mở đầu',
+          durationSec: 3,
+          camera: 'Bán thân — máy tĩnh',
+          visual: `${who} bước vào khung trong ánh sáng tự nhiên, điều bất ngờ đầu tiên xảy ra, ánh mắt mở to.`,
+          audio: 'Tiếng môi trường nhẹ, nhạc nền bắt đầu',
           action: `${who} bước vào khung, điều bất ngờ đầu tiên xảy ra, ánh mắt mở to.`,
         },
         {
           id: 'beat-2',
           title: 'Phản ứng',
+          durationSec: 3,
+          camera: 'Cận ngực — đẩy máy nhẹ',
+          visual: `${who} phản ứng nhanh, tay đưa lên theo phản xạ rồi phá ra cười.`,
+          audio: 'Tiếng cười tự nhiên trên nền nhạc',
           action: `${who} phản ứng nhanh, tay đưa lên theo phản xạ rồi phá ra cười.`,
           dialogue: thoai ? { speaker: 'Subject 1', line: 'Ơ, chuyện gì thế này!' } : undefined,
         },
@@ -118,18 +128,16 @@ export class StubAgent implements AgentProvider {
     frames[frames.length - 1] += diff
     const setting = params.setting || 'bối cảnh chính'
     const light = 'Sáng tự nhiên mềm, tông ấm nhẹ, giữ liên tục trong cùng khối cảnh'
-    const base = { lightingColor: light }
+    const base = { lighting: light }
     const front = {
-      shotSize: 'toan_than' as const,
-      framingAngles: 'trước mặt 3/4, máy ngang hông hơi thấp',
-      cameraMovements: 'bám theo lùi đều, giữ khoảng cách không đổi',
-      compositionLens: { focalMm: 50, aperture: 'f/2.8', composition: 'nhân vật giữa khung, mắt ở 1/3 trên, bối cảnh sâu phía sau' },
+      camera: 'toàn thân trước mặt 3/4, máy ngang hông hơi thấp, bám theo lùi đều giữ khoảng cách không đổi',
+      lens: '50mm f/2.8',
+      composition: 'nhân vật giữa khung, mắt ở 1/3 trên, bối cảnh sâu phía sau',
     }
     const side = {
-      shotSize: 'toan_than' as const,
-      framingAngles: 'ngang sườn 3/4, máy ngang hông',
-      cameraMovements: 'dolly ngang song song cùng tốc độ nhân vật',
-      compositionLens: { focalMm: 50, aperture: 'f/2.8', composition: 'nhân vật lệch trái khung, khoảng trống phía trước hướng di chuyển' },
+      camera: 'toàn thân ngang sườn 3/4, máy ngang hông, dolly ngang song song cùng tốc độ nhân vật',
+      lens: '50mm f/2.8',
+      composition: 'nhân vật lệch trái khung, khoảng trống phía trước hướng di chuyển',
     }
     const shots: Shot[] = [
       {
@@ -138,8 +146,7 @@ export class StubAgent implements AgentProvider {
         action: script.beats[0].action,
         firstFrame: `Toàn thân ở ${setting}, tư thế bình thản`,
         lastFrame: 'Điều bất ngờ vừa xảy ra, mắt mở to',
-        blocking: 'ở trung cảnh giữa khung, bối cảnh ở hậu cảnh',
-        actionAxis: { axis: 'trục dọc bối cảnh', cameraSide: 'phía trước nhân vật', movementDirection: 'tiến về phía máy', eyeline: 'nhìn thẳng về phía máy' },
+        actionAxis: 'trục dọc bối cảnh, máy phía trước nhân vật, tiến về phía máy, nhìn thẳng về phía máy',
       },
       {
         ...base, ...front,
@@ -148,8 +155,7 @@ export class StubAgent implements AgentProvider {
         firstFrame: 'Frame trích từ S1 (frame N−3)',
         lastFrame: 'Đang cười, tay đã về nhịp tự nhiên',
         dialogue: script.beats[1].dialogue,
-        blocking: 'ở trung cảnh giữa khung, tay đưa lên theo phản xạ',
-        actionAxis: { axis: 'trục dọc bối cảnh', cameraSide: 'phía trước nhân vật', movementDirection: 'tiến về phía máy', eyeline: 'nhìn thẳng về phía máy' },
+        actionAxis: 'trục dọc bối cảnh, máy phía trước nhân vật, tiến về phía máy, nhìn thẳng về phía máy',
       },
       {
         ...base, ...side,
@@ -157,8 +163,7 @@ export class StubAgent implements AgentProvider {
         action: script.beats[2].action,
         firstFrame: 'Toàn thân nhìn ngang, bắt đầu hành động chính',
         lastFrame: 'Hành động chính vừa khép một nhịp',
-        blocking: 'ở trung cảnh, bối cảnh chạy ngang hậu cảnh',
-        actionAxis: { axis: 'trục ngang màn hình', cameraSide: 'phía trái trục', movementDirection: 'trái sang phải', eyeline: 'nhìn về phía trước hướng di chuyển', axisChangeDeclared: true },
+        actionAxis: 'trục ngang màn hình, máy phía trái trục, di chuyển trái sang phải, nhìn về phía trước',
       },
       {
         ...base, ...side,
@@ -167,8 +172,7 @@ export class StubAgent implements AgentProvider {
         firstFrame: 'Frame trích từ S3 (frame N−3)',
         lastFrame: 'Ngón cái giơ cao, cười tươi',
         dialogue: script.beats[3].dialogue,
-        blocking: 'ở trung cảnh, đầu ngoái về phía máy',
-        actionAxis: { axis: 'trục ngang màn hình', cameraSide: 'phía trái trục', movementDirection: 'trái sang phải', eyeline: 'ngoái nhìn về phía máy' },
+        actionAxis: 'trục ngang màn hình, máy phía trái trục, di chuyển trái sang phải, nhìn về phía trước',
       },
       {
         ...base,
@@ -176,19 +180,17 @@ export class StubAgent implements AgentProvider {
         action: script.beats[4].action,
         firstFrame: 'Sau lưng toàn thân, tư thế mở đầu nhịp kết',
         lastFrame: 'Tư thế gần frame mở đầu để nối loop',
-        shotSize: 'toan_than',
-        framingAngles: 'sau lưng chếch 3/4, máy ngang hông',
-        cameraMovements: 'theo sau, giữ khoảng cách đều',
-        compositionLens: { focalMm: 35, aperture: 'f/4', composition: 'nhân vật giữa khung thấp, đường dẫn về phía trước' },
-        blocking: 'ở trung cảnh giữa khung, bối cảnh mở về phía trước',
-        actionAxis: { axis: 'trục dọc bối cảnh', cameraSide: 'phía sau nhân vật', movementDirection: 'rời xa máy', eyeline: 'nhìn về phía trước, ngoái lại một lần', axisChangeDeclared: true },
+        camera: 'sau lưng toàn thân chếch 3/4, máy ngang hông, theo sau giữ khoảng cách đều',
+        lens: '35mm f/4',
+        composition: 'nhân vật giữa khung thấp, đường dẫn về phía trước',
+        actionAxis: 'trục dọc bối cảnh, máy phía sau nhân vật, rời xa máy, nhìn về phía trước ngoái lại một lần',
       },
     ]
     return shots
   }
 
   async writePrompts(shots: Shot[], _script: ScriptDoc, params: ProjectParams): Promise<Shot[]> {
-    return shots.map((s) => ({ ...s, promptH3: buildH3Prompt(s, params) }))
+    return shots.map((s) => ({ ...s, promptH3: s.promptH3 ?? buildH3Prompt(s, params) }))
   }
 
   async needsConsistentCharacter(script: ScriptDoc, params: ProjectParams) {

@@ -69,13 +69,11 @@ function shot(id: string, framesUsed: number): Shot {
     action: 'x',
     firstFrame: 'x',
     lastFrame: 'x',
-    shotSize: 'toan_than',
-    framingAngles: 'x',
-    cameraMovements: 'x',
-    compositionLens: { focalMm: 50, aperture: 'f/2.8', composition: 'x' },
-    lightingColor: 'x',
-    blocking: 'x',
-    actionAxis: { axis: 'x', cameraSide: 'x', movementDirection: 'x', eyeline: 'x' },
+        camera: 'cận mặt thẳng, máy tĩnh',
+        lens: '85mm f/1.8',
+    lighting: 'sáng cửa sổ mềm',
+    composition: 'mặt giữa khung',
+    actionAxis: 'trục dọc, máy phía trước',
     promptH3: 'x',
   }
 }

@@ -185,18 +185,66 @@ export function ResultPage({ projectId, selectedStep }: { projectId: string | nu
         {state.script && (
           <section id="result-step1" className={`mt-4 ${selectedStep === 'step1' ? 'rounded-lg ring-1 ring-indigo-500/60 p-2 -m-2' : ''}`}>
             <h3 className="font-semibold">{t('Step 1 · Kịch bản')}: {state.script.title}</h3>
-            <p className="mt-1 text-sm leading-relaxed text-slate-200">
-              <span className="font-medium text-slate-400">{t('Câu chuyện')}: </span>
-              {state.script.logline}
-            </p>
-            <ol className="mt-2 list-decimal space-y-1.5 pl-5 text-sm leading-relaxed">
-              {state.script.beats.map((b) => (
-                <li key={b.id}>
-                  <b>{b.title}</b> — {b.action}
-                  {b.dialogue && <div className="text-emerald-300">“{b.dialogue.line}”</div>}
-                </li>
-              ))}
-            </ol>
+            <div className="mt-1 space-y-0.5 text-sm leading-relaxed">
+              <p>
+                <span className="font-medium text-slate-400">{t('Thời lượng')}: </span>
+                {state.params.durationSec}s · {state.script.beats.length} {t('nhịp')}
+              </p>
+              {state.script.style && (
+                <p>
+                  <span className="font-medium text-slate-400">{t('Phong cách')}: </span>
+                  {state.script.style}
+                </p>
+              )}
+              {state.script.soundDesign && (
+                <p>
+                  <span className="font-medium text-slate-400">{t('Âm thanh')}: </span>
+                  {state.script.soundDesign}
+                </p>
+              )}
+              <p>
+                <span className="font-medium text-slate-400">{t('Câu chuyện')}: </span>
+                {state.script.logline}
+              </p>
+            </div>
+            <div className="mt-3 space-y-3">
+              {state.script.beats.map((b, i) => {
+                const start = state.script!.beats.slice(0, i).reduce((a, x) => a + (x.durationSec ?? 0), 0)
+                const end = start + (b.durationSec ?? 0)
+                const tc = (sec: number) =>
+                  `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(Math.round(sec % 60)).padStart(2, '0')}`
+                return (
+                  <div key={b.id} className="rounded-lg border border-slate-800 bg-slate-900/60 p-3 text-sm leading-relaxed">
+                    <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+                      <b>{t('Nhịp')} {String(i + 1).padStart(2, '0')}</b>
+                      {b.durationSec ? (
+                        <span className="text-xs text-slate-400">
+                          {tc(start)} – {tc(end)} ({b.durationSec}s)
+                        </span>
+                      ) : null}
+                      <span className="font-medium text-slate-200">{b.title}</span>
+                    </div>
+                    {b.camera && (
+                      <p className="mt-1.5">
+                        <span className="font-medium text-slate-400">{t('Góc máy & chuyển động')}: </span>
+                        {b.camera}
+                      </p>
+                    )}
+                    <p className="mt-1">
+                      <span className="font-medium text-slate-400">{t('Hình ảnh chi tiết')}: </span>
+                      {b.visual ?? b.action}
+                    </p>
+                    {b.audio && (
+                      <p className="mt-1">
+                        <span className="font-medium text-slate-400">{t('Âm thanh & lời bình')}: </span>
+                        {b.audio}
+                      </p>
+                    )}
+                    {b.dialogue && <div className="mt-1 text-emerald-300">“{b.dialogue.line}”</div>}
+                  </div>
+                )
+              })}
+            </div>
             <p className="mt-2 text-xs text-slate-500">
               {t('Khả thi')}: {state.script.feasibility.score}/16 · {state.script.feasibility.verdict}
               {state.script.feasibility.notes.length > 0 && ` · ${state.script.feasibility.notes.join(' ')}`}
@@ -238,14 +286,15 @@ export function ResultPage({ projectId, selectedStep }: { projectId: string | nu
                         src={mediaUrl(state.projectId, take.file)}
                       />
                     )}
-                    <div className="mt-2 grid grid-cols-2 gap-2 text-xs text-slate-400">
-                      <div>Framing &amp; Angles: {shot.framingAngles}</div>
-                      <div>Camera Movements: {shot.cameraMovements}</div>
-                      <div>Composition &amp; Lens: {shot.compositionLens.focalMm}mm {shot.compositionLens.aperture} — {shot.compositionLens.composition}</div>
-                      <div>Lighting &amp; Color: {shot.lightingColor}</div>
-                      <div>Blocking: {shot.blocking}</div>
-                      <div>{t('Trục hành động')}: {shot.actionAxis.axis}; {shot.actionAxis.cameraSide}; {shot.actionAxis.movementDirection}</div>
-                    </div>
+                    {(shot.camera || shot.lens || shot.lighting || shot.composition || shot.actionAxis) && (
+                      <div className="mt-2 grid grid-cols-2 gap-2 text-xs text-slate-400">
+                        {shot.camera && <div>{t('Góc máy & chuyển động')}: {shot.camera}</div>}
+                        {shot.lens && <div>{t('Ống kính')}: {shot.lens}</div>}
+                        {shot.lighting && <div>{t('Ánh sáng')}: {shot.lighting}</div>}
+                        {shot.composition && <div>{t('Bố cục')}: {shot.composition}</div>}
+                        {shot.actionAxis && <div>{t('Trục hành động')}: {shot.actionAxis}</div>}
+                      </div>
+                    )}
                     <details className="mt-2" open>
                       <summary className="cursor-pointer text-xs text-indigo-300">{t('Prompt từng shot')}</summary>
                       {/* prompt mở sẵn ở Step 2: đây là kết quả chính của step */}

@@ -65,12 +65,24 @@ export interface ScriptBeat {
   id: string
   title: string
   action: string
+  /** Thời lượng nhịp (giây) để hiển thị timecode và chia shot. */
+  durationSec?: number
+  /** Góc máy & chuyển động máy gợi ý cho nhịp này. */
+  camera?: string
+  /** Hình ảnh chi tiết khán giả nhìn thấy trong nhịp. */
+  visual?: string
+  /** Âm thanh & lời bình (SFX, nhạc, VO) của nhịp. */
+  audio?: string
   dialogue?: { speaker: string; line: string }
 }
 
 export interface ScriptDoc {
   title: string
   logline: string
+  /** Phong cách tổng thể của video (vd "Huyền bí, quyền lực, sang trọng — High-end Commercial"). */
+  style?: string
+  /** Thiết kế âm thanh tổng thể (nhạc nền, SFX, giọng đọc). */
+  soundDesign?: string
   beats: ScriptBeat[]
   feasibility: {
     verdict: 'lam_duoc' | 'don_gian_hoa' | 'can_motion_transfer' | 'bo'
@@ -89,30 +101,22 @@ export type ShotSize =
 
 export interface Shot {
   id: string
-  beatId: string
+  beatId?: string
   /** Số frame dùng trên timeline (24fps), bắt buộc < 120. */
   framesUsed: number
   join: JoinKind
-  sceneBlock: string
-  action: string
-  firstFrame: string
-  lastFrame: string
+  sceneBlock?: string
+  action?: string
+  firstFrame?: string
+  lastFrame?: string
   dialogue?: { speaker: string; line: string }
-  // Sáu trường quay phim bắt buộc:
-  shotSize: ShotSize
-  framingAngles: string
-  cameraMovements: string
-  compositionLens: { focalMm: number; aperture: string; composition: string }
-  lightingColor: string
-  blocking: string
-  actionAxis: {
-    axis: string
-    cameraSide: string
-    movementDirection: string
-    eyeline: string
-    /** true khi shot này chủ ý đổi trục so với shot trước (kịch bản có lý do). */
-    axisChangeDeclared?: boolean
-  }
+  // Chi tiết quay phim do Agent tự tả bằng chữ theo kịch bản (app không
+  // biết trước kịch bản nên không ép mã cỡ cảnh hay số tiêu cự):
+  camera?: string
+  lens?: string
+  lighting?: string
+  composition?: string
+  actionAxis?: string
   promptH3?: string
 }
 

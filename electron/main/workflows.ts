@@ -384,14 +384,6 @@ export function datasheetPrompt(brief: CharacterBrief, angle: DatasheetAngle): s
   ].join(' ')
 }
 
-const SHOT_SIZE_TEXT: Record<Shot['shotSize'], string> = {
-  can_mat: 'close-up of the face, 85mm lens at f/1.8',
-  can_nguc: 'medium close-up from the chest up, 85mm lens at f/2.0',
-  ban_than: 'medium shot from the waist up, 50mm lens at f/2.8',
-  toan_than: 'full body shot head to shoes, 50mm lens, natural proportions with long legs',
-  toan_canh: 'wide environmental shot, 35mm lens',
-}
-
 export function keyframePrompt(
   shot: Shot,
   params: ProjectParams,
@@ -401,9 +393,9 @@ export function keyframePrompt(
   const frameDesc = kind === 'first' ? shot.firstFrame : shot.lastFrame
   const hasProduct = (params.referenceImages ?? []).some((r) => r.role === 'product')
   const lines = [
-    `Cinematic film still, ${SHOT_SIZE_TEXT[shot.shotSize]}, ${shot.framingAngles}.`,
-    `${frameDesc}. Setting: ${params.setting || shot.blocking}.`,
-    `Lighting and color: ${shot.lightingColor}. Composition: ${shot.compositionLens.composition}.`,
+    `Cinematic film still, ${shot.camera ?? 'medium shot'}.`,
+    `${frameDesc}. Setting: ${params.setting || ''}.`,
+    `Lighting: ${shot.lighting ?? 'natural light'}. Composition: ${shot.composition ?? ''}. Lens: ${shot.lens ?? '50mm'}.`,
   ]
   if (brief) {
     lines.push(

@@ -7,6 +7,7 @@ import type {
   ScriptDoc,
   Shot,
 } from '../../../src/lib/pipeline/types'
+import { readFileSync } from 'fs'
 import { log } from '../logger'
 import type { AgentConfig, AgentProvider } from './types'
 
@@ -118,44 +119,45 @@ export class GeminiAgent implements AgentProvider {
   }
 
   async suggestIdeas(params: ProjectParams): Promise<IdeaSuggestion[]> {
-    const rules = [
-      'LUẬT VĂN BẢN BẮT BUỘC:',
-      '- Viết tiếng Việt chuẩn, câu ngắn rõ nghĩa, không sai chính tả.',
-      '- "summary" chỉ kể câu chuyện trong 1-2 câu, tối đa 220 ký tự. TUYỆT ĐỐI không dùng ngoặc đơn, không nhét mô tả nhân vật vào summary.',
-      '- Mô tả nhân vật chỉ nằm ở "characterHint" (ngắn, dưới 10 chữ); bối cảnh chỉ nằm ở "settingHint".',
-      '- Không bịa thêm người, động vật hay vật thể ngoài thông số đã cho. Không lặp cùng một cụm chữ ở nhiều ý tưởng.',
-      '- Mỗi ý tưởng khác nhau rõ rệt về diễn biến, không chỉ đổi tên.',
-    ].join('\n')
     const hasProductRef = (params.referenceImages ?? []).some((r) => r.role === 'product')
     const prompt = [
-      `Dựa trên các trend video ngắn gần đây, tạo 5 ý tưởng ngắn gọn cho video ${params.genres.join(', ') || 'ngắn'} ${hasProductRef ? 'quảng cáo sản phẩm trong ảnh tham chiếu người dùng đã tải lên' : `về ${params.content}`}. Ý tưởng là video gốc lấy cảm hứng từ trend, không dựng lại video trend của ai.`,
+      `dựa trên các trend gần đây tạo 5 ý tưởng ngắn gọn cho video ${params.genres.join(', ') || 'ngắn'} ${hasProductRef ? 'quảng cáo sản phẩm trong ảnh tham chiếu' : `về ${params.content}`}`,
       this.paramsText(params),
-      rules,
-      'Trả về DUY NHẤT một mảng JSON, mỗi phần tử: {"id":"idea-1","title":"...","hook":"...","summary":"...","whyTrend":"...","characterHint":"...","settingHint":"..."}',
+      'Trả về DUY NHẤT một mảng JSON gồm 5 phần tử: {"id":"idea-1","title":"tên ý tưởng","hook":"câu mở đầu thu hút","summary":"nội dung ý tưởng","whyTrend":"trend ý tưởng này dựa trên"}',
     ].join('\n\n')
+    // Có ảnh tham chiếu thì gửi kèm ảnh để Agent nhìn thấy sản phẩm/nhân vật như trên web.
+    const refPaths = (params.referenceImages ?? []).map((r) => r.file)
     let result: GeminiResult
-    try {
-      result = await this.call(prompt, true)
-    } catch (e) {
-      log('warn', `Grounding không dùng được, lùi về không grounding: ${String(e).slice(0, 200)}`)
-      result = await this.call(prompt, false)
+    if (refPaths.length > 0) {
+      const media = refPaths.map((path) => ({
+        mime: 'image/jpeg',
+        dataBase64: readFileSync(path).toString('base64'),
+      }))
+      result = { text: await this.callMedia(prompt, media), grounded: false }
+    } else {
+      try {
+        result = await this.call(prompt, true)
+      } catch (e) {
+        log('warn', `Grounding không dùng được, lùi về không grounding: ${String(e).slice(0, 200)}`)
+        result = await this.call(prompt, false)
+      }
     }
     log('info', `Agent gợi ý ý tưởng (grounded=${result.grounded}): ${result.text.slice(0, 600)}`)
     let ideas = extractJson<IdeaSuggestion[]>(result.text).map(cleanIdea)
     const issues = ideaIssues(ideas)
     if (issues.length > 0) {
-      log('warn', `Ý tưởng chưa đạt QC (${issues.join(' ')}), gọi lại một vòng sửa.`)
+      log('warn', `Ý tưởng chưa đủ cấu trúc (${issues.join(' ')}), gọi lại một vòng.`)
       const fixPrompt = [
         prompt,
-        `Bản trước bị loại vì: ${issues.join(' ')}`,
+        `Bản trước thiếu cấu trúc: ${issues.join(' ')}`,
         `Bản trước: ${JSON.stringify(ideas)}`,
-        'Viết lại toàn bộ mảng JSON, sửa hết các lỗi trên, giữ đúng luật văn bản.',
+        'Viết lại toàn bộ mảng JSON cho đủ cấu trúc.',
       ].join('\n\n')
       const retry = await this.call(fixPrompt, false)
       log('info', `Agent viết lại ý tưởng: ${retry.text.slice(0, 600)}`)
       ideas = extractJson<IdeaSuggestion[]>(retry.text).map(cleanIdea)
       const retryIssues = ideaIssues(ideas)
-      if (retryIssues.length > 0) log('warn', `Ý tưởng viết lại vẫn còn lỗi: ${retryIssues.join(' ')}`)
+      if (retryIssues.length > 0) log('warn', `Ý tưởng viết lại vẫn thiếu cấu trúc: ${retryIssues.join(' ')}`)
       return ideas.map((i) => ({ ...i, grounded: result.grounded }))
     }
     return ideas.map((i) => ({ ...i, grounded: result.grounded }))
@@ -174,16 +176,15 @@ export class GeminiAgent implements AgentProvider {
 
   async writeScript(ideaText: string, analysis: string, params: ProjectParams): Promise<ScriptDoc> {
     const prompt = [
-      `Tạo kịch bản video hoàn toàn bằng AI dài ${params.durationSec} giây cho ý tưởng đã duyệt dưới đây. Cấu trúc theo kiểu video, độ dài khớp thời lượng mục tiêu, tông theo thể loại.`,
-      'Kịch bản phải đọc là hiểu ngay chuyện gì xảy ra, như kể một câu chuyện ngắn: logline là 1-2 câu tiếng Việt đời thường kể trọn câu chuyện (ai/cái gì, chuyện gì xảy ra, kết ra sao). Mỗi beat: title ngắn gọn; action viết bằng câu chuyện đời thường — khán giả nhìn thấy gì, chuyện gì đang xảy ra, và vì sao nó dẫn sang beat tiếp theo. Các beat nối nhau nhân-quả thành một mạch mở đầu → diễn biến → cao trào → kết, không liệt kê cảnh rời rạc. Tuyệt đối không dùng thuật ngữ máy quay/kỹ thuật trong logline và action (góc máy, tiêu cự, quỹ đạo... thuộc bước shot quay sau).',
-      params.audioMode === 'thoai'
-        ? 'Video CÓ THOẠI: mỗi nhịp có thể có dialogue {"speaker":"...","line":"..."} — mỗi câu tối đa 15 chữ tiếng Việt, một nhịp một người nói.'
-        : 'Video CÂM: không viết thoại.',
-      `Ý tưởng: ${ideaText}`,
+      `Bạn là một đạo diễn tài ba, hãy tạo cho tôi một kịch bản video ${params.genres.join(', ') || ''} khoảng ${params.durationSec}s cho ý tưởng đã duyệt dưới đây. Tùy thuộc vào góc máy quay để chia video làm các cảnh quay ngắn dưới 5 giây. Tổng thời gian của các cảnh dự kiến ${params.durationSec}s.`,
+      `Ý tưởng đã duyệt: ${ideaText}`,
       `Phân tích: ${analysis}`,
       this.paramsText(params),
-      'Chấm khả thi tạo bằng AI video 8 tiêu chí (một nhân vật chính; toàn thân rõ; máy đơn giản; mỗi shot một việc khó; động tác dạy bằng chữ được; tay/đạo cụ ít rủi ro; trang phục/bối cảnh không quá phức tạp; nhịp vừa shot dưới 5 giây), mỗi tiêu chí 0-2 điểm.',
-      'Trả về DUY NHẤT JSON: {"title":"...","logline":"...","beats":[{"id":"beat-1","title":"...","action":"...","dialogue":{"speaker":"...","line":"..."}}],"feasibility":{"verdict":"lam_duoc|don_gian_hoa|can_motion_transfer|bo","score":0,"notes":["..."]}}',
+      params.audioMode === 'thoai'
+        ? 'Video có thoại: nhịp nào có thoại thì ghi dialogue {speaker, line}, mỗi câu vừa một cảnh quay.'
+        : 'Video câm: không thoại nhân vật, phần audio tả nhạc và hiệu ứng âm thanh.',
+      'Kèm chấm khả thi tạo bằng AI video 8 tiêu chí (một nhân vật chính; toàn thân rõ; máy đơn giản; mỗi shot một việc khó; động tác dạy bằng chữ được; tay/đạo cụ ít rủi ro; trang phục/bối cảnh không quá phức tạp; nhịp vừa shot dưới 5 giây), mỗi tiêu chí 0-2 điểm.',
+      'Trả về DUY NHẤT JSON: {"title":"tên dự án","style":"phong cách","soundDesign":"âm thanh tổng thể","logline":"câu chuyện tóm tắt","beats":[{"id":"beat-1","title":"...","durationSec":4,"camera":"góc máy & chuyển động","visual":"hình ảnh chi tiết","audio":"âm thanh & lời bình","action":"diễn biến","dialogue":{"speaker":"...","line":"..."}}],"feasibility":{"verdict":"lam_duoc|don_gian_hoa|can_motion_transfer|bo","score":0,"notes":["..."]}}',
     ].join('\n\n')
     const r = await this.call(prompt, false)
     return extractJson<ScriptDoc>(r.text)
@@ -191,19 +192,11 @@ export class GeminiAgent implements AgentProvider {
 
   async breakdownShots(script: ScriptDoc, params: ProjectParams): Promise<Shot[]> {
     const prompt = [
-      'Chuyển thể kịch bản dưới đây thành các cảnh quay cho AI video H3: mỗi cảnh quay là một shot riêng với đầy đủ yêu cầu về góc máy, chuyển động máy, ống kính, ánh sáng, bố cục và trục hành động. Luật bắt buộc:',
-      '- Mỗi shot một góc quay, timeline dưới 5 giây (framesUsed < 120 ở 24fps), độ dài theo nhịp kịch bản; tổng framesUsed khớp thời lượng mục tiêu.',
-      '- Mỗi shot đủ sáu trường: shotSize (can_mat|can_nguc|ban_than|toan_than|toan_canh), framingAngles, cameraMovements (một chuyển động máy), compositionLens {focalMm, aperture, composition} (cận mặt 85-105mm, bán/toàn thân 50mm, môi trường 35mm), lightingColor, blocking, actionAxis {axis, cameraSide, movementDirection, eyeline, axisChangeDeclared}.',
-      '- Shot dưới 5 giây: chuyển động máy phải vừa thời lượng — quỹ đạo chỉ dùng cung một phần tối đa 90 độ, không orbital 360 độ; hướng di chuyển của trục phải khớp chuyển động trong blocking (blocking có rót/chảy/di chuyển thì hướng không được ghi tĩnh).',
-      '- join: CONTINUE (nối liền, thừa hưởng trục shot trước), NEW_ANGLE (đổi góc, khai báo trục mới), FL2VA_LOCK (khóa first+last frame).',
-      '- Mỗi shot có beatId trỏ đúng nhịp kịch bản, firstFrame, lastFrame, sceneBlock (cùng bối cảnh+sáng+trục thì cùng khối).',
-      params.audioMode === 'thoai'
-        ? '- Shot có thoại: dialogue {speaker, line} tối đa 15 chữ, thấy rõ mặt và miệng (không quay lưng, không toàn cảnh).'
-        : '- Video câm: không có dialogue.',
+      'chuyển thể kịch bản thành các cảnh quay, mỗi cảnh quay là 1 shot nhỏ hơn 5s, có đủ các chi tiết về ống kính, ánh sáng, góc máy, chuyển động máy, bố cục và trục hành động',
       `Kịch bản: ${JSON.stringify(script)}`,
       this.paramsText(params),
-      'Trả về DUY NHẤT một mảng JSON các shot theo đúng schema trên.',
-    ].join('\n')
+      'Trả về DUY NHẤT một mảng JSON các cảnh quay: [{"id":"S1","framesUsed":96,"join":"CONTINUE|NEW_ANGLE|FL2VA_LOCK","camera":"góc máy và chuyển động máy","lens":"ống kính","lighting":"ánh sáng","composition":"bố cục","actionAxis":"trục hành động","firstFrame":"mô tả khung hình đầu","lastFrame":"mô tả khung hình cuối","dialogue":{"speaker":"...","line":"..."}}] — framesUsed là số frame ở 24fps, mỗi shot dưới 120 frame, tổng framesUsed khớp thời lượng mục tiêu.',
+    ].join('\n\n')
     const r = await this.call(prompt, false)
     return extractJson<Shot[]>(r.text)
   }
@@ -213,11 +206,10 @@ export class GeminiAgent implements AgentProvider {
     // Thiếu prompt shot nào thì gọi lại một lần; vẫn thiếu thì báo lỗi rõ ràng,
     // app không tự dựng prompt thay Agent.
     const prompt = [
-      'Chuyển thể kịch bản thành prompt video MiniMax H3: mỗi cảnh quay là 1 prompt tiếng Anh với đầy đủ yêu cầu về ống kính, ánh sáng, góc máy, chuyển động máy và bố cục theo sáu trường quay của shot. Viết như đạo diễn hình ảnh chỉ đạo một cảnh quay liên tục: hành động nối nhau nhân-quả, chuyển động tả theo quỹ đạo, máy quay và ánh sáng theo đúng thông số của shot.',
-      'Quy tắc bắt buộc: nhận diện nhân vật nằm ở RefMod/tham chiếu nên prompt chỉ gọi "<Subject 1>", TUYỆT ĐỐI không tả mặt/tóc/nốt ruồi; chỉ ghi trang phục mới của cảnh nếu có. Mỗi shot đúng một chuyển động máy theo cameraMovements. Shot có thoại: giữ nguyên văn câu thoại trong ngoặc kép, một người nói, thấy rõ miệng. Shot CONTINUE: hành động nối tiếp liền mạch từ shot trước, không reset tư thế.',
+      'Dựa trên các shot quay tạo prompt để tạo video bằng minimax H3 với first frame, last frame, refmod, gọi nhân vật là subject 1, mỗi prompt là shot quay có thời lượng tương ứng',
       `Kịch bản: ${script.title} — ${script.logline}`,
       this.paramsText(params),
-      `Các shot: ${JSON.stringify(shots)}`,
+      `Các shot quay: ${JSON.stringify(shots)}`,
       'Trả về DUY NHẤT JSON: {"<shotId>":"prompt H3 tiếng Anh"}',
     ].join('\n\n')
     let lastErr: Error | null = null
@@ -300,11 +292,10 @@ export class GeminiAgent implements AgentProvider {
 
   async designCharacter(params: ProjectParams, script: ScriptDoc): Promise<CharacterBrief> {
     const prompt = [
-      'Dựa trên kịch bản video dưới đây, tạo một prompt để tạo ảnh close-up chính diện nhân vật chính làm tham chiếu và giữ sự nhất quán bằng MiniMax H3 Image. Nhân vật phải hợp nội dung, thể loại và bối cảnh; mô tả đủ để sinh ảnh nhất quán nhiều góc.',
-      `Kịch bản: ${script.title} — ${script.logline}`,
+      'dựa trên kịch bản video tạo một prompt để tạo ảnh close-up chính diện nhân vật chính làm tham chiếu và giữ sự nhất quán bằng minimax h3 image',
+      `Kịch bản: ${JSON.stringify({ title: script.title, style: script.style, logline: script.logline, beats: script.beats.map((b) => ({ title: b.title, visual: b.visual ?? b.action })) })}`,
       this.paramsText(params),
-      'Trả về DUY NHẤT JSON: {"kind":"human|creature","description":"mô tả ngoại hình tiếng Anh","outfit":"trang phục chuẩn tiếng Anh, một bộ duy nhất dùng xuyên suốt (sinh vật không mặc đồ thì để trống)","moleSide":"none|left|right","frontPrompt":"prompt tiếng Anh hoàn chỉnh tạo ảnh chân dung chính diện nhân vật"} — moleSide là phía màn hình của nốt ruồi dưới mắt khi nhìn thẳng, mặc định "none" trừ khi nhân vật cần nốt ruồi nhận diện.',
-      'frontPrompt là prompt đó, do bạn viết vì bạn hiểu ngữ cảnh kịch bản: ảnh close-up chính diện nhân vật chính dùng làm Picture 1 tham chiếu giữ nhất quán cho toàn bộ dataset bằng MiniMax H3 Image. Người: editorial portrait photography, mặt thẳng về ống kính, hai mắt rõ, 85mm f/1.8, nền studio mềm đơn giản, ánh sáng cửa sổ tự nhiên, da mịn đều màu (smooth clear skin, soft even complexion — tuyệt đối không viết "natural skin texture"), kết thúc bằng "Photorealistic, hyper-realistic, 8k resolution". Sinh vật: chân dung chính diện rõ mặt và đặc điểm loài, nền đơn giản, cùng đuôi chất lượng. Trang phục/đặc điểm trong frontPrompt phải khớp description và outfit.',
+      'Trả về DUY NHẤT JSON: {"kind":"human|creature","description":"mô tả ngoại hình nhân vật tiếng Anh","outfit":"trang phục chuẩn tiếng Anh dùng xuyên suốt (sinh vật không mặc đồ thì để trống)","moleSide":"none|left|right","frontPrompt":"prompt tiếng Anh tạo ảnh close-up chính diện nhân vật chính"}',
     ].join('\n\n')
     const r = await this.call(prompt, false)
     const brief = extractJson<CharacterBrief>(r.text)
@@ -323,36 +314,31 @@ export class GeminiAgent implements AgentProvider {
     params: ProjectParams,
     brief: CharacterBrief | null,
   ): Promise<Record<string, { first: string; last?: string }>> {
-    const hasProduct = (params.referenceImages ?? []).some((r) => r.role === 'product')
     const hasAttachments = (params.referenceImages ?? []).length > 0 || Boolean(brief)
     const prompt = [
-      'Dựa trên từng shot quay dưới đây, tạo prompt tiếng Anh để tạo hình ảnh first frame cho video H3 (và last frame cho shot FL2VA_LOCK). Bạn hiểu ngữ cảnh kịch bản nên prompt phải bám đúng câu chuyện, bối cảnh, ánh sáng và bố cục của shot, không viết chung chung.',
+      'dựa trên từng shot quay dưới đây tạo prompt tiếng Anh để tạo hình ảnh first frame tạo video h3 (và last frame cho shot FL2VA_LOCK)',
       hasAttachments
-        ? 'Có ảnh đính kèm làm tham chiếu (chân dung chính diện Picture 1 và/hoặc ảnh người dùng tải lên): mỗi prompt BẮT BUỘC có ghi chú sử dụng ảnh đính kèm, viết rõ trong prompt là dùng ảnh tham chiếu đính kèm (ví dụ: "using the attached reference image", "the character from Picture 1", "the exact product in the attached reference image").'
-        : 'Không có ảnh đính kèm: prompt tự tả đầy đủ cảnh để tạo ảnh từ đầu.',
-      brief
-        ? `Nhân vật đã có ảnh chân dung chính diện làm Picture 1: prompt gọi nhân vật là "the character from Picture 1", TUYỆT ĐỐI không tả lại mặt/tóc/nốt ruồi (nhận diện nằm ở Picture 1), chỉ tả trang phục của cảnh nếu khác trang phục chuẩn. Trang phục chuẩn: ${brief.outfit}`
-        : 'Video không có nhân vật: prompt phải ghi rõ no people, no human faces, no hands.',
-      hasProduct
-        ? 'Có ảnh sản phẩm tham chiếu: prompt phải khóa sản phẩm đúng nguyên mẫu trong ảnh tham chiếu — identical shape, identical label artwork and label text, do not redesign or alter the label; sản phẩm đứng tự nhiên đúng tỉ lệ, có bóng tiếp xúc và phản chiếu như ảnh quảng cáo thật.'
+        ? 'có ảnh đính kèm: mỗi prompt phải có ghi chú sử dụng ảnh đính kèm làm tham chiếu'
         : '',
-      'Mỗi prompt: mở đầu bằng thể loại ảnh (cinematic film still / editorial product photography...), tả đúng khoảnh khắc của frame, cỡ cảnh và tiêu cự hợp shot, ánh sáng và màu theo shot, kết thúc "Photorealistic, hyper-realistic, 8k resolution".',
+      brief
+        ? 'Nhân vật đã có ảnh close-up chính diện làm Picture 1: prompt gọi nhân vật là "the character from Picture 1"'
+        : '',
       `Kịch bản: ${script.title} — ${script.logline}`,
       this.paramsText(params),
       `Các shot: ${JSON.stringify(
         shots.map((s) => ({
           id: s.id,
           join: s.join,
-          shotSize: s.shotSize,
-          framingAngles: s.framingAngles,
-          compositionLens: s.compositionLens,
-          lightingColor: s.lightingColor,
-          blocking: s.blocking,
+          camera: s.camera,
+          lens: s.lens,
+          lighting: s.lighting,
+          composition: s.composition,
+          actionAxis: s.actionAxis,
           firstFrame: s.firstFrame,
           lastFrame: s.lastFrame,
         })),
       )}`,
-      'Trả về DUY NHẤT JSON: {"<shotId>":{"first":"...","last":"..."}} — shot không phải FL2VA_LOCK chỉ cần "first".',
+      'Trả về DUY NHẤT JSON: {"S1":{"first":"prompt first frame","last":"prompt last frame nếu FL2VA_LOCK"}}',
     ]
       .filter(Boolean)
       .join('\n\n')
@@ -441,7 +427,7 @@ export class GeminiAgent implements AgentProvider {
   }): Promise<VisionScore> {
     const prompt = [
       'Chấm một take video AI qua các frame trích theo thứ tự thời gian. Các frame đầu là của take; ảnh cuối là datasheet tham chiếu nhận diện.',
-      `Shot yêu cầu: ${input.shot.action}. Cỡ cảnh: ${input.shot.framingAngles}. Máy: ${input.shot.cameraMovements}.`,
+      `Shot yêu cầu: ${input.shot.action ?? input.shot.promptH3 ?? ''}. Góc máy: ${input.shot.camera ?? ''}.`,
       'Kiểm tra: (1) nhân vật đúng người trong datasheet xuyên suốt các frame; (2) hành động khớp yêu cầu shot; (3) mắt không lỗi nghiêm trọng, tay không biến dạng rõ, không vật thể lạ xuất hiện; (4) khung hình đúng cỡ cảnh, nhân vật không bị cắt mất đầu/chân ngoài ý muốn.',
       'Sai người, mặt méo hoặc tay biến dạng nghiêm trọng: score tối đa 4.',
     ].join('\n')
