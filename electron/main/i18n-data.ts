@@ -127,5 +127,8 @@ export const EN: Record<string, string> = {
   "Gemini đang chậm hoặc quá tải, app đang tự thử lại bằng model dự phòng. Nếu quá 2 phút chưa xong, kiểm tra API key trong Cài đặt.": "Gemini is slow or overloaded; the app is retrying with the fallback model. If it takes over 2 minutes, check the API key in Settings.",
   "Câu chuyện": "The story",
   "Chân dung chính diện · Picture 1": "Front portrait · Picture 1",
-  "Prompt tạo ảnh": "Image prompt"
+  "Prompt tạo ảnh": "Image prompt",
+  "Agent chỉ dùng để sáng tạo nội dung và viết prompt, nên gói miễn phí hoặc gói tháng giá rẻ là đủ dùng.": "The Agent only creates content and writes prompts, so a free tier or a cheap monthly plan is enough.",
+  "Muse Spark / Wonder của Meta — gợi ý ý tưởng, viết kịch bản và prompt": "Meta Muse Spark / Wonder — ideas, scripts and prompts",
+  "Lấy key tại dev.meta.ai — key chỉ lưu trên máy này": "Get a key at dev.meta.ai — the key stays on this machine"
 }

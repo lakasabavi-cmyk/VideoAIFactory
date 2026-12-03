@@ -77,6 +77,25 @@ function registerIpc() {
   ipcMain.handle('agent:test', async (_e, cfg: VideoAppSettings['agent']) => {
     if (cfg.providerId === 'stub') return { ok: true, message: 'Agent mẫu sẵn sàng (không cần key).' }
     if (!cfg.apiKey.trim()) return { ok: false, message: 'Chưa nhập API key.' }
+    if (cfg.providerId === 'meta') {
+      try {
+        const base = (cfg.apiUrl || 'https://api.meta.ai/v1').replace(/\/$/, '')
+        const res = await fetch(`${base}/chat/completions`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.apiKey}` },
+          body: JSON.stringify({
+            model: cfg.model || 'muse-spark-1.3',
+            messages: [{ role: 'user', content: 'Trả lời đúng một chữ: OK' }],
+            reasoning_effort: 'minimal',
+          }),
+          signal: AbortSignal.timeout(30000),
+        })
+        if (res.ok) return { ok: true, message: `Kết nối Meta Model API OK — ${cfg.model || 'muse-spark-1.3'}` }
+        return { ok: false, message: `HTTP ${res.status}: ${(await res.text()).slice(0, 200)}` }
+      } catch (e) {
+        return { ok: false, message: e instanceof Error ? e.message : String(e) }
+      }
+    }
     const tryModel = async (model: string) => {
       const res = await fetch(`${cfg.apiUrl.replace(/\/$/, '')}/models/${model}`, {
         headers: { 'x-goog-api-key': cfg.apiKey },

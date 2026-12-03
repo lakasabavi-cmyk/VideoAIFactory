@@ -139,3 +139,6 @@ ghi GIỮ VI thì giữ tiếng Việt.
 | Câu chuyện | The story |
 | Chân dung chính diện · Picture 1 | Front portrait · Picture 1 |
 | Prompt tạo ảnh | Image prompt |
+| Agent chỉ dùng để sáng tạo nội dung và viết prompt, nên gói miễn phí hoặc gói tháng giá rẻ là đủ dùng. | The Agent only creates content and writes prompts, so a free tier or a cheap monthly plan is enough. |
+| Muse Spark / Wonder của Meta — gợi ý ý tưởng, viết kịch bản và prompt | Meta Muse Spark / Wonder — ideas, scripts and prompts |
+| Lấy key tại dev.meta.ai — key chỉ lưu trên máy này | Get a key at dev.meta.ai — the key stays on this machine |

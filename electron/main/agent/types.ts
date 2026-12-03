@@ -73,7 +73,7 @@ export interface AgentProvider {
 }
 
 export interface AgentConfig {
-  providerId: 'gemini' | 'stub'
+  providerId: 'gemini' | 'meta' | 'stub'
   apiKey: string
   model: string
   apiUrl: string

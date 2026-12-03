@@ -10,7 +10,7 @@ export interface SettingsDto {
   workflowPath: string
   imageWorkflowPath: string
   language: 'vi' | 'en'
-  agent: { providerId: 'gemini' | 'stub'; apiKey: string; model: string; apiUrl: string }
+  agent: { providerId: 'gemini' | 'meta' | 'stub'; apiKey: string; model: string; apiUrl: string }
   health: {
     maxContinuousMinutes: number
     batchRestMinMinutes: number

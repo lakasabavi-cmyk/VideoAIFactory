@@ -4,6 +4,7 @@ import { setLang, t } from '../lib/i18n'
 import { btnPrimary, inputCls, labelCls } from '../lib/ui'
 
 const MODEL_PRESETS = ['gemini-3.8-flash', 'gemini-3.5-flash-lite']
+const META_MODEL_PRESETS = ['muse-spark-1.3', 'muse-wonder-1.0']
 
 export function SettingsPage() {
   const [s, setS] = useState<SettingsDto | null>(null)
@@ -26,10 +27,14 @@ export function SettingsPage() {
     <div className="mx-auto max-w-2xl space-y-6 p-6">
       <section className="rounded-xl border border-slate-800 bg-slate-900 p-4">
         <h2 className="mb-3 text-sm font-semibold">{t('API Agent')}</h2>
+        <p className="mb-3 text-xs leading-relaxed text-slate-400">
+          {t('Agent chỉ dùng để sáng tạo nội dung và viết prompt, nên gói miễn phí hoặc gói tháng giá rẻ là đủ dùng.')}
+        </p>
         <div className="grid grid-cols-2 gap-3">
           {(
             [
               ['gemini', 'Gemini', t('Agent thật — gợi ý ý tưởng, viết kịch bản và prompt')],
+              ['meta', 'Meta Model API', t('Muse Spark / Wonder của Meta — gợi ý ý tưởng, viết kịch bản và prompt')],
               ['stub', t('Agent mẫu'), t('Dữ liệu giả để xem giao diện, không cần key')],
             ] as const
           ).map(([id, name, desc]) => (
@@ -44,7 +49,7 @@ export function SettingsPage() {
           ))}
         </div>
 
-        {s.agent.providerId === 'gemini' && (
+        {(s.agent.providerId === 'gemini' || s.agent.providerId === 'meta') && (
           <>
             <label className="mt-4 block space-y-1">
               <span className={labelCls}>{t('API key')}</span>
@@ -54,36 +59,45 @@ export function SettingsPage() {
                   className={inputCls}
                   value={s.agent.apiKey}
                   onChange={(e) => setAgent({ apiKey: e.target.value })}
-                  placeholder="AIza…"
+                  placeholder={s.agent.providerId === 'meta' ? 'Model API key…' : 'AIza…'}
                   autoComplete="off"
                 />
                 <button className="shrink-0 rounded-lg border border-slate-700 px-3 text-sm hover:bg-slate-800" onClick={() => setShowKey(!showKey)}>
                   {showKey ? t('Ẩn') : t('Hiện')}
                 </button>
               </div>
-              <span className="block text-xs text-slate-500">{t('Lấy key miễn phí tại aistudio.google.com/apikey — key chỉ lưu trên máy này')}</span>
+              <span className="block text-xs text-slate-500">
+                {s.agent.providerId === 'meta'
+                  ? t('Lấy key tại dev.meta.ai — key chỉ lưu trên máy này')
+                  : t('Lấy key miễn phí tại aistudio.google.com/apikey — key chỉ lưu trên máy này')}
+              </span>
             </label>
             <label className="mt-3 block space-y-1">
               <span className={labelCls}>{t('Model')}</span>
               <select
                 className={inputCls}
-                value={MODEL_PRESETS.includes(s.agent.model) ? s.agent.model : '__custom'}
+                value={(s.agent.providerId === 'meta' ? META_MODEL_PRESETS : MODEL_PRESETS).includes(s.agent.model) ? s.agent.model : '__custom'}
                 onChange={(e) => {
                   if (e.target.value !== '__custom') setAgent({ model: e.target.value })
                 }}
               >
-                {MODEL_PRESETS.map((m) => (
+                {(s.agent.providerId === 'meta' ? META_MODEL_PRESETS : MODEL_PRESETS).map((m) => (
                   <option key={m} value={m}>{m}</option>
                 ))}
                 <option value="__custom">{t('Model khác…')}</option>
               </select>
-              {!MODEL_PRESETS.includes(s.agent.model) && (
+              {!(s.agent.providerId === 'meta' ? META_MODEL_PRESETS : MODEL_PRESETS).includes(s.agent.model) && (
                 <input className={`mt-2 ${inputCls}`} value={s.agent.model} onChange={(e) => setAgent({ model: e.target.value })} />
               )}
             </label>
             <label className="mt-3 block space-y-1">
               <span className={labelCls}>API URL</span>
-              <input className={inputCls} value={s.agent.apiUrl} onChange={(e) => setAgent({ apiUrl: e.target.value })} />
+              <input
+                className={inputCls}
+                value={s.agent.apiUrl}
+                onChange={(e) => setAgent({ apiUrl: e.target.value })}
+                placeholder={s.agent.providerId === 'meta' ? 'https://api.meta.ai/v1' : undefined}
+              />
             </label>
           </>
         )}

@@ -93,3 +93,35 @@ test('refmod: liệt kê LoRA có sẵn từ combo loader', async () => {
   } as never
   assert.deepEqual(refmodLoaderOptions(info), ['koc_cua_toi.safetensors', 'san_pham.safetensors'])
 })
+
+test('meta: gọi Chat Completions api.meta.ai và đọc choices[0].message.content', async () => {
+  const { MetaAgent } = await import('../electron/main/agent/meta')
+  const calls: { url: string; body: string; auth: string }[] = []
+  const origFetch = globalThis.fetch
+  globalThis.fetch = (async (url: string, init: { body: string; headers: Record<string, string> }) => {
+    calls.push({ url: String(url), body: init.body, auth: init.headers.Authorization })
+    return new Response(
+      JSON.stringify({ choices: [{ message: { content: '[{"id":"idea-1","title":"T","hook":"H","summary":"S","whyTrend":"W"}]' } }] }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    )
+  }) as never
+  try {
+    const agent = new MetaAgent({
+      providerId: 'meta',
+      apiKey: 'test-key',
+      model: 'muse-spark-1.3',
+      apiUrl: 'https://api.meta.ai/v1',
+    })
+    const ideas = await agent.suggestIdeas({
+      videoKind: 'short', durationSec: 16, content: 'rượu vang', genres: ['Quảng cáo'],
+      aspectRatio: '9:16', audioMode: 'cam',
+    })
+    assert.equal(ideas.length, 1)
+    assert.equal(ideas[0].grounded, false)
+    assert.ok(calls[0].url.endsWith('/chat/completions'))
+    assert.equal(calls[0].auth, 'Bearer test-key')
+    assert.ok(calls[0].body.includes('muse-spark-1.3'))
+  } finally {
+    globalThis.fetch = origFetch
+  }
+})
