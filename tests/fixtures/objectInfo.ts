@@ -125,7 +125,24 @@ export function buildMockObjectInfo(opts: MockObjectInfoOptions = {}): Record<st
     },
     MiniMaxH3RefModsLoader: { input: { required: winputs(loaderSpecs) }, output: ['H3_REF_MODS'], output_name: ['mods'] },
     MiniMaxH3RefModApply: {
-      input: { required: winputs([['conditioning', T('CONDITIONING')], ['mods', T('H3_REF_MODS')], ...genWidgets('w_', APPLY_WIDGETS)]) },
+      input: {
+        required: winputs([
+          ['conditioning', T('CONDITIONING')],
+          ['mods', T('H3_REF_MODS')],
+          ['enabled', B],
+          ['strength', F],
+          ['graph_preset', COMBO(['constant', 'linear', 'shuffle'])],
+          ['seed', I],
+          ['control_after_generate', COMBO(['fixed', 'randomize'])],
+          ['curve', COMBO(['linear', 'constant'])],
+          ['w_6', F],
+          ['w_7', COMBO(['(none)', 'a'])],
+          ['w_8', COMBO(['shuffle', 'none'])],
+          ['w_9', F],
+          ['w_10', I],
+          ['w_11', S],
+        ]),
+      },
       output: ['CONDITIONING'], output_name: ['conditioning'],
     },
     MiniMaxH3RefModExtract: {

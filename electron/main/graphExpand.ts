@@ -146,6 +146,21 @@ function orderedSpecInputs(
   if (!spec) return []
   const ordered: [string, unknown][] = []
   const inputOrder = (spec as { input_order?: unknown }).input_order
+  // ComfyUI thật: input_order là {required: [...], optional: [...]}.
+  if (inputOrder && typeof inputOrder === 'object' && !Array.isArray(inputOrder)) {
+    const io = inputOrder as { required?: unknown; optional?: unknown }
+    const pushOrdered = (rec: Record<string, unknown> | undefined, names: unknown) => {
+      if (!rec) return
+      const list = Array.isArray(names) ? names.filter((n): n is string => typeof n === 'string' && n in rec) : []
+      for (const name of list) ordered.push([name, rec[name]])
+      for (const [name, s2] of Object.entries(rec)) {
+        if (!list.includes(name)) ordered.push([name, s2])
+      }
+    }
+    pushOrdered(spec.required as Record<string, unknown> | undefined, io.required)
+    pushOrdered(spec.optional as Record<string, unknown> | undefined, io.optional)
+    return ordered
+  }
   if (Array.isArray(inputOrder)) {
     const all: Record<string, unknown> = {
       ...(spec.required ?? {}),
@@ -211,7 +226,54 @@ function widgetValuesForNode(
       wi++
     }
   }
+  repairComboWidgets(values, ordered, widgets)
   return { values, indexToName }
+}
+
+/**
+ * Thứ tự widget trong spec đôi khi lệch một vị trí so với widgets_values
+ * của file UI (vd graph_preset nhận số 1 thay vì 'constant'). Ô combo nào
+ * nhận giá trị ngoài danh sách thì tìm giá trị đúng trong widgets_values
+ * của chính node đó và gán lại.
+ */
+function repairComboWidgets(
+  values: Map<string, unknown>,
+  ordered: [string, unknown][],
+  widgets: unknown[],
+): void {
+  const comboOptions = (spec: unknown): string[] | null => {
+    if (!Array.isArray(spec)) return null
+    if (Array.isArray(spec[0])) return spec[0] as string[]
+    if (spec[0] === 'COMBO' && spec[1] && typeof spec[1] === 'object') {
+      return ((spec[1] as { options?: string[] }).options ?? []) as string[]
+    }
+    return null
+  }
+  const usedByCombo = new Set<unknown>()
+  const combos: { name: string; options: string[] }[] = []
+  for (const [name, spec] of ordered) {
+    const options = comboOptions(spec)
+    if (!options) continue
+    // Combo file (ảnh/model/audio): giá trị hợp lệ là file vừa upload, có thể
+    // chưa nằm trong danh sách lúc convert — không tự chữa các ô này.
+    if (options.some((o) => /\.(png|jpe?g|webp|gif|safetensors|ckpt|pt|bin|mp4|mov|wav|mp3|flac)$/i.test(o))) continue
+    combos.push({ name, options })
+    const v = values.get(name)
+    if (typeof v === 'string' && options.includes(v)) usedByCombo.add(v)
+  }
+  for (const { name, options } of combos) {
+    const v = values.get(name)
+    if (typeof v === 'string' && options.includes(v)) continue
+    const candidate = widgets.find(
+      (w) => typeof w === 'string' && options.includes(w) && !usedByCombo.has(w),
+    )
+    if (candidate !== undefined) {
+      values.set(name, candidate)
+      usedByCombo.add(candidate)
+    } else if (options.length > 0) {
+      values.set(name, options[0])
+    }
+  }
 }
 
 /** Tên input widget thứ `index` của một class type theo /object_info (dự phòng khi node bị bypass ở lượt convert đầu). */

@@ -76,6 +76,33 @@ test('refmod: resolveRefmodFile lấy tên file thật khi Save thêm hậu tố
   assert.equal(resolveRefmodFile(['lakasanguyen', 'prj-x_subject1'], 'prj-x_subject1.safetensors', []), 'prj-x_subject1')
 })
 
+test('converter: lệch thứ tự widget thì combo tự chữa (graph_preset)', async () => {
+  const graph = await loadWorkflow('10eros_audio_refmod_goc_facefix_v2.json')
+  const info = buildMockObjectInfo() as Record<string, { input: { required: Record<string, unknown> } }>
+  // Spec thật lệch một vị trí: chèn thêm widget số trước graph_preset.
+  const apply = info['MiniMaxH3RefModApply'].input.required
+  const entries = Object.entries(apply)
+  const idx = entries.findIndex(([n]) => n === 'graph_preset')
+  if (idx >= 0) {
+    entries.splice(idx, 0, ['extra_shift', ['FLOAT', {}]])
+    info['MiniMaxH3RefModApply'].input.required = Object.fromEntries(entries)
+  }
+  const prepared = prepareVideoGraph(graph, info as never, {
+    promptH3: '<Subject 1> test',
+    framesUsed: 48,
+    firstFrameName: 'prj_S1_first.png',
+    lastFrameName: 'prj_S1_last.png',
+    refmodFile: 'prj_subject1.safetensors',
+    seed: 1,
+    aspectRatio: '9:16',
+    filenamePrefix: 'S1_take1',
+    stage2Upscale: true,
+  })
+  const applyNode = prepared.conversion.api['140:179']
+  assert.ok(applyNode, 'có node Apply 140:179')
+  assert.equal(typeof applyNode.inputs.graph_preset, 'string', 'graph_preset là chữ, không phải số')
+})
+
 test('converter: workflow video mở subgraph, bypass pass-through, gán đúng slot', async () => {
   const graph = await loadWorkflow('10eros_audio_refmod_goc_facefix_v3.json')
   const info = buildMockObjectInfo({ refmodFiles: ['prj_subject1.safetensors'] })
