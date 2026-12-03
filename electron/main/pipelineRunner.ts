@@ -62,7 +62,7 @@ import {
 } from './ffmpeg'
 import { log } from './logger'
 import { projectDir, saveProject } from './projectStore'
-import { buildRefmodFromTemplate, buildRefmodGraph, refmodInLoaderCombo } from './refmod'
+import { buildRefmodFromTemplate, buildRefmodGraph, refmodComboOptions, refmodInLoaderCombo, resolveRefmodFile } from './refmod'
 import type { VideoAppSettings } from './settings'
 import {
   DATASHEET_ANGLES,
@@ -802,13 +802,31 @@ export class PipelineRunner {
     } else {
       built = buildRefmodGraph(objectInfo, names, name)
     }
-    await this.runGpuJobWithHealthRetry(state, built.api)
+    const run = await this.runGpuJobWithHealthRetry(state, built.api)
     const fresh = await this.getObjectInfoCached(true)
     const warnings = [...built.warnings]
-    if (!refmodInLoaderCombo(fresh, built.expectedFile)) {
-      warnings.push(`Chưa thấy ${built.expectedFile} trong danh sách RefMod của ComfyUI sau khi trích — vẫn gán vào workflow, ComfyUI sẽ báo lỗi rõ nếu file chưa vào models/refmods`)
+    const options = refmodComboOptions(fresh)
+    const historyFiles: string[] = []
+    for (const out of Object.values(run.entry.outputs ?? {})) {
+      for (const v of Object.values(out as Record<string, unknown>)) {
+        if (Array.isArray(v)) {
+          for (const item of v) {
+            const fn = (item as { filename?: string })?.filename
+            if (fn) historyFiles.push(fn)
+          }
+        }
+      }
     }
-    return { file: built.expectedFile, warnings }
+    const resolved = resolveRefmodFile(options, built.expectedFile, historyFiles)
+    if (!resolved) {
+      throw new Error(
+        `Trích RefMod xong nhưng ComfyUI không thấy file nào cho project này trong models/refmods (chờ ${built.expectedFile}). Danh sách server đang thấy: ${options.length ? options.join(', ') : '(trống)'}. Kiểm tra node MiniMaxH3RefModSave có lưu vào models/refmods không.`,
+      )
+    }
+    if (resolved !== built.expectedFile) {
+      warnings.push(`File RefMod thật trên server là ${resolved} (khác tên chờ ${built.expectedFile}) — app dùng tên thật này`)
+    }
+    return { file: resolved, warnings }
   }
 
   private async stageRefmod(state: ProjectState): Promise<ProjectState> {

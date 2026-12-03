@@ -248,6 +248,51 @@ export function refmodLoaderOptions(objectInfo: ObjectInfo): string[] {
 }
 
 /** Kiểm tra file RefMod đã xuất hiện trong combo của loader chưa. */
+/** Danh sách file RefMod loader đang thấy (combo mod_1/show_info). */
+export function refmodComboOptions(objectInfo: ObjectInfo): string[] {
+  const loaderType = Object.keys(objectInfo).find((t) => /refmodsloader/i.test(t))
+  if (!loaderType) return []
+  const spec = objectInfo[loaderType]?.input
+  const all = { ...(spec?.required ?? {}), ...(spec?.optional ?? {}) } as Record<string, unknown>
+  const out = new Set<string>()
+  for (const s of Object.values(all)) {
+    if (!Array.isArray(s)) continue
+    const options = Array.isArray(s[0])
+      ? (s[0] as string[])
+      : s[0] === 'COMBO' && s[1] && typeof s[1] === 'object'
+        ? ((s[1] as { options?: string[] }).options ?? [])
+        : []
+    for (const o of options) if (/\.safetensors$/i.test(o)) out.add(o)
+  }
+  return [...out]
+}
+
+/**
+ * Tên file RefMod thật sau khi trích: node Save có thể thêm hậu tố hoặc
+ * lưu theo tên khác. Ưu tiên khớp tuyệt đối, rồi tiền tố tên project,
+ * rồi file .safetensors trong output của job.
+ */
+export function resolveRefmodFile(
+  options: string[],
+  expectedFile: string,
+  historyFiles: string[],
+): string | null {
+  if (options.includes(expectedFile)) return expectedFile
+  const stem = expectedFile.replace(/\.safetensors$/i, '')
+  const byPrefix = options.find((o) => o.replace(/\.safetensors$/i, '').startsWith(stem))
+  if (byPrefix) return byPrefix
+  const fromHistory = historyFiles.find((f) => /\.safetensors$/i.test(f))
+  if (fromHistory) {
+    const base = fromHistory.split(/[\\/]/).pop()!
+    if (options.includes(base)) return base
+    const hit = options.find((o) => o.endsWith(base) || base.endsWith(o))
+    if (hit) return hit
+    return base
+  }
+  const projectPart = stem.split('_')[0]
+  return options.find((o) => o.includes(projectPart)) ?? null
+}
+
 export function refmodInLoaderCombo(objectInfo: ObjectInfo, file: string): boolean {
   const loaderType = Object.keys(objectInfo).find((t) => /refmodsloader/i.test(t))
   if (!loaderType) return false

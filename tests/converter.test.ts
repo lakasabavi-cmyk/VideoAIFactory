@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { buildMockObjectInfo } from './fixtures/objectInfo'
 import { prepareVideoGraph, prepareImageGraph } from '../electron/main/workflows'
-import { buildRefmodFromTemplate, buildRefmodGraph } from '../electron/main/refmod'
+import { buildRefmodFromTemplate, buildRefmodGraph, resolveRefmodFile } from '../electron/main/refmod'
 import type { RawGraph } from '../electron/main/graphExpand'
 
 const appDir = join(import.meta.dirname, '..')
@@ -63,6 +63,15 @@ test('refmod: spec không có cổng nào thì dùng tên image_1..image_N', () 
   const built = buildRefmodFromTemplate(template, info as never, files, 'prj-x_subject1')
   const extract = Object.values(built.api).find((n) => /extract/i.test(n.class_type))!
   for (let i = 1; i <= 7; i++) assert.ok(extract.inputs[`image_${i}`], `image_${i} có link`)
+})
+
+test('refmod: resolveRefmodFile lấy tên file thật khi Save thêm hậu tố', () => {
+  assert.equal(resolveRefmodFile(['a.safetensors'], 'a.safetensors', []), 'a.safetensors')
+  assert.equal(
+    resolveRefmodFile(['prj-x_subject1_00001_.safetensors'], 'prj-x_subject1.safetensors', []),
+    'prj-x_subject1_00001_.safetensors',
+  )
+  assert.equal(resolveRefmodFile(['khac.safetensors'], 'prj-x_subject1.safetensors', []), null)
 })
 
 test('converter: workflow video mở subgraph, bypass pass-through, gán đúng slot', async () => {
