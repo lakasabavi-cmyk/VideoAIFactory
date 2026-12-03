@@ -1,1 +1,73 @@
-{"build":{"appId":"com.lafdev.aivideotool","directories":{"output":"release"},"files":["dist/**/*","package.json","assets/**/*","workflows/**/*"],"nsis":{"allowToChangeInstallationDirectory":true,"createDesktopShortcut":true,"createStartMenuShortcut":true,"oneClick":false,"shortcutName":"LAFDEV AI VIDEO TOOL"},"productName":"LAFDEV AI VIDEO TOOL","win":{"icon":"assets/icon.ico","target":"nsis"}},"dependencies":{"lucide-react":"^0.303.0","react":"^18.2.0","react-dom":"^18.2.0"},"description":"LAFDEV AI VIDEO TOOL — app tự động tạo video H3: thông số → ý tưởng → kịch bản → shot plan → render 10Eros → ghép.","devDependencies":{"@types/node":"^20.10.6","@types/react":"^18.2.46","@types/react-dom":"^18.2.18","@vitejs/plugin-react":"^4.2.1","autoprefixer":"^10.4.16","concurrently":"^8.2.2","electron":"^27.0.0","electron-builder":"^24.6.4","esbuild":"^0.19.11","postcss":"^8.4.32","tailwindcss":"^3.4.1","tsx":"^4.7.0","typescript":"^5.3.3","vite":"^5.0.10","wait-on":"^7.1.0"},"engines":{"node":">=18.0.0"},"homepage":"./","main":"dist/electron/main.cjs","name":"video-ai-factory","scripts":{"build":"npm run build:app && npm run build:electron && npm run build:preload","build:app":"vite build","build:electron":"esbuild electron/main/main.ts --bundle --platform=node --target=node18 --format=cjs --external:electron --outfile=dist/electron/main.cjs","build:preload":"esbuild electron/preload/index.ts --bundle --platform=node --target=node18 --format=cjs --external:electron --outfile=dist/preload/index.cjs","check:i18n":"python3 scripts/check-i18n.py","dev":"concurrently \"npm run vite\" \"npm run electron\"","dist":"npm run build && electron-builder --win","e2e:stub":"tsx scripts/run-stub-e2e.ts","electron":"npm run build:electron && npm run build:preload && wait-on http://localhost:5173 && electron .","i18n:gen":"python3 scripts/md-to-i18n.py","preview":"vite preview","test":"tsx --test tests/*.test.ts","type-check":"tsc --noEmit","vite":"vite"},"version":"0.1.0"}
+{
+  "build": {
+    "appId": "com.lafdev.aivideotool",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "package.json",
+      "assets/**/*",
+      "workflows/**/*"
+    ],
+    "nsis": {
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "oneClick": false,
+      "shortcutName": "LAFDEV AI VIDEO TOOL"
+    },
+    "productName": "LAFDEV AI VIDEO TOOL",
+    "win": {
+      "icon": "assets/icon.ico",
+      "target": "nsis"
+    }
+  },
+  "dependencies": {
+    "lucide-react": "^0.303.0",
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0"
+  },
+  "description": "LAFDEV AI VIDEO TOOL — app tự động tạo video H3: thông số → ý tưởng → kịch bản → shot plan → render 10Eros → ghép.",
+  "devDependencies": {
+    "@types/node": "^20.10.6",
+    "@types/react": "^18.2.46",
+    "@types/react-dom": "^18.2.18",
+    "@vitejs/plugin-react": "^4.2.1",
+    "autoprefixer": "^10.4.16",
+    "concurrently": "^8.2.2",
+    "electron": "^27.0.0",
+    "electron-builder": "^24.6.4",
+    "esbuild": "^0.19.11",
+    "postcss": "^8.4.32",
+    "tailwindcss": "^3.4.1",
+    "tsx": "^4.7.0",
+    "typescript": "^5.3.3",
+    "vite": "^5.0.10",
+    "wait-on": "^7.1.0"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "homepage": "./",
+  "main": "dist/electron/main.cjs",
+  "name": "video-ai-factory",
+  "scripts": {
+    "build": "npm run build:app && npm run build:electron && npm run build:preload",
+    "build:app": "vite build",
+    "build:electron": "esbuild electron/main/main.ts --bundle --platform=node --target=node18 --format=cjs --external:electron --outfile=dist/electron/main.cjs",
+    "build:preload": "esbuild electron/preload/index.ts --bundle --platform=node --target=node18 --format=cjs --external:electron --outfile=dist/preload/index.cjs",
+    "check:i18n": "python3 scripts/check-i18n.py",
+    "dev": "concurrently \"npm run vite\" \"npm run electron\"",
+    "dist": "npm run build && electron-builder --win",
+    "e2e:stub": "tsx scripts/run-stub-e2e.ts",
+    "electron": "npm run build:electron && npm run build:preload && wait-on http://localhost:5173 && electron .",
+    "i18n:gen": "python3 scripts/md-to-i18n.py",
+    "preview": "vite preview",
+    "test": "tsx --test tests/*.test.ts",
+    "type-check": "tsc --noEmit",
+    "vite": "vite"
+  },
+  "version": "0.1.1",
+  "type": "module"
+}
