@@ -206,25 +206,77 @@ function widgetValuesForNode(
     return { values, indexToName }
   }
 
-  let wi = 0
-  for (const [name, typeSpec] of ordered) {
-    if (!isWidgetSpec(typeSpec)) continue
-    if (wi >= widgets.length) break
-    const linked = graphInputs.get(name)?.link != null
-    // null = widget chưa đặt trong file UI → để trống cho server dùng mặc định
-    if (!linked && widgets[wi] !== null && widgets[wi] !== undefined) {
-      indexToName[wi] = name
-      values.set(name, widgets[wi])
+  // Gán theo kiểu dữ liệu thay vì thứ tự thuần: danh mục spec đôi khi ít/
+  // nhiều hơn một ô so với widgets_values của file UI, gán theo thứ tự sẽ
+  // trượt mọi giá trị sau điểm lệch. Căn chỉnh (alignment) tối ưu điểm khớp
+  // kiểu: ô số nhận số, ô chọn nhận giá trị trong danh sách, giá trị thừa
+  // bỏ qua, ô không khớp để trống cho server dùng mặc định.
+  const specWidgets = ordered
+    .filter(([, s]) => isWidgetSpec(s))
+    .map(([name, s]) => ({ name, kind: widgetKind(s), options: comboOptionsOf(s) }))
+  const compat = (w: { kind: string; options: string[] | null }, v: unknown): number => {
+    if (v === null || v === undefined) return 1
+    switch (w.kind) {
+      case 'BOOLEAN':
+        return typeof v === 'boolean' ? 3 : -1
+      case 'INT':
+        return typeof v === 'number' ? (Number.isInteger(v) ? 3 : 1) : -1
+      case 'FLOAT':
+        return typeof v === 'number' ? 3 : -1
+      case 'STRING':
+        return typeof v === 'string' ? 2 : -1
+      case 'COMBO': {
+        if (typeof v !== 'string') return -1
+        if ((w.options ?? []).includes(v)) return 3
+        // Combo file: file vừa upload chưa có trong danh sách vẫn hợp lệ.
+        const fileLike = (w.options ?? []).some((o) =>
+          /\.(png|jpe?g|webp|gif|safetensors|ckpt|pt|bin|mp4|mov|wav|mp3|flac)$/i.test(o),
+        )
+        return fileLike ? 1 : -1
+      }
+      default:
+        return 0
     }
-    wi++
-    if (
-      (name === 'seed' || name === 'noise_seed') &&
-      !ordered.some(([n]) => n === 'control_after_generate') &&
-      wi < widgets.length &&
-      typeof widgets[wi] === 'string'
-    ) {
-      wi++
+  }
+  const S = specWidgets.length
+  const V = widgets.length
+  const dp: number[][] = Array.from({ length: S + 1 }, () => new Array(V + 1).fill(-Infinity))
+  dp[S][V] = 0
+  for (let i = S; i >= 0; i--) {
+    for (let j = V; j >= 0; j--) {
+      if (i === S && j === V) continue
+      let best = -Infinity
+      if (i < S && j < V) {
+        const c = compat(specWidgets[i], widgets[j])
+        if (c >= 0) best = Math.max(best, c + dp[i + 1][j + 1])
+      }
+      if (j < V) best = Math.max(best, -1 + dp[i][j + 1]) // bỏ qua giá trị thừa
+      if (i < S) best = Math.max(best, -2 + dp[i + 1][j]) // bỏ qua ô spec
+      dp[i][j] = best
     }
+  }
+  let i = 0
+  let j = 0
+  while (i < S || j < V) {
+    if (i < S && j < V) {
+      const c = compat(specWidgets[i], widgets[j])
+      if (c >= 0 && dp[i][j] === c + dp[i + 1][j + 1]) {
+        const name = specWidgets[i].name
+        const linked = graphInputs.get(name)?.link != null
+        if (!linked && widgets[j] !== null && widgets[j] !== undefined) {
+          indexToName[j] = name
+          values.set(name, widgets[j])
+        }
+        i++
+        j++
+        continue
+      }
+    }
+    if (j < V && dp[i][j] === -1 + dp[i][j + 1]) {
+      j++
+      continue
+    }
+    i++
   }
   repairComboWidgets(values, ordered, widgets)
   return { values, indexToName }
@@ -236,6 +288,23 @@ function widgetValuesForNode(
  * nhận giá trị ngoài danh sách thì tìm giá trị đúng trong widgets_values
  * của chính node đó và gán lại.
  */
+function widgetKind(spec: unknown): string {
+  if (Array.isArray(spec)) {
+    if (Array.isArray(spec[0])) return 'COMBO'
+    return String(spec[0])
+  }
+  return String(spec)
+}
+
+function comboOptionsOf(spec: unknown): string[] | null {
+  if (!Array.isArray(spec)) return null
+  if (Array.isArray(spec[0])) return spec[0] as string[]
+  if (spec[0] === 'COMBO' && spec[1] && typeof spec[1] === 'object') {
+    return ((spec[1] as { options?: string[] }).options ?? []) as string[]
+  }
+  return null
+}
+
 function repairComboWidgets(
   values: Map<string, unknown>,
   ordered: [string, unknown][],

@@ -82,11 +82,9 @@ test('converter: lệch thứ tự widget thì combo tự chữa (graph_preset)'
   // Spec thật lệch một vị trí: chèn thêm widget số trước graph_preset.
   const apply = info['MiniMaxH3RefModApply'].input.required
   const entries = Object.entries(apply)
-  const idx = entries.findIndex(([n]) => n === 'graph_preset')
-  if (idx >= 0) {
-    entries.splice(idx, 0, ['extra_shift', ['FLOAT', {}]])
-    info['MiniMaxH3RefModApply'].input.required = Object.fromEntries(entries)
-  }
+  // Spec thật thiếu ô curve so với file UI: mọi giá trị sau seed trượt một vị trí.
+  const kept = entries.filter(([n]) => n !== 'curve')
+  info['MiniMaxH3RefModApply'].input.required = Object.fromEntries(kept)
   const prepared = prepareVideoGraph(graph, info as never, {
     promptH3: '<Subject 1> test',
     framesUsed: 48,
@@ -100,7 +98,8 @@ test('converter: lệch thứ tự widget thì combo tự chữa (graph_preset)'
   })
   const applyNode = prepared.conversion.api['140:179']
   assert.ok(applyNode, 'có node Apply 140:179')
-  assert.equal(typeof applyNode.inputs.graph_preset, 'string', 'graph_preset là chữ, không phải số')
+  assert.equal(applyNode.inputs.graph_preset, 'constant', 'graph_preset đúng giá trị')
+  assert.equal(typeof applyNode.inputs.curve_value, 'number', 'curve_value là số, không phải chữ linear')
 })
 
 test('converter: workflow video mở subgraph, bypass pass-through, gán đúng slot', async () => {

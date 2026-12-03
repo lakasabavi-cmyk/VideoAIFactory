@@ -135,7 +135,7 @@ export function buildMockObjectInfo(opts: MockObjectInfoOptions = {}): Record<st
           ['seed', I],
           ['control_after_generate', COMBO(['fixed', 'randomize'])],
           ['curve', COMBO(['linear', 'constant'])],
-          ['w_6', F],
+          ['curve_value', F],
           ['w_7', COMBO(['(none)', 'a'])],
           ['w_8', COMBO(['shuffle', 'none'])],
           ['w_9', F],
