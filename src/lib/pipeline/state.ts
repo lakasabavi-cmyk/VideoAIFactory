@@ -107,9 +107,12 @@ export const PIPELINE_STAGES = [
   'idea',
   'script',
   'shots',
+  'front',
   'datasheet',
   'refmod',
+  'keyframes',
   'render',
+  'dedupe',
   'stitch',
 ] as const
 
@@ -124,12 +127,18 @@ export function currentPipelineStage(state: ProjectState): PipelineStage {
     case 'shots':
     case 'prompts':
       return 'shots'
+    case 'front':
+      return 'front'
     case 'datasheet':
       return 'datasheet'
     case 'refmod':
       return 'refmod'
+    case 'keyframes':
+      return 'keyframes'
     case 'render':
       return 'render'
+    case 'dedupe':
+      return 'dedupe'
     case 'stitch':
     case 'done':
       return 'stitch'
@@ -146,7 +155,7 @@ export function stageStatus(state: ProjectState, stage: PipelineStage): 'done' |
 }
 
 /** Mỗi step pipeline là một task riêng ở cột trái. */
-export const STEP_TASKS = ['step1', 'step2', 'step3', 'step4', 'step5', 'step6', 'final'] as const
+export const STEP_TASKS = ['step1', 'step2', 'step3', 'step4', 'step5', 'step6', 'step7', 'step8', 'step9', 'step10'] as const
 export type StepTaskId = (typeof STEP_TASKS)[number]
 
 export function stepTaskStatus(state: ProjectState, step: StepTaskId): 'done' | 'current' | 'pending' {
@@ -161,14 +170,21 @@ export function stepTaskStatus(state: ProjectState, step: StepTaskId): 'done' | 
     return 'pending'
   }
   const stage = currentPipelineStage(state)
+  // Không có người/sinh vật: Step 4, 5, 6 bị bỏ qua, không xuất hiện.
+  if (state.needsCharacter && !state.needsCharacter.value && (step === 'step4' || step === 'step5' || step === 'step6')) {
+    return 'pending'
+  }
   const map: Record<PipelineStage, StepTaskId> = {
     idea: 'step1',
     script: 'step2',
     shots: 'step3',
-    datasheet: 'step4',
-    refmod: 'step5',
-    render: 'step6',
-    stitch: 'final',
+    front: 'step4',
+    datasheet: 'step5',
+    refmod: 'step6',
+    keyframes: 'step7',
+    render: 'step8',
+    dedupe: 'step9',
+    stitch: 'step10',
   }
   const current = map[stage]
   const ci = STEP_TASKS.indexOf(current)
@@ -183,7 +199,7 @@ export function currentStepTask(state: ProjectState): StepTaskId {
   for (const step of STEP_TASKS) {
     if (stepTaskStatus(state, step) === 'current') return step
   }
-  return state.stage === 'done' ? 'final' : 'step1'
+  return state.stage === 'done' ? 'step10' : 'step1'
 }
 
 /** Tiến độ theo bước pipeline: render chiếm phần lớn thời gian thật. */
@@ -194,14 +210,17 @@ export function progressPercent(state: ProjectState): number {
     idea: 2,
     script: 8,
     shots: 16,
+    front: 22,
     datasheet: 28,
-    refmod: 42,
+    refmod: 38,
+    keyframes: 44,
     render: 50,
-    stitch: 94,
+    dedupe: 92,
+    stitch: 96,
   }
   if (stage === 'datasheet') {
     const have = state.datasheet?.length ?? 0
-    return Math.round(16 + (Math.min(have, 6) / 6) * 14)
+    return Math.round(22 + (Math.min(have, 7) / 7) * 12)
   }
   if (stage === 'render') {
     const total = state.batches.reduce((a, b) => a + b.shotIds.length, 0)

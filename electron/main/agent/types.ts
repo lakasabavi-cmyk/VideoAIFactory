@@ -78,6 +78,8 @@ export interface AgentConfig {
   prompts?: Partial<import('../../../src/lib/pipeline/agentPrompts').AgentPrompts>
   /** Prompt dataset theo góc (người dùng sửa trong Cài đặt). */
   datasetPrompts?: Partial<Record<string, string>>
+  /** Bypass kiểm tra QC ảnh datasheet (không upload ảnh chấm điểm); mặc định bật khi Agent miễn phí. */
+  datasheetCheckBypass?: boolean
   apiKey: string
   model: string
   apiUrl: string

@@ -208,10 +208,16 @@ function registerIpc() {
     }
   )
 
-  ipcMain.handle('project:approve-stage', async (_e, projectId: string) => {
+  ipcMain.handle('project:approve-stage', async (_e, projectId: string, step?: string) => {
     const st = loadProject(projectId)
     if (!st) return null
-    void getRunner().approveStage(st)
+    void getRunner().approveStage(st, step)
+    return st
+  })
+  ipcMain.handle('project:regenerate-datasheet-angle', async (_e, projectId: string, angle: string) => {
+    const st = loadProject(projectId)
+    if (!st) return null
+    void getRunner().regenerateDatasheetAngle(st, angle)
     return st
   })
   ipcMain.handle('project:redo-stage', async (_e, projectId: string, step: string) => {

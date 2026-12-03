@@ -29,8 +29,10 @@ const api = {
     step1?: { startedAt: string; finishedAt: string; tool?: string }
   ): Promise<ProjectState> =>
     ipcRenderer.invoke('project:approve-run', params, ideaText, source, grounded, mode, ideas, chosenIdeaIndex, step1),
-  approveStage: (projectId: string): Promise<ProjectState | null> =>
-    ipcRenderer.invoke('project:approve-stage', projectId),
+  approveStage: (projectId: string, step?: string): Promise<ProjectState | null> =>
+    ipcRenderer.invoke('project:approve-stage', projectId, step),
+  regenerateDatasheetAngle: (projectId: string, angle: string): Promise<ProjectState | null> =>
+    ipcRenderer.invoke('project:regenerate-datasheet-angle', projectId, angle),
   redoStage: (projectId: string, step: string): Promise<ProjectState | null> =>
     ipcRenderer.invoke('project:redo-stage', projectId, step),
   setMode: (projectId: string, mode: 'manual' | 'auto'): Promise<ProjectState | null> =>

@@ -10,7 +10,7 @@ export interface SettingsDto {
   workflowPath: string
   imageWorkflowPath: string
   language: 'vi' | 'en'
-  agent: { providerId: 'gemini' | 'meta' | 'stub'; apiKey: string; model: string; apiUrl: string; prompts?: Partial<import('./pipeline/agentPrompts').AgentPrompts>; datasetPrompts?: Partial<Record<string, string>> }
+  agent: { providerId: 'gemini' | 'meta' | 'stub'; apiKey: string; model: string; apiUrl: string; prompts?: Partial<import('./pipeline/agentPrompts').AgentPrompts>; datasetPrompts?: Partial<Record<string, string>>; datasheetCheckBypass?: boolean }
   health: {
     maxContinuousMinutes: number
     batchRestMinMinutes: number
@@ -34,7 +34,8 @@ export interface VideoApi {
   uploadReference(name: string, base64: string, role: ReferenceImage['role']): Promise<ReferenceImage>
   listRefmods(): Promise<string[]>
   approveAndRun(params: ProjectParams, ideaText: string, source: 'agent' | 'user', grounded?: boolean, mode?: 'manual' | 'auto', ideas?: IdeaSuggestion[], chosenIdeaIndex?: number, step1?: { startedAt: string; finishedAt: string; tool?: string }): Promise<ProjectState>
-  approveStage(projectId: string): Promise<ProjectState | null>
+  approveStage(projectId: string, step?: string): Promise<ProjectState | null>
+  regenerateDatasheetAngle(projectId: string, angle: string): Promise<ProjectState | null>
   redoStage(projectId: string, step: string): Promise<ProjectState | null>
   setMode(projectId: string, mode: 'manual' | 'auto'): Promise<ProjectState | null>
   listProjects(): Promise<ProjectState[]>

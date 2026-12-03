@@ -130,20 +130,21 @@ test('e2e: project Short 16s câm chạy đầu-cuối đến master đúng 384 
     assert.equal(probe.frames, 384, 'master đúng 16s*24 frame')
     assert.equal(probe.hasAudio, false, 'bản câm không có audio')
 
-    // datasheet 6 ảnh + refmod
-    assert.equal(final.datasheet?.length, 6)
+    // datasheet 7 ảnh + refmod
+    assert.equal(final.datasheet?.length, 7)
+    assert.ok(final.datasheetCheck?.every((c) => c.ok), 'kiểm tra datasheet đủ bộ đạt')
     for (const d of final.datasheet!) {
       assert.ok(existsSync(join(projectDir('prj-silent'), d.file)), `datasheet ${d.angle} tồn tại`)
     }
     assert.equal(final.refmod?.file, 'prj-silent_subject1.safetensors')
     assert.ok(h.mock.refmods.includes('prj-silent_subject1.safetensors'))
 
-    // graph Extract nối 6 ảnh
+    // graph Extract nối 7 ảnh
     const extractSub = h.mock.submissions.find((s) => s.kind === 'refmod')
     assert.ok(extractSub, 'đã submit graph Extract')
     const extractNode = Object.values(extractSub.api).find((n) => /extract/i.test(n.class_type))
     assert.equal(extractNode?.inputs.name, 'prj-silent_subject1')
-    for (let i = 1; i <= 6; i++) assert.ok(extractNode?.inputs[`image_${i}`], `image_${i} có link`)
+    for (let i = 1; i <= 7; i++) assert.ok(extractNode?.inputs[`image_${i}`], `image_${i} có link`)
 
     // shot S1 (FL2VA_LOCK): prompt, last frame, refmod, seed, độ dài
     const s1 = videoSubsFor(h.mock, 'S1_take1_facefixed')[0]
@@ -306,10 +307,34 @@ test('e2e manual: dừng chờ duyệt sau từng step, duyệt đạt mới ch�
 
     const w3 = await h.runner.approveStage(w2b)
     assert.equal(w3.gateStep, 'step4')
-    assert.ok((w3.datasheet?.length ?? 0) > 0, 'step4 có dataset')
+    assert.equal(w3.datasheet?.length ?? 0, 1, 'step4 chỉ có chân dung chính diện')
+    assert.equal(w3.datasheet?.[0]?.angle, 'front', 'step4 là ảnh front')
 
-    const auto = await h.runner.setMode(w3, 'auto')
+    const w4 = await h.runner.approveStage(w3)
+    assert.equal(w4.gateStep, 'step5')
+    assert.equal(w4.datasheet?.length ?? 0, 7, 'step5 đủ bộ datasheet 7 ảnh')
+    assert.ok(w4.stepTimings?.['step5.1']?.finishedAt, 'task con 5.1 có thời gian')
+    assert.ok(w4.stepTimings?.['step5.6']?.finishedAt, 'task con 5.6 có thời gian')
+
+    const w5 = await h.runner.approveStage(w4)
+    assert.equal(w5.gateStep, 'step6')
+    assert.ok(w5.refmod?.file, 'step6 có file lora refmod')
+
+    const w6 = await h.runner.approveStage(w5)
+    assert.equal(w6.gateStep, 'step7')
+    assert.ok(Object.keys(w6.keyframes ?? {}).length > 0, 'step7 có first frame')
+
+    const w7 = await h.runner.approveStage(w6)
+    assert.equal(w7.gateStep, 'step8')
+    assert.ok(Object.values(w7.shotStates).every((x) => x.selectedTakeId), 'step8 mọi shot có take')
+
+    const w8 = await h.runner.approveStage(w7)
+    assert.equal(w8.gateStep, 'step9')
+    assert.ok(w8.dedupePlan, 'step9 có kế hoạch cắt frame trùng')
+
+    const auto = await h.runner.approveStage(w8)
     assert.equal(auto.runStatus, 'done', `warnings: ${auto.warnings.join(' | ')}`)
+    assert.equal(auto.stepTimings?.step10?.percent, 100, 'step10 timing 100%')
     assert.ok(auto.masterFile, 'chuyển auto chạy thẳng đến master')
   } finally {
     await h.cleanup()

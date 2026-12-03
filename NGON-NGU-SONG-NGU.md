@@ -217,3 +217,46 @@ ghi GIỮ VI thì giữ tiếng Việt.
 | Step 6. Render shot | Step 6. Render shots |
 | Final. Ghép video | Final. Assemble video |
 | Done | Done |
+| Step 4. Tạo chân dung nhân vật | Step 4. Create character portrait |
+| Step 5. Tạo ảnh datasheet | Step 5. Create datasheet images |
+| Step 6. Tạo lora nhân vật | Step 6. Create character LoRA |
+| Step 7. Tạo ảnh first frame | Step 7. Create first frames |
+| Step 8. Batch video | Step 8. Video batch |
+| Step 9. Kiểm tra và cắt frame trùng | Step 9. Check and trim duplicate frames |
+| Step 10. Nối video | Step 10. Assemble video |
+| 5.1 Tạo ảnh quay trái | 5.1 Left turn image |
+| 5.2 Tạo ảnh quay phải | 5.2 Right turn image |
+| 5.3 Tạo ảnh full body | 5.3 Full body image |
+| 5.4 Biểu cảm khóc | 5.4 Crying expression |
+| 5.5 Tạo ảnh đầu hơi cúi | 5.5 Head slightly down |
+| 5.6 Tạo ảnh đầu hơi ngửa | 5.6 Head slightly up |
+| Tạo ảnh datasheet | Create datasheet images |
+| Chạy lại chân dung | Redo portrait |
+| Tạo lora refmod | Create RefMod LoRA |
+| Chạy lại datasheet | Redo datasheet |
+| File lora | LoRA file |
+| Tạo first frame | Create first frames |
+| Chạy lại lora | Redo LoRA |
+| Tạo video | Create video |
+| Chạy lại first frame | Redo first frames |
+| Kiểm tra và cắt frame trùng | Check and trim duplicate frames |
+| Chạy lại render | Redo render |
+| bỏ | drop |
+| frame đầu | head frames |
+| lấy | take |
+| Nối video | Assemble video |
+| Chạy lại kiểm tra | Redo check |
+| Picture 1 đã có | Picture 1 ready |
+| 5.7 Kiểm tra bộ datasheet | 5.7 Check datasheet set |
+| Kiểm tra: đạt | Check: pass |
+| Kiểm tra: chưa đạt | Check: fail |
+| Tạo lại ảnh này | Regenerate this image |
+| Bộ datasheet chưa đủ điều kiện qua Step 6: còn ảnh chưa đạt kiểm tra, tạo lại các ảnh đó trước. | Datasheet set is not ready for Step 6: some images failed the check, regenerate them first. |
+| Thiếu ảnh | Missing image |
+| Góc chụp/chất lượng chưa đạt QC | Angle/quality below QC |
+| Chưa chấm được (Agent lỗi) | Could not score (Agent error) |
+| Kiểm tra ảnh datasheet | Datasheet image check |
+| Bypass kiểm tra QC ảnh datasheet | Bypass datasheet QC check |
+| Bật: app không upload ảnh lên Agent để chấm điểm (hợp với Agent miễn phí), chỉ kiểm tra đủ 7 ảnh rồi qua Step 6. Tắt: chấm từng góc chụp, ảnh chưa đạt hiện nút tạo lại. | On: the app does not upload images to the Agent for scoring (fits free Agents), it only verifies all 7 images before Step 6. Off: each angle is scored, failed images get a regenerate button. |
+| Kiểm tra: bỏ qua (bypass) | Check: skipped (bypass) |
+| Bỏ qua kiểm tra QC (bypass) | QC check skipped (bypass) |

@@ -57,7 +57,7 @@ export function buildMockObjectInfo(opts: MockObjectInfoOptions = {}): Record<st
 
   const extractOptional: Spec = opts.extractSingleImage
     ? { image: T('IMAGE') }
-    : { image_1: T('IMAGE'), image_2: T('IMAGE'), image_3: T('IMAGE'), image_4: T('IMAGE'), image_5: T('IMAGE'), image_6: T('IMAGE') }
+    : { image_1: T('IMAGE'), image_2: T('IMAGE'), image_3: T('IMAGE'), image_4: T('IMAGE'), image_5: T('IMAGE'), image_6: T('IMAGE'), image_7: T('IMAGE'), image_8: T('IMAGE') }
 
   return {
     // ---- loaders / primitive ----

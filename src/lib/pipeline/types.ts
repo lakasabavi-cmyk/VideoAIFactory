@@ -143,9 +143,12 @@ export type StageId =
   | 'script'
   | 'shots'
   | 'prompts'
+  | 'front'
   | 'datasheet'
   | 'refmod'
+  | 'keyframes'
   | 'render'
+  | 'dedupe'
   | 'stitch'
   | 'done'
 
@@ -203,12 +206,14 @@ export interface CharacterBrief {
 }
 
 export interface DatasheetImage {
-  angle: 'front' | 'three_quarter_right' | 'three_quarter_left' | 'profile' | 'back' | 'full_body'
+  angle: 'front' | 'three_quarter_left' | 'three_quarter_right' | 'full_body' | 'crying' | 'head_down' | 'head_up'
   /** Đường dẫn tương đối trong thư mục project. */
   file: string
   score: number
   attempts: number
   seed: number
+  /** QC góc chụp: true = đạt, false = chưa đạt, undefined = chưa chấm được. */
+  qcPass?: boolean
 }
 
 export interface QcReport {
@@ -272,6 +277,13 @@ export interface ProjectState {
   chosenIdeaIndex?: number
   // Thời gian + % + tool của từng step ở cột trái.
   stepTimings?: Record<string, StepTiming>
+  // Kế hoạch cắt frame trùng của Step 9, Step 10 nối theo kế hoạch này.
+  /** Kết quả kiểm tra bộ datasheet cuối Step 5: đủ 7 ảnh đạt mới qua Step 6. */
+  datasheetCheck?: { angle: string; ok: boolean; score: number; reason?: string }[]
+  dedupePlan?: {
+    segments: { shotId: string; startFrame: number; frameCount: number; hasAudio: boolean; black?: boolean }[]
+    joins: { fromShot: string; toShot: string; overlapDropped: number; similarity?: number }[]
+  }
   characterBrief?: CharacterBrief
   /** Step 3/4: kịch bản có người/sinh vật cần giữ nhất quán hay không. */
   needsCharacter?: { value: boolean; reason: string }

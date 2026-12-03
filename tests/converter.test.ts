@@ -150,15 +150,15 @@ test('converter: workflow ảnh không reference → không slot Picture nào', 
   assert.ok(Object.values(prep.conversion.api).some((n) => n.class_type === 'SaveImage'))
 })
 
-test('refmod: graph Extract nối 6 ảnh datasheet vào image_1..6', () => {
+test('refmod: graph Extract nối 7 ảnh datasheet vào image_1..7', () => {
   const info = buildMockObjectInfo()
-  const files = ['a.png', 'b.png', 'c.png', 'd.png', 'e.png', 'f.png']
+  const files = ['a.png', 'b.png', 'c.png', 'd.png', 'e.png', 'f.png', 'g.png']
   const built = buildRefmodGraph(info, files, 'prj_subject1')
   assert.equal(built.expectedFile, 'prj_subject1.safetensors')
   const extract = Object.values(built.api).find((n) => n.class_type === 'MiniMaxH3RefModExtract')
   assert.ok(extract)
   assert.equal(extract.inputs.name, 'prj_subject1')
-  for (let i = 1; i <= 6; i++) {
+  for (let i = 1; i <= 7; i++) {
     const link = extract.inputs[`image_${i}`] as [string, number]
     assert.ok(Array.isArray(link), `image_${i} có link`)
     assert.equal(built.api[link[0]].class_type, 'LoadImage')

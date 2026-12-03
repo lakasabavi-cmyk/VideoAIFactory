@@ -330,24 +330,27 @@ export function prepareImageGraph(
 // Prompt ảnh: datasheet + keyframe (genre-first, da mịn đều màu)
 // ---------------------------------------------------------------------------
 
+// Bộ datasheet 7 ảnh: chính diện (Step 4) + 6 góc Step 5 (5.1–5.6).
 export const DATASHEET_ANGLES = [
   'front',
-  'three_quarter_right',
   'three_quarter_left',
-  'profile',
-  'back',
+  'three_quarter_right',
   'full_body',
+  'crying',
+  'head_down',
+  'head_up',
 ] as const
 
 export type DatasheetAngle = (typeof DATASHEET_ANGLES)[number]
 
 const CREATURE_ANGLE_TEXT: Record<DatasheetAngle, string> = {
   front: 'front-facing portrait, face straight to camera, both eyes clearly visible, 85mm lens at f/1.8',
-  three_quarter_right: 'three-quarter portrait turned to its right, eyes toward the lens, 85mm lens at f/1.8',
   three_quarter_left: 'three-quarter portrait turned to its left, eyes toward the lens, 85mm lens at f/1.8',
-  profile: 'side profile portrait looking to the left of frame, 85mm lens at f/2.0',
-  back: 'view from behind showing the back of the head and body, 85mm lens at f/2.0',
+  three_quarter_right: 'three-quarter portrait turned to its right, eyes toward the lens, 85mm lens at f/1.8',
   full_body: 'full body shot showing the whole creature in a natural standing pose, camera at body height, 50mm lens, natural proportions',
+  crying: 'front-facing portrait with a sad tearful expression, eyes glistening, 85mm lens at f/1.8',
+  head_down: 'front-facing portrait with the head tilted slightly down, eyes looking up at the lens, 85mm lens at f/1.8',
+  head_up: 'front-facing portrait with the head tilted slightly up, eyes looking down at the lens, 85mm lens at f/1.8',
 }
 
 /**

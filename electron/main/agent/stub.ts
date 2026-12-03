@@ -212,7 +212,7 @@ export class StubAgent implements AgentProvider {
       outfit,
       moleSide: 'none',
       kind: 'human',
-      frontPrompt: `Editorial portrait photography, front-facing close-up portrait, face straight to camera, eyes locked on the lens, 85mm lens at f/1.8. ${description}. Wearing ${outfit}. Plain soft studio background, soft natural window sunlight casting gentle shadows, smooth clear skin, soft even complexion. Photorealistic, hyper-realistic, 8k resolution.`,
+      frontPrompt: `Editorial portrait photography, front-facing close-up portrait of an Asian person, face straight to camera, eyes locked on the lens, 85mm lens at f/1.8. ${description}. Wearing ${outfit}. Plain soft studio background, soft natural window sunlight casting gentle shadows, smooth clear skin, soft even complexion. Photorealistic, hyper-realistic, 8k resolution.`,
     }
   }
 

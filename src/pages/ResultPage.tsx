@@ -270,7 +270,7 @@ export function ResultPage({
               <div className="mt-3 flex gap-2">
                 <button
                   className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500"
-                  onClick={() => void api.approveStage(state.projectId)}
+                  onClick={() => void api.approveStage(state.projectId, 'step2')}
                 >
                   {t('Chuyển thể kịch bản thành prompt')}
                 </button>
@@ -350,7 +350,7 @@ export function ResultPage({
               <div className="mt-3 flex gap-2">
                 <button
                   className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500"
-                  onClick={() => void api.approveStage(state.projectId)}
+                  onClick={() => void api.approveStage(state.projectId, 'step3')}
                 >
                   {hasPersonKeyword ? t('Tạo ảnh nhân vật') : t('Tạo ảnh first frame')}
                 </button>
@@ -371,85 +371,274 @@ export function ResultPage({
           </section>
         )}
 
-        {((state.datasheet && state.datasheet.length > 0) || (state.keyframes && Object.keys(state.keyframes).length > 0)) && (
+        {(state.datasheet ?? []).some((d) => d.angle === 'front') && (
           <section id="result-step4" className={`mt-4 ${selectedStep === 'step4' ? 'rounded-lg ring-1 ring-indigo-500/60 p-2 -m-2' : ''}`}>
-            <h3 className="mb-2 font-semibold">{t('Step 4. Tạo ảnh nhân vật')}</h3>
-            {state.datasheet && state.datasheet.length > 0 && (
-              <>
-                <h4 className="mb-2 text-sm font-medium text-slate-300">Datasheet</h4>
-                <div className="grid grid-cols-6 gap-2">
-                  {[...state.datasheet]
-                    .sort((a, b) => (a.angle === 'front' ? -1 : b.angle === 'front' ? 1 : 0))
-                    .map((d) => (
-                      <figure key={d.angle} className={`overflow-hidden rounded-lg border ${d.angle === 'front' ? 'border-indigo-500/70' : 'border-slate-800'}`}>
-                        <img src={mediaUrl(state.projectId, d.file)} alt={d.angle} className="aspect-[3/4] w-full object-cover" />
-                        <figcaption className="px-1.5 py-1 text-[10px] text-slate-400">
-                          {d.angle === 'front' ? t('Chân dung chính diện · Picture 1') : d.angle} · {d.score}/10
-                        </figcaption>
-                      </figure>
-                    ))}
-                </div>
-              </>
-            )}
-            {state.keyframes && Object.keys(state.keyframes).length > 0 && (
-              <div className="mb-3 mt-3 grid grid-cols-4 gap-2">
-                {Object.entries(state.keyframes).flatMap(([shotId, kf]) =>
-                  (['first', 'last'] as const)
-                    .filter((kind) => kf[kind])
-                    .map((kind) => (
-                      <figure key={`${shotId}-${kind}`} className="overflow-hidden rounded-lg border border-slate-800">
-                        <img src={mediaUrl(state.projectId, kf[kind]!)} alt={`${shotId} ${kind}`} className="aspect-[9/16] w-full object-cover" />
-                        <figcaption className="px-1.5 py-1 text-[10px] text-slate-400">
-                          {shotId} · {kind} frame{kf.score !== undefined ? ` · ${kf.score}/10` : ''}
-                        </figcaption>
-                        {(kind === 'first' ? kf.firstPrompt : kf.lastPrompt) && (
-                          <details className="px-1.5 pb-1.5">
-                            <summary className="cursor-pointer text-[10px] text-indigo-300">{t('Prompt tạo ảnh')}</summary>
-                            <p className="mt-1 whitespace-pre-wrap text-[10px] leading-relaxed text-slate-400">
-                              {kind === 'first' ? kf.firstPrompt : kf.lastPrompt}
-                            </p>
-                          </details>
-                        )}
-                      </figure>
-                    ))
-                )}
-              </div>
-            )}
+            <h3 className="mb-2 font-semibold">{t('Step 4. Tạo chân dung nhân vật')}</h3>
+            {(() => {
+              const front = (state.datasheet ?? []).find((d) => d.angle === 'front')!
+              return (
+                <figure className="w-48 overflow-hidden rounded-lg border border-indigo-500/70">
+                  <img src={mediaUrl(state.projectId, front.file)} alt="front" className="aspect-[3/4] w-full object-cover" />
+                  <figcaption className="px-1.5 py-1 text-[10px] text-slate-400">
+                    {t('Chân dung chính diện · Picture 1')} · {front.score}/10
+                  </figcaption>
+                </figure>
+              )
+            })()}
             {state.runStatus === 'waiting' && state.gateStep === 'step4' && (
-              <div className="mt-3 rounded-lg border border-amber-800 bg-amber-950/40 p-3">
-                <p className="text-xs text-amber-200">
-                  {t('Ảnh nhân vật đã xong. Tạm dừng tại đây để kiểm tra — bước tiếp theo sẽ code sau khi bước này hoàn thiện.')}
-                </p>
+              <div className="mt-3 flex gap-2">
                 <button
-                  className="mt-2 rounded-lg border border-slate-600 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800"
+                  className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500"
+                  onClick={() => void api.approveStage(state.projectId, 'step4')}
+                >
+                  {t('Tạo ảnh datasheet')}
+                </button>
+                <button
+                  className="rounded-lg border border-slate-600 px-3 py-2 text-sm text-slate-200 hover:bg-slate-800"
                   onClick={() => void api.redoStage(state.projectId, 'step4')}
                 >
-                  {t('Chạy lại tạo ảnh')}
+                  {t('Chạy lại chân dung')}
                 </button>
               </div>
+            )}
+            {state.stepTimings?.step5?.error && (
+              <p className="mt-2 text-xs leading-relaxed text-red-300">{state.stepTimings.step5.error}</p>
+            )}
+          </section>
+        )}
+
+        {(state.datasheet?.length ?? 0) > 1 && (
+          <section id="result-step5" className={`mt-4 ${selectedStep === 'step5' ? 'rounded-lg ring-1 ring-indigo-500/60 p-2 -m-2' : ''}`}>
+            <h3 className="mb-2 font-semibold">{t('Step 5. Tạo ảnh datasheet')}</h3>
+            <div className="grid grid-cols-7 gap-2">
+              {[...(state.datasheet ?? [])]
+                .sort((a, b) => (a.angle === 'front' ? -1 : b.angle === 'front' ? 1 : 0))
+                .map((d) => {
+                  const check = (state.datasheetCheck ?? []).find((c) => c.angle === d.angle)
+                  const bad = check && !check.ok
+                  return (
+                    <figure key={d.angle} className={`overflow-hidden rounded-lg border ${bad ? 'border-red-500/80' : d.angle === 'front' ? 'border-indigo-500/70' : 'border-slate-800'}`}>
+                      <img src={mediaUrl(state.projectId, d.file)} alt={d.angle} className="aspect-[3/4] w-full object-cover" />
+                      <figcaption className="px-1.5 py-1 text-[10px] text-slate-400">
+                        {d.angle === 'front' ? t('Chân dung chính diện · Picture 1') : d.angle} · {d.score}/10
+                      </figcaption>
+                      {check && (
+                        <div className={`px-1.5 pb-1 text-[10px] ${check.ok ? 'text-emerald-400' : 'text-red-300'}`}>
+                          {check.ok
+                            ? check.reason === 'Bỏ qua kiểm tra QC (bypass)'
+                              ? t('Kiểm tra: bỏ qua (bypass)')
+                              : t('Kiểm tra: đạt')
+                            : `${t('Kiểm tra: chưa đạt')}${check.reason ? ` · ${t(check.reason)}` : ''}`}
+                        </div>
+                      )}
+                      {bad && state.runStatus === 'waiting' && state.gateStep === 'step5' && (
+                        <div className="px-1.5 pb-1.5">
+                          <button
+                            className="rounded bg-red-900/70 px-2 py-1 text-[10px] text-red-100 hover:bg-red-800/80"
+                            onClick={() => void api.regenerateDatasheetAngle(state.projectId, d.angle)}
+                          >
+                            {t('Tạo lại ảnh này')}
+                          </button>
+                        </div>
+                      )}
+                    </figure>
+                  )
+                })}
+            </div>
+            {state.datasheetCheck && state.datasheetCheck.some((c) => !c.ok) && (
+              <p className="mt-2 text-xs text-amber-300">
+                {t('Bộ datasheet chưa đủ điều kiện qua Step 6: còn ảnh chưa đạt kiểm tra, tạo lại các ảnh đó trước.')}
+              </p>
+            )}
+            {state.runStatus === 'waiting' && state.gateStep === 'step5' && (
+              <div className="mt-3 flex gap-2">
+                <button
+                  className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-40"
+                  disabled={(state.datasheetCheck ?? []).length < 7 || (state.datasheetCheck ?? []).some((c) => !c.ok)}
+                  onClick={() => void api.approveStage(state.projectId, 'step5')}
+                >
+                  {t('Tạo lora refmod')}
+                </button>
+                <button
+                  className="rounded-lg border border-slate-600 px-3 py-2 text-sm text-slate-200 hover:bg-slate-800"
+                  onClick={() => void api.redoStage(state.projectId, 'step5')}
+                >
+                  {t('Chạy lại datasheet')}
+                </button>
+              </div>
+            )}
+            {state.stepTimings?.step6?.error && (
+              <p className="mt-2 text-xs leading-relaxed text-red-300">{state.stepTimings.step6.error}</p>
             )}
           </section>
         )}
 
         {state.refmodStep && (
           <section
-            id="result-step5"
-            className={`mt-4 rounded-lg border p-3 ${selectedStep === 'step5' ? 'border-indigo-500 bg-indigo-950/40' : 'border-slate-800 bg-slate-950/60'}`}
+            id="result-step6"
+            className={`mt-4 rounded-lg border p-3 ${selectedStep === 'step6' ? 'border-indigo-500 bg-indigo-950/40' : 'border-slate-800 bg-slate-950/60'}`}
           >
-            <h3 className="font-semibold">{t('Step 5. LoRA RefMod')}</h3>
+            <h3 className="font-semibold">{t('Step 6. Tạo lora nhân vật')}</h3>
             <p className="mt-1 text-sm text-slate-200">{state.refmodStep.message}</p>
+            {state.refmod?.file && (
+              <p className="mt-1 text-xs text-slate-400">
+                {t('File lora')}: {state.refmod.file}
+              </p>
+            )}
             {state.refmodStep.mode === 'created' && state.refmod?.identityScore !== undefined && (
               <p className="mt-1 text-xs text-slate-400">
                 {t('Điểm nhận diện clip test')}: {state.refmod.identityScore}/10
               </p>
             )}
+            {state.runStatus === 'waiting' && state.gateStep === 'step6' && (
+              <div className="mt-3 flex gap-2">
+                <button
+                  className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500"
+                  onClick={() => void api.approveStage(state.projectId, 'step6')}
+                >
+                  {t('Tạo first frame')}
+                </button>
+                <button
+                  className="rounded-lg border border-slate-600 px-3 py-2 text-sm text-slate-200 hover:bg-slate-800"
+                  onClick={() => void api.redoStage(state.projectId, 'step6')}
+                >
+                  {t('Chạy lại lora')}
+                </button>
+              </div>
+            )}
+            {state.stepTimings?.step7?.error && (
+              <p className="mt-2 text-xs leading-relaxed text-red-300">{state.stepTimings.step7.error}</p>
+            )}
+          </section>
+        )}
+
+        {state.keyframes && Object.keys(state.keyframes).length > 0 && (
+          <section id="result-step7" className={`mt-4 ${selectedStep === 'step7' ? 'rounded-lg ring-1 ring-indigo-500/60 p-2 -m-2' : ''}`}>
+            <h3 className="mb-2 font-semibold">{t('Step 7. Tạo ảnh first frame')}</h3>
+            <div className="grid grid-cols-4 gap-2">
+              {Object.entries(state.keyframes).flatMap(([shotId, kf]) =>
+                (['first', 'last'] as const)
+                  .filter((kind) => kf[kind])
+                  .map((kind) => (
+                    <figure key={`${shotId}-${kind}`} className="overflow-hidden rounded-lg border border-slate-800">
+                      <img src={mediaUrl(state.projectId, kf[kind]!)} alt={`${shotId} ${kind}`} className="aspect-[9/16] w-full object-cover" />
+                      <figcaption className="px-1.5 py-1 text-[10px] text-slate-400">
+                        {shotId} · {kind} frame{kf.score !== undefined ? ` · ${kf.score}/10` : ''}
+                      </figcaption>
+                      {(kind === 'first' ? kf.firstPrompt : kf.lastPrompt) && (
+                        <details className="px-1.5 pb-1.5">
+                          <summary className="cursor-pointer text-[10px] text-indigo-300">{t('Prompt tạo ảnh')}</summary>
+                          <p className="mt-1 whitespace-pre-wrap text-[10px] leading-relaxed text-slate-400">
+                            {kind === 'first' ? kf.firstPrompt : kf.lastPrompt}
+                          </p>
+                        </details>
+                      )}
+                    </figure>
+                  )),
+              )}
+            </div>
+            {state.runStatus === 'waiting' && state.gateStep === 'step7' && (
+              <div className="mt-3 flex gap-2">
+                <button
+                  className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500"
+                  onClick={() => void api.approveStage(state.projectId, 'step7')}
+                >
+                  {t('Tạo video')}
+                </button>
+                <button
+                  className="rounded-lg border border-slate-600 px-3 py-2 text-sm text-slate-200 hover:bg-slate-800"
+                  onClick={() => void api.redoStage(state.projectId, 'step7')}
+                >
+                  {t('Chạy lại first frame')}
+                </button>
+              </div>
+            )}
+            {state.stepTimings?.step8?.error && (
+              <p className="mt-2 text-xs leading-relaxed text-red-300">{state.stepTimings.step8.error}</p>
+            )}
+          </section>
+        )}
+
+        {Object.values(state.shotStates).some((x) => x.selectedTakeId) && (
+          <section id="result-step8" className={`mt-4 ${selectedStep === 'step8' ? 'rounded-lg ring-1 ring-indigo-500/60 p-2 -m-2' : ''}`}>
+            <h3 className="mb-2 font-semibold">{t('Step 8. Batch video')}</h3>
+            <div className="space-y-1.5">
+              {state.shots.map((shot) => {
+                const st = state.shotStates[shot.id]
+                const take = st?.takes.find((x) => x.id === st.selectedTakeId)
+                return (
+                  <div key={shot.id} className="rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2 text-xs text-slate-300">
+                    {shot.id} · {st?.status === 'done' || st?.status === 'warning' ? t('Hoàn thành') : st?.status === 'running' ? t('Đang chạy') : st?.status === 'failed' ? t('Lỗi') : t('Chưa chạy')}
+                    {take ? ` · ${take.score}/10 · seed ${take.seed}` : ''}
+                    {st?.warning ? ` · ${st.warning}` : ''}
+                  </div>
+                )
+              })}
+            </div>
+            {state.runStatus === 'waiting' && state.gateStep === 'step8' && (
+              <div className="mt-3 flex gap-2">
+                <button
+                  className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500"
+                  onClick={() => void api.approveStage(state.projectId, 'step8')}
+                >
+                  {t('Kiểm tra và cắt frame trùng')}
+                </button>
+                <button
+                  className="rounded-lg border border-slate-600 px-3 py-2 text-sm text-slate-200 hover:bg-slate-800"
+                  onClick={() => void api.redoStage(state.projectId, 'step8')}
+                >
+                  {t('Chạy lại render')}
+                </button>
+              </div>
+            )}
+            {state.stepTimings?.step9?.error && (
+              <p className="mt-2 text-xs leading-relaxed text-red-300">{state.stepTimings.step9.error}</p>
+            )}
+          </section>
+        )}
+
+        {state.dedupePlan && (
+          <section id="result-step9" className={`mt-4 ${selectedStep === 'step9' ? 'rounded-lg ring-1 ring-indigo-500/60 p-2 -m-2' : ''}`}>
+            <h3 className="mb-2 font-semibold">{t('Step 9. Kiểm tra và cắt frame trùng')}</h3>
+            <div className="space-y-1 text-xs text-slate-300">
+              {state.dedupePlan.segments.map((seg) => (
+                <div key={seg.shotId}>
+                  {seg.shotId}: {t('bỏ')} {seg.startFrame} {t('frame đầu')} · {t('lấy')} {seg.frameCount} frame
+                </div>
+              ))}
+              {state.dedupePlan.joins.map((j, i) => (
+                <div key={i}>
+                  {j.fromShot} → {j.toShot}: {t('bỏ')} {j.overlapDropped} {t('frame trùng')}
+                  {j.similarity !== undefined && ` · ${t('tương đồng')} ${j.similarity}`}
+                </div>
+              ))}
+            </div>
+            {state.runStatus === 'waiting' && state.gateStep === 'step9' && (
+              <div className="mt-3 flex gap-2">
+                <button
+                  className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500"
+                  onClick={() => void api.approveStage(state.projectId, 'step9')}
+                >
+                  {t('Nối video')}
+                </button>
+                <button
+                  className="rounded-lg border border-slate-600 px-3 py-2 text-sm text-slate-200 hover:bg-slate-800"
+                  onClick={() => void api.redoStage(state.projectId, 'step9')}
+                >
+                  {t('Chạy lại kiểm tra')}
+                </button>
+              </div>
+            )}
+            {state.stepTimings?.step10?.error && (
+              <p className="mt-2 text-xs leading-relaxed text-red-300">{state.stepTimings.step10.error}</p>
+            )}
           </section>
         )}
 
         {state.masterFile && (
-          <section id="result-final" className={`mt-4 ${selectedStep === 'final' ? 'rounded-lg ring-1 ring-indigo-500/60 p-2 -m-2' : ''}`}>
+          <section id="result-step10" className={`mt-4 ${selectedStep === 'step10' ? 'rounded-lg ring-1 ring-indigo-500/60 p-2 -m-2' : ''}`}>
             <div className="flex items-center justify-between">
-              <h3 className="font-semibold">{t('Video master')}</h3>
+              <h3 className="font-semibold">{t('Step 10. Nối video')}</h3>
               <div className="flex gap-1.5">
                 <button
                   onClick={() => api.openProjectFile(state.projectId, state.masterFile!)}
