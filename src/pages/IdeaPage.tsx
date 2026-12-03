@@ -12,9 +12,11 @@ import {
 } from '../lib/pipeline/types'
 
 export function IdeaPage({
+  onSuggestStart,
   onIdeas,
   onOwnIdea,
 }: {
+  onSuggestStart: (params: ProjectParams) => void
   onIdeas: (ideas: IdeaSuggestion[], params: ProjectParams) => void
   onOwnIdea: (text: string, params: ProjectParams) => void
 }) {
@@ -92,6 +94,7 @@ export function IdeaPage({
   }, [busy])
 
   async function suggest() {
+    onSuggestStart(params)
     setBusy(true)
     setError('')
     try {

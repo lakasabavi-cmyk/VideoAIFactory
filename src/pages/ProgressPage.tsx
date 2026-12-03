@@ -241,7 +241,11 @@ export function ProgressPage({
           const found = list.find((p) => p.projectId === projectId)
           if (found) setState(found)
         } else if (!clearedRef.current) {
-          if (list[0]) setState(list[0])
+          // Mở app: cột phải hiện lượt chạy gần nhất.
+          if (list[0]) {
+            setState(list[0])
+            onSelectProject(list[0].projectId)
+          }
         } else {
           setState(null)
         }

@@ -19,11 +19,12 @@ export default function App() {
   const [comfy, setComfy] = useState<{ online: boolean; running: number; pending: number } | null>(null)
   const [agentLabel, setAgentLabel] = useState('')
   // Dây chuyền thủ công: ý tưởng từ cột giữa chuyển sang cột phải để duyệt từng bước.
-  const [flow, setFlow] = useState<{ ideas: IdeaSuggestion[]; ownIdea: string; params: ProjectParams | null }>({
-    ideas: [],
-    ownIdea: '',
-    params: null,
-  })
+  const [flow, setFlow] = useState<{
+    ideas: IdeaSuggestion[]
+    ownIdea: string
+    params: ProjectParams | null
+    loading: boolean
+  }>({ ideas: [], ownIdea: '', params: null, loading: false })
 
   useEffect(() => {
     api
@@ -113,14 +114,28 @@ export default function App() {
               onSelectStep={setSelectedStep}
             />
             <IdeaPage
-              onIdeas={(ideas, params) => setFlow({ ideas, ownIdea: '', params })}
-              onOwnIdea={(text, params) => setFlow({ ideas: [], ownIdea: text, params })}
+              onSuggestStart={(params) => {
+                // Bấm AI gợi ý là xóa nội dung lượt chạy trước ở cột phải ngay.
+                setFlow({ ideas: [], ownIdea: '', params, loading: true })
+                setProjectId(null)
+              }}
+              onIdeas={(ideas, params) => {
+                setFlow({ ideas, ownIdea: '', params, loading: false })
+                setProjectId(null)
+              }}
+              onOwnIdea={(text, params) => {
+                setFlow({ ideas: [], ownIdea: text, params, loading: false })
+                setProjectId(null)
+              }}
             />
             <ResultPage
               projectId={projectId}
               selectedStep={selectedStep}
               flow={flow}
-              onStarted={(id) => setProjectId(id)}
+              onStarted={(id) => {
+                setProjectId(id)
+                setFlow({ ideas: [], ownIdea: '', params: null, loading: false })
+              }}
             />
           </div>
         </div>

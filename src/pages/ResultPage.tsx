@@ -12,7 +12,7 @@ export function ResultPage({
 }: {
   projectId: string | null
   selectedStep: string | null
-  flow: { ideas: IdeaSuggestion[]; ownIdea: string; params: ProjectParams | null }
+  flow: { ideas: IdeaSuggestion[]; ownIdea: string; params: ProjectParams | null; loading: boolean }
   onStarted: (projectId: string) => void
 }) {
   const [state, setState] = useState<ProjectState | null>(null)
@@ -26,17 +26,21 @@ export function ResultPage({
     document.getElementById(`result-${selectedStep}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }, [selectedStep, state?.stage])
   useEffect(() => {
+    if (!projectId) {
+      setState(null)
+      return
+    }
     api.listProjects().then((list) => {
-      const found = projectId ? list.find((p) => p.projectId === projectId) : list[0]
+      const found = list.find((p) => p.projectId === projectId)
       if (found) setState(found)
     })
     return api.onState((s) => {
-      if (!projectId || s.projectId === projectId) setState(s)
+      if (s.projectId === projectId) setState(s)
     })
   }, [projectId])
 
   if (!state) {
-    const hasFlow = flow.ideas.length > 0 || flow.ownIdea.trim().length > 0
+    const hasFlow = flow.loading || flow.ideas.length > 0 || flow.ownIdea.trim().length > 0
     const approveIdea = async () => {
       if (!flow.params) return
       setApproving(true)
@@ -67,6 +71,9 @@ export function ResultPage({
           {hasFlow && (
             <section id="result-idea">
               <h3 className="font-semibold">{t('Ý tưởng')}</h3>
+              {flow.loading && (
+                <p className="mt-2 text-xs text-indigo-300">{t('Agent đang gợi ý ý tưởng...')}</p>
+              )}
               {flow.ideas[0]?.productNote && (
                 <p className="mt-1 text-xs leading-relaxed text-slate-300">{flow.ideas[0].productNote}</p>
               )}
