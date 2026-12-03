@@ -91,6 +91,7 @@ function makeState(projectId: string, params: ProjectParams, ideaText: string): 
     idea: { text: ideaText, source: 'user' },
     stage: 'script',
     runStatus: 'running',
+    mode: 'auto',
     shots: [],
     batches: [],
     currentBatchIndex: 0,
@@ -274,6 +275,40 @@ test('e2e: nhiệt 85°C+ ngắt job, shot quay lại render và hoàn thành', 
     assert.equal(final.runStatus, 'done', `warnings: ${final.warnings.join(' | ')}`)
     assert.ok(h.mock.interruptCount >= 1, 'đã gọi /interrupt khi quá nhiệt')
     assert.ok(videoSubsFor(h.mock, 'S1_take1_facefixed').length >= 2, 'S1 submit lại sau khi ngắt')
+  } finally {
+    await h.cleanup()
+  }
+})
+
+
+test('e2e manual: dừng chờ duyệt sau từng step, duyệt đạt mới chạy tiếp, chạy lại step 2 sinh shot mới', { timeout: 180000 }, async () => {
+  const h = await makeHarness({})
+  try {
+    const state = { ...makeState('prj-manual', silentParams, 'Cô gái nhảy cùng mèo trong phòng khách buổi sáng'), mode: 'manual' as const }
+    const w1 = await h.runner.runProject(state)
+    assert.equal(w1.runStatus, 'waiting')
+    assert.equal(w1.gateStep, 'step1')
+    assert.ok(w1.script, 'step1 có kịch bản')
+    assert.equal(w1.shots.length, 0, 'chưa chạy step2')
+
+    const w2 = await h.runner.approveStage(w1)
+    assert.equal(w2.runStatus, 'waiting')
+    assert.equal(w2.gateStep, 'step2')
+    assert.ok(w2.shots.length > 0, 'step2 có shot')
+    assert.equal(w2.datasheet?.length ?? 0, 0, 'chưa chạy step3')
+
+    const w2b = await h.runner.redoStage(w2, 'step2')
+    assert.equal(w2b.runStatus, 'waiting')
+    assert.equal(w2b.gateStep, 'step2')
+    assert.ok(w2b.shots.length > 0, 'chạy lại step2 có shot mới')
+
+    const w3 = await h.runner.approveStage(w2b)
+    assert.equal(w3.gateStep, 'step3')
+    assert.ok((w3.datasheet?.length ?? 0) > 0, 'step3 có dataset')
+
+    const auto = await h.runner.setMode(w3, 'auto')
+    assert.equal(auto.runStatus, 'done', `warnings: ${auto.warnings.join(' | ')}`)
+    assert.ok(auto.masterFile, 'chuyển auto chạy thẳng đến master')
   } finally {
     await h.cleanup()
   }

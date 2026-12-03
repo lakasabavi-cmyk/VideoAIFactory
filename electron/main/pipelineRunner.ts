@@ -324,7 +324,7 @@ export class PipelineRunner {
   // -------------------------------------------------------------------------
   private async stageScript(state: ProjectState): Promise<ProjectState> {
     let cur = state
-    if (cur.script && cur.shots.length > 0 && cur.batches.length > 0) return cur
+    if (cur.script) return cur
     cur = this.progress({ ...cur, stage: 'script' }, 'Viết kịch bản')
     const { analysis } = await this.deps.agent.analyzeIdea(cur.idea.text, cur.params)
     this.checkpoint(cur)
@@ -352,7 +352,16 @@ export class PipelineRunner {
             : b.dialogue,
       })),
     }
-    cur = this.progress({ ...cur, script, stage: 'shots' }, 'Phân cảnh')
+    cur = this.progress({ ...cur, script, stage: 'shots' }, 'Step 1 xong · chờ duyệt kịch bản')
+    this.emit(cur)
+    return cur
+  }
+
+  private async stageShots(state: ProjectState): Promise<ProjectState> {
+    let cur = state
+    const script = cur.script!
+    if (cur.shots.length > 0 && cur.batches.length > 0 && cur.needsCharacter) return cur
+    cur = this.progress({ ...cur, stage: 'shots' }, 'Phân cảnh')
     this.checkpoint(cur)
 
     // Chuẩn hóa: Agent có thể trả shot thiếu id (file keyframe thành kf_undefined)
@@ -468,7 +477,7 @@ export class PipelineRunner {
   }
 
   private async stageDatasheet(state: ProjectState): Promise<ProjectState> {
-    let cur = state
+    let cur = this.progress({ ...state, stage: 'datasheet' }, 'Step 3 · Tạo dataset nhân vật')
     const existing = new Map((cur.datasheet ?? []).map((d) => [d.angle, d]))
     if (DATASHEET_ANGLES.every((a) => existing.has(a) && fs.existsSync(this.abs(cur, existing.get(a)!.file)))) {
       return this.stageStep3Frames(cur)
@@ -532,6 +541,7 @@ export class PipelineRunner {
       const refs = angle === 'front' ? [blank.name] : [frontUploadName ?? blank.name]
       let best: { buffer: Buffer; score: number; seed: number; pass: boolean } | null = null
       let attempts = 0
+      let lastErr = ''
       for (let attempt = 0; attempt < 3; attempt++) {
         attempts++
         const seed = randomSeed()
@@ -542,7 +552,7 @@ export class PipelineRunner {
             prompt:
               angle === 'front' && brief.frontPrompt
                 ? brief.frontPrompt
-                : datasheetPrompt(brief, angle),
+                : datasheetPrompt(brief, angle, this.deps.settings().agent.datasetPrompts),
             aspectRatio: angle === 'full_body' ? cur.params.aspectRatio : '3:4',
             megapixels: 16,
             seed,
@@ -552,16 +562,29 @@ export class PipelineRunner {
           cur = { ...cur, gpuBusySecThisSession: cur.gpuBusySecThisSession + busySec }
           const tmpFile = this.dir(cur, 'datasheet', `${angle}_try${attempt}.png`)
           fs.writeFileSync(tmpFile, buffer)
-          const jpeg = await imageJpegBuffer(this.bins, tmpFile, 768)
-          const qc = await this.deps.agent.scoreDatasheetImage({
-            imageBase64: jpeg.toString('base64'),
-            mime: 'image/jpeg',
-            angle,
-            brief,
-            expectFullBody: angle === 'full_body',
-          })
-          if (!best || qc.score > best.score) best = { buffer, score: qc.score, seed, pass: qc.pass }
-          if (qc.pass) break
+          // Ảnh đã sinh xong thì giữ ngay; QC lỗi (Agent quá tải...) không được
+          // làm mất ảnh hay đốt lượt thử.
+          if (!best) best = { buffer, score: 0, seed, pass: false }
+          let qc: { score: number; pass: boolean } | null = null
+          try {
+            const jpeg = await imageJpegBuffer(this.bins, tmpFile, 768)
+            qc = await this.deps.agent.scoreDatasheetImage({
+              imageBase64: jpeg.toString('base64'),
+              mime: 'image/jpeg',
+              angle,
+              brief,
+              expectFullBody: angle === 'full_body',
+            })
+          } catch (qcErr) {
+            log('warn', `QC datasheet ${angle} không chấm được: ${qcErr instanceof Error ? qcErr.message : String(qcErr)}`)
+            cur = { ...cur, warnings: [...cur.warnings, `QC góc ${angle} không chấm được (Agent lỗi), app giữ ảnh đã sinh`] }
+          }
+          if (qc) {
+            if (qc.score >= best.score) best = { buffer, score: qc.score, seed, pass: qc.pass }
+            if (qc.pass) break
+          } else {
+            break
+          }
         } catch (e) {
           if (e instanceof HealthInterruptError) {
             cur = await this.healthGate(cur, 'between_shots')
@@ -569,10 +592,11 @@ export class PipelineRunner {
             continue
           }
           if (e instanceof PromptCancelledError || this.stopRequested) throw new HaltError('stopped')
-          log('warn', `Datasheet ${angle} lần ${attempt + 1} lỗi: ${e instanceof Error ? e.message : String(e)}`)
+          lastErr = e instanceof Error ? e.message : String(e)
+          log('warn', `Datasheet ${angle} lần ${attempt + 1} lỗi: ${lastErr}`)
         }
       }
-      if (!best) throw new Error(`Không sinh được ảnh datasheet góc ${angle} sau 3 lần thử`)
+      if (!best) throw new Error(`Không sinh được ảnh datasheet góc ${angle} sau 3 lần thử. Lỗi cuối: ${lastErr}`)
       const file = this.dir(cur, 'datasheet', `${angle}.png`)
       fs.writeFileSync(file, best.buffer)
       const record: DatasheetImage = {
@@ -633,7 +657,7 @@ export class PipelineRunner {
   }
 
   private async stageRefmod(state: ProjectState): Promise<ProjectState> {
-    let cur = state
+    let cur = this.progress({ ...state, stage: 'refmod' }, 'Step 4 · LoRA RefMod')
     // Step 4 dùng LoRA có sẵn người dùng chọn: không trích mới.
     if (cur.params.existingRefmod) {
       const file = cur.params.existingRefmod
@@ -843,16 +867,26 @@ export class PipelineRunner {
           qcReqs.push(
             'Sản phẩm phải khớp ảnh tham chiếu sản phẩm: đúng hình dáng, đúng nhãn và chữ trên nhãn không biến dạng/không bịa chữ; sản phẩm đứng tự nhiên đúng tỉ lệ, không chồng chéo thô lên vật khác.',
           )
-        const qc = await this.deps.agent.scoreKeyframe({
-          imageBase64: jpeg.toString('base64'),
-          mime: 'image/jpeg',
-          referenceBase64: frontJpegB64 ? [frontJpegB64] : [],
-          shotDescription:
-            (kind === 'first' ? shot.firstFrame : shot.lastFrame) +
-            (qcReqs.length ? ` Yêu cầu bắt buộc: ${qcReqs.join(' ')}` : ''),
-        })
-        if (!best || qc.score > best.score) best = { buffer, score: qc.score, pass: qc.pass }
-        if (qc.pass) break
+        if (!best) best = { buffer, score: 0, pass: false }
+        let qc: { score: number; pass: boolean } | null = null
+        try {
+          qc = await this.deps.agent.scoreKeyframe({
+            imageBase64: jpeg.toString('base64'),
+            mime: 'image/jpeg',
+            referenceBase64: frontJpegB64 ? [frontJpegB64] : [],
+            shotDescription:
+              (kind === 'first' ? shot.firstFrame : shot.lastFrame) +
+              (qcReqs.length ? ` Yêu cầu bắt buộc: ${qcReqs.join(' ')}` : ''),
+          })
+        } catch (qcErr) {
+          log('warn', `QC keyframe ${shot.id} không chấm được: ${qcErr instanceof Error ? qcErr.message : String(qcErr)}`)
+        }
+        if (qc) {
+          if (qc.score >= best.score) best = { buffer, score: qc.score, pass: qc.pass }
+          if (qc.pass) break
+        } else {
+          break
+        }
       } catch (e) {
         if (e instanceof HealthInterruptError) {
           cur = await this.healthGate(cur, 'between_shots')
@@ -954,13 +988,19 @@ export class PipelineRunner {
       const idx = Math.max(0, Math.min(probe.frames - 1, Math.floor(probe.frames * frac)))
       frames.push((await extractFrameJpeg(this.bins, takeFile, idx, 512)).toString('base64'))
     }
-    const vision = await this.deps.agent.scoreTake({
-      framesBase64: frames,
-      mime: 'image/jpeg',
-      referenceBase64: [frontJpegB64],
-      shot,
-      params: state.params,
-    })
+    let vision: { score: number; pass: boolean; reasons: string[] }
+    try {
+      vision = await this.deps.agent.scoreTake({
+        framesBase64: frames,
+        mime: 'image/jpeg',
+        referenceBase64: [frontJpegB64],
+        shot,
+        params: state.params,
+      })
+    } catch (qcErr) {
+      log('warn', `QC take ${shot.id} không chấm được: ${qcErr instanceof Error ? qcErr.message : String(qcErr)}`)
+      vision = { score: 0, pass: false, reasons: ['QC không chấm được (Agent lỗi)'] }
+    }
     let dialogueMatch: number | undefined
     const reasons = [...vision.reasons]
     if (state.params.audioMode === 'thoai' && shot.dialogue) {
@@ -1384,6 +1424,86 @@ export class PipelineRunner {
   }
 
   // -------------------------------------------------------------------------
+  /** Chế độ manual: step xong thì dừng chờ người dùng duyệt đạt mới chạy tiếp. */
+  private gate(state: ProjectState, step: string): boolean {
+    if ((state.mode ?? 'manual') !== 'manual') return false
+    if ((state.approvedSteps ?? []).includes(step)) return false
+    const waiting: ProjectState = {
+      ...state,
+      runStatus: 'waiting',
+      gateStep: step,
+      stageProgress: `${step.toUpperCase()} xong · chờ duyệt`,
+    }
+    this.emit(waiting)
+    return true
+  }
+
+  async approveStage(state: ProjectState): Promise<ProjectState> {
+    const step = state.gateStep
+    const approved = new Set(state.approvedSteps ?? [])
+    if (step) approved.add(step)
+    const next: ProjectState = { ...state, approvedSteps: [...approved], gateStep: undefined }
+    this.emit(next)
+    return this.runProject(next)
+  }
+
+  async redoStage(state: ProjectState, step: string): Promise<ProjectState> {
+    const order = ['step1', 'step2', 'step3', 'step4', 'step5']
+    const idx = order.indexOf(step)
+    const approved = (state.approvedSteps ?? []).filter((s) => order.indexOf(s) < idx)
+    let next: ProjectState = { ...state, approvedSteps: approved, gateStep: undefined }
+    if (idx <= 0) {
+      next = {
+        ...next,
+        script: undefined,
+        shots: [],
+        batches: [],
+        shotStates: {},
+        datasheet: [],
+        keyframes: {},
+        refmodStep: undefined,
+        refmod: undefined,
+        needsCharacter: undefined,
+        characterBrief: undefined,
+        stage: 'script',
+      }
+    } else if (idx === 1) {
+      next = {
+        ...next,
+        shots: [],
+        batches: [],
+        shotStates: {},
+        datasheet: [],
+        keyframes: {},
+        refmodStep: undefined,
+        refmod: undefined,
+        needsCharacter: undefined,
+        stage: 'shots',
+      }
+    } else if (idx === 2) {
+      next = { ...next, datasheet: [], keyframes: {}, refmodStep: undefined, refmod: undefined, stage: 'datasheet' }
+    } else if (idx === 3) {
+      next = { ...next, refmodStep: undefined, refmod: undefined, stage: 'refmod' }
+    } else {
+      const shotStates: ProjectState['shotStates'] = {}
+      for (const s of next.shots) shotStates[s.id] = { shotId: s.id, status: 'pending', takes: [] }
+      next = { ...next, shotStates, currentBatchIndex: 0, stage: 'render' }
+    }
+    this.emit(next)
+    return this.runProject(next)
+  }
+
+  async setMode(state: ProjectState, mode: 'manual' | 'auto'): Promise<ProjectState> {
+    const next: ProjectState = { ...state, mode }
+    this.emit(next)
+    if (mode === 'auto' && next.runStatus === 'waiting') {
+      const approved = new Set(next.approvedSteps ?? [])
+      if (next.gateStep) approved.add(next.gateStep)
+      return this.runProject({ ...next, approvedSteps: [...approved], gateStep: undefined })
+    }
+    return next
+  }
+
   async runProject(state: ProjectState): Promise<ProjectState> {
     this.pauseRequested = false
     this.stopRequested = false
@@ -1395,12 +1515,19 @@ export class PipelineRunner {
     try {
       cur = await this.stageScript(cur)
       this.checkpoint(cur)
+      if (this.gate(cur, 'step1')) return this.current!
+      cur = await this.stageShots(cur)
+      this.checkpoint(cur)
+      if (this.gate(cur, 'step2')) return this.current!
       cur = await this.stageDatasheet(cur)
       this.checkpoint(cur)
+      if (this.gate(cur, 'step3')) return this.current!
       cur = await this.stageRefmod(cur)
       this.checkpoint(cur)
+      if (this.gate(cur, 'step4')) return this.current!
       cur = await this.stageRender(cur)
       this.checkpoint(cur)
+      if (this.gate(cur, 'step5')) return this.current!
       cur = await this.stageStitch(cur)
       return cur
     } catch (e) {

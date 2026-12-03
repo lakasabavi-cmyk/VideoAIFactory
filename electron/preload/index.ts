@@ -22,9 +22,16 @@ const api = {
     params: ProjectParams,
     ideaText: string,
     source: 'agent' | 'user',
-    grounded?: boolean
+    grounded?: boolean,
+    mode?: 'manual' | 'auto'
   ): Promise<ProjectState> =>
-    ipcRenderer.invoke('project:approve-run', params, ideaText, source, grounded),
+    ipcRenderer.invoke('project:approve-run', params, ideaText, source, grounded, mode),
+  approveStage: (projectId: string): Promise<ProjectState | null> =>
+    ipcRenderer.invoke('project:approve-stage', projectId),
+  redoStage: (projectId: string, step: string): Promise<ProjectState | null> =>
+    ipcRenderer.invoke('project:redo-stage', projectId, step),
+  setMode: (projectId: string, mode: 'manual' | 'auto'): Promise<ProjectState | null> =>
+    ipcRenderer.invoke('project:set-mode', projectId, mode),
   listProjects: (): Promise<ProjectState[]> => ipcRenderer.invoke('project:list'),
   deleteProject: (projectId: string): Promise<ProjectState[]> =>
     ipcRenderer.invoke('project:delete', projectId),

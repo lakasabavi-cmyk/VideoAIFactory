@@ -125,3 +125,35 @@ test('meta: gọi Chat Completions api.meta.ai và đọc choices[0].message.con
     globalThis.fetch = origFetch
   }
 })
+
+test('prompt tùy chỉnh trong Cài đặt được dùng thay prompt mặc định', async () => {
+  const { MetaAgent } = await import('../electron/main/agent/meta')
+  const bodies: string[] = []
+  const origFetch = globalThis.fetch
+  globalThis.fetch = (async (_url: string, init: { body: string }) => {
+    bodies.push(init.body)
+    return new Response(
+      JSON.stringify({ choices: [{ message: { content: '{"product":"P","ideas":[{"trend":"T1","idea":"I1","message":"M1"},{"trend":"T2","idea":"I2","message":"M2"},{"trend":"T3","idea":"I3","message":"M3"}]}' } }] }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    )
+  }) as never
+  try {
+    const agent = new MetaAgent({
+      providerId: 'meta',
+      apiKey: 'test-key',
+      model: 'muse-spark-1.3',
+      apiUrl: 'https://api.meta.ai/v1',
+      prompts: { suggestIdeas: 'PROMPT RIENG CUA HUNG cho video {theLoai} {chuDe}' },
+    })
+    const ideas = await agent.suggestIdeas({
+      videoKind: 'short', durationSec: 16, content: 'rượu vang', genres: ['Quảng cáo'],
+      aspectRatio: '9:16', audioMode: 'cam',
+    })
+    assert.ok(bodies[0].includes('PROMPT RIENG CUA HUNG cho video Quảng cáo về rượu vang'))
+    assert.equal(ideas.length, 3)
+    assert.equal(ideas[0].title, 'T1')
+    assert.equal(ideas[0].productNote, 'P')
+  } finally {
+    globalThis.fetch = origFetch
+  }
+})

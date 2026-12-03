@@ -2,6 +2,7 @@
 // gán prompt/frame/RefMod/seed/độ dài theo shot. Nhận diện node theo
 // loại + tiêu đề + đường nối thật, không dựa số thứ tự node.
 import fs from 'node:fs'
+import { DEFAULT_DATASET_PROMPTS } from '../../src/lib/pipeline/agentPrompts'
 import { genFramesFor } from '../../src/lib/pipeline/estimate'
 import type {
   AspectRatio,
@@ -340,15 +341,6 @@ export const DATASHEET_ANGLES = [
 
 export type DatasheetAngle = (typeof DATASHEET_ANGLES)[number]
 
-const ANGLE_TEXT: Record<DatasheetAngle, string> = {
-  front: 'front-facing close-up portrait, face straight to camera, eyes locked on the lens, 85mm lens at f/1.8',
-  three_quarter_right: 'three-quarter portrait turned to her right, eyes on the lens, 85mm lens at f/1.8',
-  three_quarter_left: 'three-quarter portrait turned to her left, eyes on the lens, 85mm lens at f/1.8',
-  profile: 'side profile portrait looking to the left of frame, 85mm lens at f/2.0',
-  back: 'view from behind showing the back of the head and shoulders, hair falling naturally down the back, 85mm lens at f/2.0',
-  full_body: 'full body shot head to shoes, standing in a relaxed natural pose with weight on one leg, camera at knee height, 50mm lens, natural proportions with long legs',
-}
-
 const CREATURE_ANGLE_TEXT: Record<DatasheetAngle, string> = {
   front: 'front-facing portrait, face straight to camera, both eyes clearly visible, 85mm lens at f/1.8',
   three_quarter_right: 'three-quarter portrait turned to its right, eyes toward the lens, 85mm lens at f/1.8',
@@ -359,11 +351,15 @@ const CREATURE_ANGLE_TEXT: Record<DatasheetAngle, string> = {
 }
 
 /**
- * Mẫu prompt dataset CỐ ĐỊNH của app (không qua Agent): người và sinh vật
- * hai mẫu riêng. Ảnh chân dung chính diện (Picture 1) là tham chiếu nhận diện;
- * các góc còn lại chỉ đổi góc chụp trên cùng mẫu.
+ * Prompt dataset: lấy ảnh chân dung chính diện đã tạo làm tham chiếu
+ * <picture 1> để tạo các góc khác. Người: prompt chuẩn của người dùng
+ * (sửa được trong Cài đặt). Sinh vật: mẫu riêng của app.
  */
-export function datasheetPrompt(brief: CharacterBrief, angle: DatasheetAngle): string {
+export function datasheetPrompt(
+  brief: CharacterBrief,
+  angle: DatasheetAngle,
+  custom?: Partial<Record<DatasheetAngle, string>>,
+): string {
   if (brief.kind === 'creature') {
     return [
       `Editorial animal portrait photography, ${CREATURE_ANGLE_TEXT[angle]}.`,
@@ -372,16 +368,13 @@ export function datasheetPrompt(brief: CharacterBrief, angle: DatasheetAngle): s
       'Photorealistic, hyper-realistic, 8k resolution.',
     ].join(' ')
   }
+  const base = custom?.[angle]?.trim() || DEFAULT_DATASET_PROMPTS[angle]
+  const outfit = brief.outfit?.trim() ? ` Wearing ${brief.outfit}.` : ''
   const mole =
     brief.moleSide === 'none'
       ? ''
       : ` A single small mole under the eye on the ${brief.moleSide} side of the image.`
-  return [
-    `Editorial portrait photography, ${ANGLE_TEXT[angle]}.`,
-    `${brief.description}. Wearing ${brief.outfit}.${mole}`,
-    'Plain soft studio background, soft natural window sunlight casting gentle shadows, smooth clear skin, soft even complexion, consistent facial features.',
-    'Photorealistic, hyper-realistic, 8k resolution.',
-  ].join(' ')
+  return `${base}${outfit}${mole}`
 }
 
 export function keyframePrompt(

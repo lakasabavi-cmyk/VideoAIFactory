@@ -65,6 +65,8 @@ function statusLabel(s: ProjectState): string {
       return t('Đã dừng')
     case 'error':
       return t('Lỗi')
+    case 'waiting':
+      return t('Chờ duyệt')
     default:
       return s.runStatus
   }
@@ -80,6 +82,8 @@ function statusColor(s: ProjectState): string {
       return 'text-emerald-400'
     case 'error':
       return 'text-red-400'
+    case 'waiting':
+      return 'text-amber-300'
     default:
       return 'text-slate-400'
   }
@@ -208,6 +212,13 @@ export function ProgressPage({
   const [projects, setProjects] = useState<ProjectState[]>([])
   const [state, setState] = useState<ProjectState | null>(null)
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
+
+  // Chế độ thủ công: step vừa xong chờ duyệt thì tự mở đúng mục kết quả của step đó.
+  const gateStep = state?.runStatus === 'waiting' ? state.gateStep : undefined
+  useEffect(() => {
+    if (gateStep) onSelectStep(gateStep)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gateStep])
   const clearedRef = useRef(false)
 
   async function clearTask(id: string) {
@@ -396,6 +407,43 @@ export function ProgressPage({
             {state.stageProgress && state.runStatus === 'running' && (
               <div className="mt-1 text-xs text-indigo-300">{state.stageProgress}</div>
             )}
+            {state.runStatus === 'waiting' && state.gateStep && (
+              <div className="mt-2 rounded-lg border border-amber-800 bg-amber-950/50 p-2">
+                <div className="text-xs text-amber-200">
+                  {t('Step xong rồi. Xem kết quả ở cột phải, đạt thì chạy tiếp step sau, chưa đạt thì chạy lại step này.')}
+                </div>
+                <div className="mt-2 flex gap-2">
+                  <button
+                    className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-500"
+                    onClick={() => void api.approveStage(state.projectId)}
+                  >
+                    {t('Đạt — chạy step tiếp')}
+                  </button>
+                  <button
+                    className="rounded-lg border border-slate-600 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800"
+                    onClick={() => void api.redoStage(state.projectId, state.gateStep!)}
+                  >
+                    {t('Chạy lại step này')}
+                  </button>
+                </div>
+              </div>
+            )}
+            <div className="mt-2 flex items-center gap-2 text-[11px] text-slate-400">
+              <span>{t('Chế độ')}:</span>
+              {(['manual', 'auto'] as const).map((m) => (
+                <button
+                  key={m}
+                  onClick={() => void api.setMode(state.projectId, m)}
+                  className={`rounded-md px-2 py-0.5 ${
+                    (state.mode ?? 'manual') === m
+                      ? 'bg-indigo-600 text-white'
+                      : 'border border-slate-700 text-slate-300 hover:bg-slate-800'
+                  }`}
+                >
+                  {m === 'manual' ? t('Thủ công') : t('Tự động')}
+                </button>
+              ))}
+            </div>
             {resting && (
               <div className="mt-2 rounded-lg border border-sky-800 bg-sky-950/50 p-2 text-xs text-sky-200">
                 <div className="font-semibold">{t('Đang nghỉ làm mát')}</div>

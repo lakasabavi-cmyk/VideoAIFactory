@@ -12,9 +12,11 @@ import {
 } from '../lib/pipeline/types'
 
 export function IdeaPage({
-  onStarted,
+  onIdeas,
+  onOwnIdea,
 }: {
-  onStarted: (projectId: string) => void
+  onIdeas: (ideas: IdeaSuggestion[], params: ProjectParams) => void
+  onOwnIdea: (text: string, params: ProjectParams) => void
 }) {
   const [params, setParams] = useState<ProjectParams>({
     videoKind: 'short',
@@ -61,8 +63,6 @@ export function IdeaPage({
       if (fileInputRef.current) fileInputRef.current.value = ''
     }
   }
-  const [ideas, setIdeas] = useState<IdeaSuggestion[]>([])
-  const [selected, setSelected] = useState<IdeaSuggestion | null>(null)
   const [ownIdea, setOwnIdea] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -96,8 +96,7 @@ export function IdeaPage({
     setError('')
     try {
       const list = await api.suggestIdeas(params)
-      setIdeas(list)
-      setSelected(list[0] ?? null)
+      onIdeas(list, params)
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
@@ -105,18 +104,6 @@ export function IdeaPage({
     }
   }
 
-  async function approve(ideaText: string, source: 'agent' | 'user', grounded?: boolean) {
-    setBusy(true)
-    setError('')
-    try {
-      const st = await api.approveAndRun(params, ideaText, source, grounded)
-      onStarted(st.projectId)
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
-    } finally {
-      setBusy(false)
-    }
-  }
 
   return (
     <section className="flex w-[340px] shrink-0 flex-col overflow-y-auto rounded-xl border border-slate-800 bg-slate-900 p-3">
@@ -285,7 +272,7 @@ export function IdeaPage({
         <div className="mb-2 flex items-center justify-between">
           <h2 className="text-sm font-semibold">{t('Gợi ý từ Agent')}</h2>
           <button disabled={!valid || busy} onClick={suggest} className="rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50">
-            {busy ? `${t('Đang gọi Agent...')} ${busySec}s` : t('Agent gợi ý ý tưởng')}
+            {busy ? `${t('Đang gọi Agent...')} ${busySec}s` : t('AI gợi ý ý tưởng')}
           </button>
         </div>
         {busy && busySec >= 20 && (
@@ -293,34 +280,15 @@ export function IdeaPage({
             {t('Gemini đang chậm hoặc quá tải, app đang tự thử lại bằng model dự phòng. Nếu quá 2 phút chưa xong, kiểm tra API key trong Cài đặt.')}
           </p>
         )}
-        <div className="space-y-2">
-          {ideas.map((idea) => (
-            <button
-              key={idea.id}
-              onClick={() => setSelected(idea)}
-              className={`block w-full rounded-lg border p-3 text-left ${selected?.id === idea.id ? 'border-indigo-500 bg-slate-800' : 'border-slate-700 bg-slate-900 hover:border-slate-500'}`}
-            >
-              <div className="text-sm font-semibold">{idea.title}</div>
-              <div className="text-xs text-slate-300">{idea.summary}</div>
-              <div className="mt-1 text-[11px] text-slate-500">
-                {idea.hook} · {idea.grounded ? t('Có nguồn tìm kiếm') : t('Chưa kiểm chứng ngày')}
-              </div>
-            </button>
-          ))}
-        </div>
-        {selected && (
-          <button disabled={busy} onClick={() => approve(selected.summary, 'agent', selected.grounded)} className={`mt-3 ${btnPrimary}`}>
-            {t('Duyệt ý tưởng')}: {selected.title}
-          </button>
-        )}
+        <p className="text-[11px] leading-relaxed text-slate-500">{t('5 ý tưởng sẽ hiện ở cột phải để anh duyệt từng bước.')}</p>
       </div>
 
       <div className="mt-4 border-t border-slate-800 pt-3">
         <h2 className="mb-2 text-sm font-semibold">{t('Ý tưởng của bạn')}</h2>
         <textarea className={inputCls} rows={3} value={ownIdea} onChange={(e) => setOwnIdea(e.target.value)} />
         <p className="mt-2 text-[11px] leading-relaxed text-slate-500">{t('App chạy pipeline: Step 1 kịch bản → Step 2 prompt & shot → Step 3 ảnh & dataset → Step 4 LoRA RefMod → Step 5 render → Step 6 nối shot → Final ghép')}</p>
-        <button disabled={!valid || !ownIdea.trim() || busy} onClick={() => approve(ownIdea, 'user')} className={`mt-3 ${btnPrimary}`}>
-          {t('Duyệt ý tưởng')}
+        <button disabled={!valid || !ownIdea.trim() || busy} onClick={() => onOwnIdea(ownIdea.trim(), params)} className={`mt-3 ${btnPrimary}`}>
+          {t('Đưa vào dây chuyền')}
         </button>
       </div>
 

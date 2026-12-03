@@ -10,7 +10,7 @@ export interface SettingsDto {
   workflowPath: string
   imageWorkflowPath: string
   language: 'vi' | 'en'
-  agent: { providerId: 'gemini' | 'meta' | 'stub'; apiKey: string; model: string; apiUrl: string }
+  agent: { providerId: 'gemini' | 'meta' | 'stub'; apiKey: string; model: string; apiUrl: string; prompts?: Partial<import('./pipeline/agentPrompts').AgentPrompts>; datasetPrompts?: Partial<Record<string, string>> }
   health: {
     maxContinuousMinutes: number
     batchRestMinMinutes: number
@@ -33,7 +33,10 @@ export interface VideoApi {
   suggestIdeas(params: ProjectParams): Promise<IdeaSuggestion[]>
   uploadReference(name: string, base64: string, role: ReferenceImage['role']): Promise<ReferenceImage>
   listRefmods(): Promise<string[]>
-  approveAndRun(params: ProjectParams, ideaText: string, source: 'agent' | 'user', grounded?: boolean): Promise<ProjectState>
+  approveAndRun(params: ProjectParams, ideaText: string, source: 'agent' | 'user', grounded?: boolean, mode?: 'manual' | 'auto'): Promise<ProjectState>
+  approveStage(projectId: string): Promise<ProjectState | null>
+  redoStage(projectId: string, step: string): Promise<ProjectState | null>
+  setMode(projectId: string, mode: 'manual' | 'auto'): Promise<ProjectState | null>
   listProjects(): Promise<ProjectState[]>
   deleteProject(projectId: string): Promise<ProjectState[]>
   getProject(projectId: string): Promise<ProjectState | null>

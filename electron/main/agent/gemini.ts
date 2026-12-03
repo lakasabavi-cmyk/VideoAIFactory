@@ -1,3 +1,4 @@
+import { DEFAULT_AGENT_PROMPTS, fillPrompt, type AgentPrompts } from '../../../src/lib/pipeline/agentPrompts'
 import { cleanIdea, ideaIssues } from '../../../src/lib/pipeline/ideas'
 import { parseVisionScore, type VisionScore } from '../../../src/lib/pipeline/qc'
 import type {
@@ -39,6 +40,10 @@ export class GeminiAgent implements AgentProvider {
     protected cfg: AgentConfig,
     private opts: { sleep?: (ms: number) => Promise<void> } = {},
   ) {}
+
+  protected promptFor(key: keyof AgentPrompts): string {
+    return this.cfg.prompts?.[key]?.trim() || DEFAULT_AGENT_PROMPTS[key]
+  }
 
   protected async call(prompt: string, useGrounding: boolean): Promise<GeminiResult> {
     if (!this.cfg.apiKey) throw new Error('Chưa nhập API key của Agent trong Cài đặt.')
@@ -121,9 +126,13 @@ export class GeminiAgent implements AgentProvider {
   async suggestIdeas(params: ProjectParams): Promise<IdeaSuggestion[]> {
     const hasProductRef = (params.referenceImages ?? []).some((r) => r.role === 'product')
     const prompt = [
-      `dựa trên các trend gần đây tạo 5 ý tưởng ngắn gọn cho video ${params.genres.join(', ') || 'ngắn'} ${hasProductRef ? 'quảng cáo sản phẩm trong ảnh tham chiếu' : `về ${params.content}`}`,
-      this.paramsText(params),
-      'Trả về DUY NHẤT một mảng JSON gồm 5 phần tử: {"id":"idea-1","title":"tên ý tưởng","hook":"câu mở đầu thu hút","summary":"nội dung ý tưởng","whyTrend":"trend ý tưởng này dựa trên"}',
+      fillPrompt(this.promptFor('suggestIdeas'), {
+        theLoai: params.genres.join(', ') || 'ngắn',
+        chuDe: hasProductRef ? 'quảng cáo sản phẩm trong ảnh tham chiếu' : `về ${params.content}`,
+        noiDung: params.content,
+        thoiLuong: params.durationSec,
+      }),
+      'Trả về DUY NHẤT JSON: {"product":"giới thiệu ngắn gọn sản phẩm/chủ đề","ideas":[{"trend":"tên trend","idea":"nội dung ý tưởng","message":"thông điệp"}]}',
     ].join('\n\n')
     // Có ảnh tham chiếu thì gửi kèm ảnh để Agent nhìn thấy sản phẩm/nhân vật như trên web.
     const refPaths = (params.referenceImages ?? []).map((r) => r.file)
@@ -143,7 +152,23 @@ export class GeminiAgent implements AgentProvider {
       }
     }
     log('info', `Agent gợi ý ý tưởng (grounded=${result.grounded}): ${result.text.slice(0, 600)}`)
-    let ideas = extractJson<IdeaSuggestion[]>(result.text).map(cleanIdea)
+    const parseIdeas = (text: string): IdeaSuggestion[] => {
+      const raw = extractJson<unknown>(text)
+      if (Array.isArray(raw)) return (raw as IdeaSuggestion[]).map(cleanIdea)
+      const obj = raw as { product?: string; ideas?: { trend?: string; idea?: string; message?: string }[] }
+      return (obj.ideas ?? []).map((it, i) =>
+        cleanIdea({
+          id: `idea-${i + 1}`,
+          title: it.trend ?? '',
+          hook: it.message ?? '',
+          summary: it.idea ?? '',
+          whyTrend: it.trend ?? '',
+          productNote: obj.product,
+          grounded: false,
+        }),
+      )
+    }
+    let ideas = parseIdeas(result.text)
     const issues = ideaIssues(ideas)
     if (issues.length > 0) {
       log('warn', `Ý tưởng chưa đủ cấu trúc (${issues.join(' ')}), gọi lại một vòng.`)
@@ -155,7 +180,7 @@ export class GeminiAgent implements AgentProvider {
       ].join('\n\n')
       const retry = await this.call(fixPrompt, false)
       log('info', `Agent viết lại ý tưởng: ${retry.text.slice(0, 600)}`)
-      ideas = extractJson<IdeaSuggestion[]>(retry.text).map(cleanIdea)
+      ideas = parseIdeas(retry.text)
       const retryIssues = ideaIssues(ideas)
       if (retryIssues.length > 0) log('warn', `Ý tưởng viết lại vẫn thiếu cấu trúc: ${retryIssues.join(' ')}`)
       return ideas.map((i) => ({ ...i, grounded: result.grounded }))
@@ -165,7 +190,7 @@ export class GeminiAgent implements AgentProvider {
 
   async analyzeIdea(ideaText: string, params: ProjectParams) {
     const prompt = [
-      'Phân tích ý tưởng video sau cho việc tạo bằng AI video (MiniMax H3): điểm mạnh, hook tiềm năng, chỗ khó với AI cần sửa, cách triển khai thành diễn biến.',
+      this.promptFor('analyzeIdea'),
       `Ý tưởng: ${ideaText}`,
       this.paramsText(params),
       'Trả về DUY NHẤT JSON: {"analysis":"...","risks":["..."]}',
@@ -176,7 +201,12 @@ export class GeminiAgent implements AgentProvider {
 
   async writeScript(ideaText: string, analysis: string, params: ProjectParams): Promise<ScriptDoc> {
     const prompt = [
-      `Bạn là một đạo diễn tài ba, hãy tạo cho tôi một kịch bản video ${params.genres.join(', ') || ''} khoảng ${params.durationSec}s cho ý tưởng đã duyệt dưới đây. Tùy thuộc vào góc máy quay để chia video làm các cảnh quay ngắn dưới 5 giây. Tổng thời gian của các cảnh dự kiến ${params.durationSec}s.`,
+      fillPrompt(this.promptFor('writeScript'), {
+        theLoai: params.genres.join(', ') || '',
+        thoiLuong: params.durationSec,
+        yTuong: ideaText,
+        phanTich: analysis,
+      }),
       `Ý tưởng đã duyệt: ${ideaText}`,
       `Phân tích: ${analysis}`,
       this.paramsText(params),
@@ -192,7 +222,7 @@ export class GeminiAgent implements AgentProvider {
 
   async breakdownShots(script: ScriptDoc, params: ProjectParams): Promise<Shot[]> {
     const prompt = [
-      'chuyển thể kịch bản thành các cảnh quay, mỗi cảnh quay là 1 shot nhỏ hơn 5s, có đủ các chi tiết về ống kính, ánh sáng, góc máy, chuyển động máy, bố cục và trục hành động',
+      this.promptFor('breakdownShots'),
       `Kịch bản: ${JSON.stringify(script)}`,
       this.paramsText(params),
       'Trả về DUY NHẤT một mảng JSON các cảnh quay: [{"id":"S1","framesUsed":96,"join":"CONTINUE|NEW_ANGLE|FL2VA_LOCK","camera":"góc máy và chuyển động máy","lens":"ống kính","lighting":"ánh sáng","composition":"bố cục","actionAxis":"trục hành động","firstFrame":"mô tả khung hình đầu","lastFrame":"mô tả khung hình cuối","dialogue":{"speaker":"...","line":"..."}}] — framesUsed là số frame ở 24fps, mỗi shot dưới 120 frame, tổng framesUsed khớp thời lượng mục tiêu.',
@@ -206,7 +236,7 @@ export class GeminiAgent implements AgentProvider {
     // Thiếu prompt shot nào thì gọi lại một lần; vẫn thiếu thì báo lỗi rõ ràng,
     // app không tự dựng prompt thay Agent.
     const prompt = [
-      'Dựa trên các shot quay tạo prompt để tạo video bằng minimax H3 với first frame, last frame, refmod, gọi nhân vật là subject 1, mỗi prompt là shot quay có thời lượng tương ứng',
+      this.promptFor('writePrompts'),
       `Kịch bản: ${script.title} — ${script.logline}`,
       this.paramsText(params),
       `Các shot quay: ${JSON.stringify(shots)}`,
@@ -292,7 +322,7 @@ export class GeminiAgent implements AgentProvider {
 
   async designCharacter(params: ProjectParams, script: ScriptDoc): Promise<CharacterBrief> {
     const prompt = [
-      'dựa trên kịch bản video tạo một prompt để tạo ảnh close-up chính diện nhân vật chính làm tham chiếu và giữ sự nhất quán bằng minimax h3 image',
+      this.promptFor('designCharacter'),
       `Kịch bản: ${JSON.stringify({ title: script.title, style: script.style, logline: script.logline, beats: script.beats.map((b) => ({ title: b.title, visual: b.visual ?? b.action })) })}`,
       this.paramsText(params),
       'Trả về DUY NHẤT JSON: {"kind":"human|creature","description":"mô tả ngoại hình nhân vật tiếng Anh","outfit":"trang phục chuẩn tiếng Anh dùng xuyên suốt (sinh vật không mặc đồ thì để trống)","moleSide":"none|left|right","frontPrompt":"prompt tiếng Anh tạo ảnh close-up chính diện nhân vật chính"}',
@@ -316,7 +346,7 @@ export class GeminiAgent implements AgentProvider {
   ): Promise<Record<string, { first: string; last?: string }>> {
     const hasAttachments = (params.referenceImages ?? []).length > 0 || Boolean(brief)
     const prompt = [
-      'dựa trên từng shot quay dưới đây tạo prompt tiếng Anh để tạo hình ảnh first frame tạo video h3 (và last frame cho shot FL2VA_LOCK)',
+      this.promptFor('writeKeyframePrompts'),
       hasAttachments
         ? 'có ảnh đính kèm: mỗi prompt phải có ghi chú sử dụng ảnh đính kèm làm tham chiếu'
         : '',

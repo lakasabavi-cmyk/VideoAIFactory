@@ -153,3 +153,57 @@ ghi GIỮ VI thì giữ tiếng Việt.
 | Ống kính | Lens |
 | Bố cục | Composition |
 | Ánh sáng | Lighting |
+| Thông điệp | Message |
+| Chưa kiểm chứng | Unverified |
+| Prompt gửi Agent theo step | Agent prompts by step |
+| Sửa câu lệnh gửi cho Agent ở từng bước. Phần dữ liệu (kịch bản, shot quay, thông số) và định dạng JSON app tự kèm theo sau prompt này. | Edit the instruction sent to the Agent at each step. The app appends the data (script, shots, parameters) and the JSON format after this prompt. |
+| Đặt lại mặc định | Reset to default |
+| Step 0 · Gợi ý ý tưởng | Step 0 · Idea suggestions |
+| Step 0 · Phân tích ý tưởng đã duyệt | Step 0 · Analyze approved idea |
+| Step 1 · Tạo kịch bản | Step 1 · Write script |
+| Step 2 · Chuyển thể thành cảnh quay | Step 2 · Convert to shots |
+| Step 2 · Tạo prompt video H3 | Step 2 · Write H3 video prompts |
+| Step 3 · Prompt ảnh nhân vật chính diện | Step 3 · Front character image prompt |
+| Step 3 · Prompt first/last frame | Step 3 · First/last frame prompts |
+| {theLoai} = thể loại đã chọn, {chuDe} = "quảng cáo sản phẩm trong ảnh tham chiếu" khi có ảnh sản phẩm, hoặc "về {nội dung}". Có ảnh tham chiếu thì app gửi kèm ảnh. | {theLoai} = chosen genre, {chuDe} = "advertise the product in the reference image" when a product image exists, otherwise "about {content}". Reference images are attached automatically. |
+| App kèm theo ý tưởng và thông số form. | The app appends the idea and form parameters. |
+| {theLoai}, {thoiLuong} tự thay. App kèm theo ý tưởng đã duyệt, phân tích, thông số và định dạng kịch bản (phong cách, âm thanh, từng nhịp). | {theLoai} and {thoiLuong} are substituted. The app appends the approved idea, analysis, parameters and the script format (style, sound, beats). |
+| App kèm theo kịch bản và định dạng shot (số frame, nối tiếp/cảnh mới, khung đầu/cuối). | The app appends the script and the shot format (frames, continue/new angle, first/last frame). |
+| App kèm theo các shot quay và định dạng trả về. | The app appends the shots and the reply format. |
+| App kèm theo kịch bản. Chỉ chạy khi kịch bản có nhân vật/sinh vật cần nhất quán. | The app appends the script. Runs only when the script has a character/creature needing consistency. |
+| App kèm theo các shot quay; có ảnh đính kèm thì tự thêm ghi chú sử dụng ảnh đính kèm. | The app appends the shots; with attachments it adds the use-the-attached-image note automatically. |
+| Prompt dataset theo góc | Dataset prompts by angle |
+| Ảnh chân dung chính diện đã tạo làm tham chiếu <picture 1> để tạo các góc còn lại. App tự kèm trang phục chuẩn của nhân vật sau prompt. | The generated front portrait is the <picture 1> reference for the other angles. The app appends the character's standard outfit after the prompt. |
+| Chính diện (dự phòng khi Agent không trả prompt) | Front (fallback when the Agent returns no prompt) |
+| 3/4 phải | Three-quarter right |
+| 3/4 trái | Three-quarter left |
+| Nghiêng | Profile |
+| Sau lưng | Back |
+| Toàn thân | Full body |
+| Chờ duyệt | Waiting for approval |
+| Step xong rồi. Xem kết quả ở cột phải, đạt thì chạy tiếp step sau, chưa đạt thì chạy lại step này. | Step finished. Check the result on the right; approve to run the next step, or redo this step. |
+| Đạt — chạy step tiếp | Approved — run next step |
+| Chạy lại step này | Redo this step |
+| Chế độ | Mode |
+| Thủ công | Manual |
+| Tự động | Automatic |
+| Chế độ chạy | Run mode |
+| Thủ công — duyệt từng step | Manual — approve each step |
+| Dây chuyền | Pipeline |
+| Bấm AI gợi ý ý tưởng ở cột giữa, hoặc nhập ý tưởng của bạn rồi bấm Đưa vào dây chuyền. | Click AI idea suggestions in the middle column, or type your idea and click Add to pipeline. |
+| Duyệt ý tưởng — tạo kịch bản | Approve idea — write script |
+| Đang gửi Agent... | Sending to Agent... |
+| Ý tưởng đã duyệt | Approved idea |
+| Agent đang tạo kịch bản... | Agent is writing the script... |
+| Chuyển thể kịch bản thành prompt | Convert script to prompts |
+| Chạy lại kịch bản | Redo script |
+| Agent đang chuyển thể kịch bản... | Agent is converting the script... |
+| Tạo ảnh nhân vật | Create character images |
+| Tạo ảnh first frame | Create first-frame images |
+| Chạy lại chuyển thể | Redo conversion |
+| Đang tạo ảnh nhân vật... | Creating character images... |
+| Ảnh nhân vật đã xong. Tạm dừng tại đây để kiểm tra — bước tiếp theo sẽ code sau khi bước này hoàn thiện. | Character images done. Paused here for review — the next step will be built once this one is complete. |
+| Chạy lại tạo ảnh | Redo images |
+| 5 ý tưởng sẽ hiện ở cột phải để anh duyệt từng bước. | The 5 ideas will appear in the right column for step-by-step approval. |
+| Đưa vào dây chuyền | Add to pipeline |
+| AI gợi ý ý tưởng | AI idea suggestions |

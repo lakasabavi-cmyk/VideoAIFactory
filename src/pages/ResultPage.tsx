@@ -2,10 +2,25 @@ import { useEffect, useState } from 'react'
 import { api, mediaUrl } from '../lib/api'
 import { t } from '../lib/i18n'
 import { panelCls, panelHeadCls, panelTitleCls } from '../lib/ui'
-import type { ProjectState } from '../lib/pipeline/types'
+import type { IdeaSuggestion, ProjectParams, ProjectState } from '../lib/pipeline/types'
 
-export function ResultPage({ projectId, selectedStep }: { projectId: string | null; selectedStep: string | null }) {
+export function ResultPage({
+  projectId,
+  selectedStep,
+  flow,
+  onStarted,
+}: {
+  projectId: string | null
+  selectedStep: string | null
+  flow: { ideas: IdeaSuggestion[]; ownIdea: string; params: ProjectParams | null }
+  onStarted: (projectId: string) => void
+}) {
   const [state, setState] = useState<ProjectState | null>(null)
+  const [picked, setPicked] = useState<IdeaSuggestion | null>(null)
+  const [approving, setApproving] = useState(false)
+  useEffect(() => {
+    setPicked(flow.ideas[0] ?? null)
+  }, [flow.ideas])
   useEffect(() => {
     if (!selectedStep) return
     document.getElementById(`result-${selectedStep}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
@@ -20,15 +35,81 @@ export function ResultPage({ projectId, selectedStep }: { projectId: string | nu
     })
   }, [projectId])
 
-  if (!state)
+  if (!state) {
+    const hasFlow = flow.ideas.length > 0 || flow.ownIdea.trim().length > 0
+    const approveIdea = async () => {
+      if (!flow.params) return
+      setApproving(true)
+      try {
+        const text = flow.ownIdea.trim()
+          ? flow.ownIdea.trim()
+          : picked
+            ? `${picked.title}. ${picked.summary}${picked.hook ? ` Thông điệp: ${picked.hook}` : ''}`
+            : ''
+        if (!text) return
+        const st = await api.approveAndRun(flow.params, text, flow.ownIdea.trim() ? 'user' : 'agent', picked?.grounded, 'manual')
+        onStarted(st.projectId)
+      } finally {
+        setApproving(false)
+      }
+    }
     return (
       <section className={`${panelCls} min-w-0 flex-1`}>
         <div className={panelHeadCls}>
-          <h2 className={panelTitleCls}>{t('Kết quả')}</h2>
+          <h2 className={panelTitleCls}>{t('Dây chuyền')}</h2>
         </div>
-        <p className="px-3 py-4 text-xs leading-relaxed text-slate-500">{t('Chưa có project nào')}</p>
+        <div className="min-h-0 flex-1 overflow-y-auto p-3">
+          {!hasFlow && (
+            <p className="text-xs leading-relaxed text-slate-500">
+              {t('Bấm AI gợi ý ý tưởng ở cột giữa, hoặc nhập ý tưởng của bạn rồi bấm Đưa vào dây chuyền.')}
+            </p>
+          )}
+          {hasFlow && (
+            <section id="result-idea">
+              <h3 className="font-semibold">{t('Ý tưởng')}</h3>
+              {flow.ideas[0]?.productNote && (
+                <p className="mt-1 text-xs leading-relaxed text-slate-300">{flow.ideas[0].productNote}</p>
+              )}
+              <div className="mt-2 space-y-2">
+                {flow.ownIdea.trim() ? (
+                  <div className="rounded-lg border border-indigo-500 bg-slate-800 p-3">
+                    <div className="text-sm text-slate-100">{flow.ownIdea}</div>
+                    <div className="mt-1 text-[11px] text-slate-500">{t('Ý tưởng của bạn')}</div>
+                  </div>
+                ) : (
+                  flow.ideas.map((idea) => (
+                    <button
+                      key={idea.id}
+                      onClick={() => setPicked(idea)}
+                      className={`block w-full rounded-lg border p-3 text-left ${picked?.id === idea.id ? 'border-indigo-500 bg-slate-800' : 'border-slate-700 bg-slate-900 hover:border-slate-500'}`}
+                    >
+                      <div className="text-sm font-semibold">{idea.title}</div>
+                      <div className="text-xs text-slate-300">{idea.summary}</div>
+                      {idea.hook && (
+                        <div className="mt-1 text-[11px] text-slate-400">
+                          {t('Thông điệp')}: {idea.hook}
+                        </div>
+                      )}
+                      <div className="mt-0.5 text-[11px] text-slate-500">
+                        {idea.grounded ? t('Có nguồn tìm kiếm') : t('Chưa kiểm chứng')}
+                      </div>
+                    </button>
+                  ))
+                )}
+              </div>
+              <button
+                disabled={approving || (!flow.ownIdea.trim() && !picked)}
+                onClick={approveIdea}
+                className="mt-3 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
+              >
+                {approving ? t('Đang gửi Agent...') : t('Duyệt ý tưởng — tạo kịch bản')}
+              </button>
+            </section>
+          )}
+        </div>
       </section>
     )
+  }
 
   const report = state.qcReport
   return (
@@ -40,6 +121,14 @@ export function ResultPage({ projectId, selectedStep }: { projectId: string | nu
         </span>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto p-3">
+        <section id="result-idea">
+          <h3 className="font-semibold">{t('Ý tưởng đã duyệt')}</h3>
+          <p className="mt-1 text-sm leading-relaxed text-slate-300">{state.idea.text}</p>
+          {state.runStatus === 'running' && !state.script && (
+            <p className="mt-2 text-xs text-indigo-300">{t('Agent đang tạo kịch bản...')}</p>
+          )}
+        </section>
+
         {state.masterFile && (
           <section id="result-final" className={selectedStep === 'final' ? 'rounded-lg ring-1 ring-indigo-500/60 p-2 -m-2' : ''}>
             <div className="flex items-center justify-between">
@@ -69,6 +158,17 @@ export function ResultPage({ projectId, selectedStep }: { projectId: string | nu
               <div className="mt-2 text-xs text-slate-400">
                 {report.totalFrames} frame · {report.durationSec}s
                 {report.refmodIdentityScore !== undefined && ` · RefMod ${report.refmodIdentityScore}/10`}
+              </div>
+            )}
+            {state.runStatus === 'waiting' && state.gateStep === 'step3' && (
+              <div className="mt-3 rounded-lg border border-amber-800 bg-amber-950/40 p-3">
+                <p className="text-xs text-amber-200">{t('Ảnh nhân vật đã xong. Tạm dừng tại đây để kiểm tra — bước tiếp theo sẽ code sau khi bước này hoàn thiện.')}</p>
+                <button
+                  className="mt-2 rounded-lg border border-slate-600 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800"
+                  onClick={() => void api.redoStage(state.projectId, 'step3')}
+                >
+                  {t('Chạy lại tạo ảnh')}
+                </button>
               </div>
             )}
           </section>
@@ -123,6 +223,17 @@ export function ResultPage({ projectId, selectedStep }: { projectId: string | nu
                 ))}
               </div>
             )}
+            {state.runStatus === 'waiting' && state.gateStep === 'step3' && (
+              <div className="mt-3 rounded-lg border border-amber-800 bg-amber-950/40 p-3">
+                <p className="text-xs text-amber-200">{t('Ảnh nhân vật đã xong. Tạm dừng tại đây để kiểm tra — bước tiếp theo sẽ code sau khi bước này hoàn thiện.')}</p>
+                <button
+                  className="mt-2 rounded-lg border border-slate-600 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800"
+                  onClick={() => void api.redoStage(state.projectId, 'step3')}
+                >
+                  {t('Chạy lại tạo ảnh')}
+                </button>
+              </div>
+            )}
           </section>
         )}
 
@@ -134,6 +245,17 @@ export function ResultPage({ projectId, selectedStep }: { projectId: string | nu
               <p className="mt-1 text-xs text-slate-400">
                 {t('Điểm nhận diện clip test')}: {state.refmod.identityScore}/10
               </p>
+            )}
+            {state.runStatus === 'waiting' && state.gateStep === 'step3' && (
+              <div className="mt-3 rounded-lg border border-amber-800 bg-amber-950/40 p-3">
+                <p className="text-xs text-amber-200">{t('Ảnh nhân vật đã xong. Tạm dừng tại đây để kiểm tra — bước tiếp theo sẽ code sau khi bước này hoàn thiện.')}</p>
+                <button
+                  className="mt-2 rounded-lg border border-slate-600 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800"
+                  onClick={() => void api.redoStage(state.projectId, 'step3')}
+                >
+                  {t('Chạy lại tạo ảnh')}
+                </button>
+              </div>
             )}
           </section>
         )}
@@ -179,6 +301,17 @@ export function ResultPage({ projectId, selectedStep }: { projectId: string | nu
               </div>
             )}
 
+            {state.runStatus === 'waiting' && state.gateStep === 'step3' && (
+              <div className="mt-3 rounded-lg border border-amber-800 bg-amber-950/40 p-3">
+                <p className="text-xs text-amber-200">{t('Ảnh nhân vật đã xong. Tạm dừng tại đây để kiểm tra — bước tiếp theo sẽ code sau khi bước này hoàn thiện.')}</p>
+                <button
+                  className="mt-2 rounded-lg border border-slate-600 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800"
+                  onClick={() => void api.redoStage(state.projectId, 'step3')}
+                >
+                  {t('Chạy lại tạo ảnh')}
+                </button>
+              </div>
+            )}
           </section>
         )}
 
@@ -249,6 +382,25 @@ export function ResultPage({ projectId, selectedStep }: { projectId: string | nu
               {t('Khả thi')}: {state.script.feasibility.score}/16 · {state.script.feasibility.verdict}
               {state.script.feasibility.notes.length > 0 && ` · ${state.script.feasibility.notes.join(' ')}`}
             </p>
+            {state.runStatus === 'waiting' && state.gateStep === 'step1' && (
+              <div className="mt-3 flex gap-2">
+                <button
+                  className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500"
+                  onClick={() => void api.approveStage(state.projectId)}
+                >
+                  {t('Chuyển thể kịch bản thành prompt')}
+                </button>
+                <button
+                  className="rounded-lg border border-slate-600 px-3 py-2 text-sm text-slate-200 hover:bg-slate-800"
+                  onClick={() => void api.redoStage(state.projectId, 'step1')}
+                >
+                  {t('Chạy lại kịch bản')}
+                </button>
+              </div>
+            )}
+            {state.runStatus === 'running' && state.stage === 'shots' && (
+              <p className="mt-2 text-xs text-indigo-300">{t('Agent đang chuyển thể kịch bản...')}</p>
+            )}
           </section>
         )}
 
@@ -304,6 +456,25 @@ export function ResultPage({ projectId, selectedStep }: { projectId: string | nu
                 )
               })}
             </div>
+            {state.runStatus === 'waiting' && state.gateStep === 'step2' && (
+              <div className="mt-3 flex gap-2">
+                <button
+                  className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500"
+                  onClick={() => void api.approveStage(state.projectId)}
+                >
+                  {state.needsCharacter && !state.needsCharacter.value ? t('Tạo ảnh first frame') : t('Tạo ảnh nhân vật')}
+                </button>
+                <button
+                  className="rounded-lg border border-slate-600 px-3 py-2 text-sm text-slate-200 hover:bg-slate-800"
+                  onClick={() => void api.redoStage(state.projectId, 'step2')}
+                >
+                  {t('Chạy lại chuyển thể')}
+                </button>
+              </div>
+            )}
+            {state.runStatus === 'running' && state.stage === 'datasheet' && (
+              <p className="mt-2 text-xs text-indigo-300">{t('Đang tạo ảnh nhân vật...')}</p>
+            )}
           </section>
         )}
       </div>

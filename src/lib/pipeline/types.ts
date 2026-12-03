@@ -55,6 +55,8 @@ export interface IdeaSuggestion {
   hook: string
   summary: string
   whyTrend: string
+  /** Giới thiệu sản phẩm/chủ đề Agent nhận diện từ ảnh tham chiếu. */
+  productNote?: string
   characterHint?: string
   settingHint?: string
   /** true khi gợi ý dựa trên tìm kiếm có nguồn; false = chưa kiểm chứng. */
@@ -240,7 +242,13 @@ export interface ProjectState {
   params: ProjectParams
   idea: { text: string; source: 'agent' | 'user'; grounded?: boolean }
   stage: StageId
-  runStatus: 'idle' | 'running' | 'paused' | 'stopped' | 'done' | 'error'
+  runStatus: 'idle' | 'running' | 'paused' | 'stopped' | 'done' | 'error' | 'waiting'
+  /** Chế độ chạy: manual = dừng duyệt sau từng step; auto = chạy thẳng. */
+  mode?: 'manual' | 'auto'
+  /** Các step người dùng đã duyệt đạt (chế độ manual). */
+  approvedSteps?: string[]
+  /** Step đang chờ duyệt (runStatus = waiting). */
+  gateStep?: string
   pauseReason?: string
   script?: ScriptDoc
   shots: Shot[]

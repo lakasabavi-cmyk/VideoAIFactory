@@ -6,6 +6,7 @@ import { IdeaPage } from './pages/IdeaPage'
 import { ProgressPage } from './pages/ProgressPage'
 import { ResultPage } from './pages/ResultPage'
 import { SettingsPage } from './pages/SettingsPage'
+import type { IdeaSuggestion, ProjectParams } from './lib/pipeline/types'
 
 type Page = 'workshop' | 'settings'
 
@@ -17,6 +18,12 @@ export default function App() {
   const [gpu, setGpu] = useState<{ tempC: number; utilPercent: number } | null>(null)
   const [comfy, setComfy] = useState<{ online: boolean; running: number; pending: number } | null>(null)
   const [agentLabel, setAgentLabel] = useState('')
+  // Dây chuyền thủ công: ý tưởng từ cột giữa chuyển sang cột phải để duyệt từng bước.
+  const [flow, setFlow] = useState<{ ideas: IdeaSuggestion[]; ownIdea: string; params: ProjectParams | null }>({
+    ideas: [],
+    ownIdea: '',
+    params: null,
+  })
 
   useEffect(() => {
     api
@@ -105,8 +112,16 @@ export default function App() {
               selectedStep={selectedStep}
               onSelectStep={setSelectedStep}
             />
-            <IdeaPage onStarted={(id) => setProjectId(id)} />
-            <ResultPage projectId={projectId} selectedStep={selectedStep} />
+            <IdeaPage
+              onIdeas={(ideas, params) => setFlow({ ideas, ownIdea: '', params })}
+              onOwnIdea={(text, params) => setFlow({ ideas: [], ownIdea: text, params })}
+            />
+            <ResultPage
+              projectId={projectId}
+              selectedStep={selectedStep}
+              flow={flow}
+              onStarted={(id) => setProjectId(id)}
+            />
           </div>
         </div>
         <div className={`h-full overflow-y-auto ${page === 'settings' ? '' : 'hidden'}`}>

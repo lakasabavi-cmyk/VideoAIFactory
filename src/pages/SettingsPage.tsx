@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { api, type SettingsDto } from '../lib/api'
 import { setLang, t } from '../lib/i18n'
 import { btnPrimary, inputCls, labelCls } from '../lib/ui'
+import { AGENT_PROMPT_STEPS, DATASET_ANGLES, DATASET_ANGLE_LABELS, DEFAULT_AGENT_PROMPTS, DEFAULT_DATASET_PROMPTS, type AgentPrompts } from '../lib/pipeline/agentPrompts'
 
 const MODEL_PRESETS = ['gemini-3.8-flash', 'gemini-3.5-flash-lite']
 const META_MODEL_PRESETS = ['muse-spark-1.3', 'muse-wonder-1.0']
@@ -125,6 +126,79 @@ export function SettingsPage() {
               {testResult.ok ? '✓ ' : '✗ '}{testResult.message}
             </span>
           )}
+        </div>
+      </section>
+      <section className="rounded-xl border border-slate-800 bg-slate-900 p-4">
+        <h2 className="mb-1 text-sm font-semibold">{t('Prompt dataset theo góc')}</h2>
+        <p className="mb-3 text-xs leading-relaxed text-slate-400">
+          {t('Ảnh chân dung chính diện đã tạo làm tham chiếu <picture 1> để tạo các góc còn lại. App tự kèm trang phục chuẩn của nhân vật sau prompt.')}
+        </p>
+        <div className="space-y-4">
+          {DATASET_ANGLES.map((angle) => {
+            const value = s.agent.datasetPrompts?.[angle] ?? DEFAULT_DATASET_PROMPTS[angle]
+            const isDefault = value === DEFAULT_DATASET_PROMPTS[angle]
+            return (
+              <div key={angle}>
+                <div className="flex items-center justify-between">
+                  <span className={labelCls}>{t(DATASET_ANGLE_LABELS[angle])}</span>
+                  {!isDefault && (
+                    <button
+                      className="text-[11px] text-indigo-300 hover:text-indigo-200"
+                      onClick={() =>
+                        setAgent({ datasetPrompts: { ...s.agent.datasetPrompts, [angle]: DEFAULT_DATASET_PROMPTS[angle] } })
+                      }
+                    >
+                      {t('Đặt lại mặc định')}
+                    </button>
+                  )}
+                </div>
+                <textarea
+                  className={`${inputCls} mt-1 min-h-24`}
+                  value={value}
+                  onChange={(e) =>
+                    setAgent({ datasetPrompts: { ...s.agent.datasetPrompts, [angle]: e.target.value } })
+                  }
+                />
+              </div>
+            )
+          })}
+        </div>
+      </section>
+      <section className="rounded-xl border border-slate-800 bg-slate-900 p-4">
+        <h2 className="mb-1 text-sm font-semibold">{t('Prompt gửi Agent theo step')}</h2>
+        <p className="mb-3 text-xs leading-relaxed text-slate-400">
+          {t('Sửa câu lệnh gửi cho Agent ở từng bước. Phần dữ liệu (kịch bản, shot quay, thông số) và định dạng JSON app tự kèm theo sau prompt này.')}
+        </p>
+        <div className="space-y-4">
+          {AGENT_PROMPT_STEPS.map((step) => {
+            const value = s.agent.prompts?.[step.key] ?? DEFAULT_AGENT_PROMPTS[step.key]
+            const isDefault = value === DEFAULT_AGENT_PROMPTS[step.key]
+            return (
+              <div key={step.key}>
+                <div className="flex items-center justify-between">
+                  <span className={labelCls}>{t(step.label)}</span>
+                  {!isDefault && (
+                    <button
+                      className="text-[11px] text-indigo-300 hover:text-indigo-200"
+                      onClick={() =>
+                        setAgent({ prompts: { ...s.agent.prompts, [step.key]: DEFAULT_AGENT_PROMPTS[step.key] } })
+                      }
+                    >
+                      {t('Đặt lại mặc định')}
+                    </button>
+                  )}
+                </div>
+                <textarea
+                  className={`${inputCls} mt-1 min-h-16`}
+                  value={value}
+                  onChange={(e) =>
+                    setAgent({ prompts: { ...s.agent.prompts, [step.key]: e.target.value } })
+                  }
+                />
+                <p className="mt-1 text-[11px] leading-relaxed text-slate-500">{t(step.hint)}</p>
+              </div>
+            )
+          })}
         </div>
       </section>
 

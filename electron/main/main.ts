@@ -157,7 +157,8 @@ function registerIpc() {
       params: ProjectParams,
       ideaText: string,
       source: 'agent' | 'user',
-      grounded?: boolean
+      grounded?: boolean,
+      mode?: 'manual' | 'auto'
     ) => {
       const now = new Date().toISOString()
       const projectId = newProjectId()
@@ -182,6 +183,8 @@ function registerIpc() {
         idea: { text: ideaText, source, grounded },
         stage: 'script',
         runStatus: 'running',
+        mode: mode ?? 'manual',
+        approvedSteps: [],
         shots: [],
         batches: [],
         currentBatchIndex: 0,
@@ -195,6 +198,25 @@ function registerIpc() {
       return state
     }
   )
+
+  ipcMain.handle('project:approve-stage', async (_e, projectId: string) => {
+    const st = loadProject(projectId)
+    if (!st) return null
+    void getRunner().approveStage(st)
+    return st
+  })
+  ipcMain.handle('project:redo-stage', async (_e, projectId: string, step: string) => {
+    const st = loadProject(projectId)
+    if (!st) return null
+    void getRunner().redoStage(st, step)
+    return st
+  })
+  ipcMain.handle('project:set-mode', async (_e, projectId: string, mode: 'manual' | 'auto') => {
+    const st = loadProject(projectId)
+    if (!st) return null
+    void getRunner().setMode(st, mode)
+    return st
+  })
 
   ipcMain.handle('project:list', () => listProjects())
   ipcMain.handle('project:delete', (_e, projectId: string) => {
