@@ -1608,7 +1608,9 @@ export class PipelineRunner {
   async redoStage(state: ProjectState, step: string): Promise<ProjectState> {
     const order = ['step2', 'step3', 'step4', 'step5', 'step6', 'step7', 'step8', 'step9']
     const idx = order.indexOf(step)
-    const approved = (state.approvedSteps ?? []).filter((s) => order.indexOf(s) < idx)
+    // step4.1 thuộc step4, step7.0 thuộc step7: chạy lại từ bước chính là bỏ duyệt cả bước con
+    const baseIdx = (s: string) => order.indexOf(s.split('.')[0] === 'step4' ? 'step4' : s.split('.')[0] === 'step7' ? 'step7' : s)
+    const approved = (state.approvedSteps ?? []).filter((s) => baseIdx(s) < idx)
     const timings = { ...(state.stepTimings ?? {}) }
     for (const k of Object.keys(timings)) {
       const base = k.split('.')[0]
@@ -1641,10 +1643,13 @@ export class PipelineRunner {
         refmodStep: undefined,
         refmod: undefined,
         needsCharacter: undefined,
+        characterBrief: undefined,
+        dedupePlan: undefined,
+        masterFile: undefined,
         stage: 'shots',
       }
     } else if (idx === 2) {
-      next = { ...next, datasheet: [], datasheetCheck: undefined, keyframes: {}, refmodStep: undefined, refmod: undefined, dedupePlan: undefined, stage: 'front' }
+      next = { ...next, datasheet: [], datasheetCheck: undefined, keyframes: {}, refmodStep: undefined, refmod: undefined, dedupePlan: undefined, masterFile: undefined, stage: 'front' }
     } else if (idx === 3) {
       next = {
         ...next,

@@ -534,8 +534,8 @@ export function ResultPage({
                 {t('Bộ datasheet chưa đủ điều kiện qua Step 6: còn ảnh chưa đạt kiểm tra, tạo lại các ảnh đó trước.')}
               </p>
             )}
-            {state.runStatus === 'waiting' && state.gateStep === 'step5' && (
-              <div className="mt-3 flex gap-2">
+            <div className="mt-3 flex gap-2">
+              {state.runStatus === 'waiting' && state.gateStep === 'step5' && (
                 <button
                   className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-40"
                   disabled={(state.datasheetCheck ?? []).length < 7 || (state.datasheetCheck ?? []).some((c) => !c.ok)}
@@ -543,14 +543,14 @@ export function ResultPage({
                 >
                   {t('Tạo lora refmod')}
                 </button>
-                <button
-                  className="rounded-lg border border-slate-600 px-3 py-2 text-sm text-slate-200 hover:bg-slate-800"
-                  onClick={() => void api.redoStage(state.projectId, 'step5')}
-                >
-                  {t('Chạy lại datasheet')}
-                </button>
-              </div>
-            )}
+              )}
+              <button
+                className="rounded-lg border border-slate-600 px-3 py-2 text-sm text-slate-200 hover:bg-slate-800"
+                onClick={() => void api.redoStage(state.projectId, 'step5')}
+              >
+                {t('Chạy lại từ bước này')}
+              </button>
+            </div>
             {state.stepTimings?.step6?.error && (
               <p className="mt-2 text-xs leading-relaxed text-red-300">{state.stepTimings.step6.error}</p>
             )}
@@ -574,22 +574,22 @@ export function ResultPage({
                 {t('Điểm nhận diện clip test')}: {state.refmod.identityScore}/10
               </p>
             )}
-            {state.runStatus === 'waiting' && state.gateStep === 'step6' && (
-              <div className="mt-3 flex gap-2">
+            <div className="mt-3 flex gap-2">
+              {state.runStatus === 'waiting' && state.gateStep === 'step6' && (
                 <button
                   className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500"
                   onClick={() => void api.approveStage(state.projectId, 'step6')}
                 >
                   {t('Tạo first frame')}
                 </button>
-                <button
-                  className="rounded-lg border border-slate-600 px-3 py-2 text-sm text-slate-200 hover:bg-slate-800"
-                  onClick={() => void api.redoStage(state.projectId, 'step6')}
-                >
-                  {t('Chạy lại lora')}
-                </button>
-              </div>
-            )}
+              )}
+              <button
+                className="rounded-lg border border-slate-600 px-3 py-2 text-sm text-slate-200 hover:bg-slate-800"
+                onClick={() => void api.redoStage(state.projectId, 'step6')}
+              >
+                {t('Chạy lại từ bước này')}
+              </button>
+            </div>
             {state.stepTimings?.step7?.error && (
               <p className="mt-2 text-xs leading-relaxed text-red-300">{state.stepTimings.step7.error}</p>
             )}
@@ -685,22 +685,22 @@ export function ResultPage({
                 )
               })}
             </div>
-            {state.runStatus === 'waiting' && state.gateStep === 'step8' && (
-              <div className="mt-3 flex gap-2">
+            <div className="mt-3 flex gap-2">
+              {state.runStatus === 'waiting' && state.gateStep === 'step8' && (
                 <button
                   className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500"
                   onClick={() => void api.approveStage(state.projectId, 'step8')}
                 >
                   {t('Kiểm tra và cắt frame trùng')}
                 </button>
-                <button
-                  className="rounded-lg border border-slate-600 px-3 py-2 text-sm text-slate-200 hover:bg-slate-800"
-                  onClick={() => void api.redoStage(state.projectId, 'step8')}
-                >
-                  {t('Chạy lại render')}
-                </button>
-              </div>
-            )}
+              )}
+              <button
+                className="rounded-lg border border-slate-600 px-3 py-2 text-sm text-slate-200 hover:bg-slate-800"
+                onClick={() => void api.redoStage(state.projectId, 'step8')}
+              >
+                {t('Chạy lại từ bước này')}
+              </button>
+            </div>
             {state.stepTimings?.step9?.error && (
               <p className="mt-2 text-xs leading-relaxed text-red-300">{state.stepTimings.step9.error}</p>
             )}
@@ -723,22 +723,22 @@ export function ResultPage({
                 </div>
               ))}
             </div>
-            {state.runStatus === 'waiting' && state.gateStep === 'step9' && (
-              <div className="mt-3 flex gap-2">
+            <div className="mt-3 flex gap-2">
+              {state.runStatus === 'waiting' && state.gateStep === 'step9' && (
                 <button
                   className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500"
                   onClick={() => void api.approveStage(state.projectId, 'step9')}
                 >
                   {t('Nối video')}
                 </button>
-                <button
-                  className="rounded-lg border border-slate-600 px-3 py-2 text-sm text-slate-200 hover:bg-slate-800"
-                  onClick={() => void api.redoStage(state.projectId, 'step9')}
-                >
-                  {t('Chạy lại kiểm tra')}
-                </button>
-              </div>
-            )}
+              )}
+              <button
+                className="rounded-lg border border-slate-600 px-3 py-2 text-sm text-slate-200 hover:bg-slate-800"
+                onClick={() => void api.redoStage(state.projectId, 'step9')}
+              >
+                {t('Chạy lại từ bước này')}
+              </button>
+            </div>
             {state.stepTimings?.step10?.error && (
               <p className="mt-2 text-xs leading-relaxed text-red-300">{state.stepTimings.step10.error}</p>
             )}
