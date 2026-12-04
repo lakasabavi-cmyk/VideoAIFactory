@@ -55,6 +55,7 @@ export interface AgentProvider {
     framesBase64: string[]
     mime: string
     referenceBase64: string[]
+    referenceMime?: string
     shot: Shot
     params: ProjectParams
   }): Promise<VisionScore>
@@ -83,6 +84,7 @@ export interface AgentConfig {
   /** Bypass kiểm tra QC ảnh datasheet (không upload ảnh chấm điểm); mặc định bật khi Agent miễn phí. */
   datasheetCheckBypass?: boolean
   keyframeCheckBypass?: boolean
+  takeCheckBypass?: boolean
   apiKey: string
   model: string
   apiUrl: string

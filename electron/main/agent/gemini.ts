@@ -486,7 +486,7 @@ export class GeminiAgent implements AgentProvider {
     const prompt = buildScoreTakePrompt(input.shot)
     return this.visionScore(prompt, [
       ...input.framesBase64.map((d) => ({ mime: input.mime, dataBase64: d })),
-      ...input.referenceBase64.map((d) => ({ mime: input.mime, dataBase64: d })),
+      ...input.referenceBase64.map((d) => ({ mime: input.referenceMime ?? input.mime, dataBase64: d })),
     ])
   }
 

@@ -319,7 +319,6 @@ export function ResultPage({
               {state.shots.map((shot) => {
                 const st = state.shotStates[shot.id]
                 const take = st?.takes.find((x) => x.id === st.selectedTakeId)
-                const kf = state.keyframes?.[shot.id]
                 return (
                   <div key={shot.id} className="rounded-lg border border-slate-800 bg-slate-950/60 p-3">
                     <div className="flex flex-wrap items-center gap-2 font-semibold">
@@ -335,13 +334,6 @@ export function ResultPage({
                       {st?.status === 'warning' && <span className="text-xs font-medium text-amber-300">{t('Cảnh báo')}</span>}
                     </div>
                     <div className="mt-1 text-sm text-slate-300">{shot.action}</div>
-                    {kf?.first && (
-                      <img
-                        src={mediaUrl(state.projectId, kf.first)}
-                        alt={`${shot.id} first frame`}
-                        className="mt-2 max-h-40 rounded-md border border-slate-800 object-contain"
-                      />
-                    )}
                     {take?.file && (
                       <video
                         key={take.file}

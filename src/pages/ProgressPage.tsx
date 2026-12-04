@@ -317,7 +317,11 @@ export function ProgressPage({
                 const elapsedMs = timing
                   ? (timing.finishedAt ? Date.parse(timing.finishedAt) : nowTick) - Date.parse(timing.startedAt)
                   : 0
+                const subKeys = Object.keys(state.stepTimings ?? {})
+                  .filter((k) => k.startsWith(`${step}.`))
+                  .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
                 return (
+                  <div key={step} className="space-y-1.5">
                   <button
                     key={step}
                     onClick={() => onSelectStep(step)}
@@ -364,13 +368,7 @@ export function ProgressPage({
                       <div className="mt-0.5 truncate text-[11px] text-indigo-300">{state.stageProgress}</div>
                     )}
                   </button>
-                )
-              })}
-              {STEP_TASKS.filter((step) => stepTaskStatus(state, step) !== 'pending').flatMap((step) =>
-                Object.keys(state.stepTimings ?? {})
-                  .filter((k) => k.startsWith(`${step}.`))
-                  .sort()
-                  .map((k) => {
+                  {subKeys.map((k) => {
                     const sub = state.stepTimings![k]
                     const subFailed = !!sub.error
                     const subElapsed = (sub.finishedAt ? Date.parse(sub.finishedAt) : nowTick) - Date.parse(sub.startedAt)
@@ -391,8 +389,10 @@ export function ProgressPage({
                         {subFailed && <div className="mt-0.5 text-[11px] leading-snug text-red-300">{sub.error}</div>}
                       </div>
                     )
-                  }),
-              )}
+                  })}
+                  </div>
+                )
+              })}
             </div>
             {resting && (
               <div className="mt-2 rounded-lg border border-sky-800 bg-sky-950/50 p-2 text-xs text-sky-200">

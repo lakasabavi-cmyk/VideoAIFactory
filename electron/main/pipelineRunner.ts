@@ -245,6 +245,13 @@ export class PipelineRunner {
         pollMs: this.promptPollMs,
         sleep: (ms) => this.sleep(ms),
         onPoll: async () => {
+          const elapsedMin = Math.round((Date.now() - started) / 60000)
+          if (elapsedMin >= 5 && this.current) {
+            const gpuNow = await this.deps.gpu().catch(() => null)
+            const idleNote = gpuNow && gpuNow.utilPercent < 5 ? ' · GPU đang rảnh, ComfyUI có thể đang ở khâu CPU hoặc kẹt' : ''
+            this.current = { ...this.current, stageProgress: `ComfyUI đang chạy job (${elapsedMin} phút)${idleNote}` }
+            this.emit(this.current)
+          }
           if (this.stopRequested) {
             await interrupt(this.comfyUrl()).catch(() => undefined)
             return 'cancel'
@@ -1141,8 +1148,10 @@ export class PipelineRunner {
     state: ProjectState,
     shot: Shot,
     takeFile: string,
-    frontJpegB64: string
+    frontJpegB64: string,
+    refMime = 'image/jpeg'
   ): Promise<{ score: number; pass: boolean; reasons: string[]; dialogueMatch?: number }> {
+    const bypassVision = this.deps.settings().agent.takeCheckBypass !== false
     const probe = await probeVideo(this.bins, takeFile)
     const frames: string[] = []
     for (const frac of [0.1, 0.5, 0.9]) {
@@ -1150,11 +1159,14 @@ export class PipelineRunner {
       frames.push((await extractFrameJpeg(this.bins, takeFile, idx, 512)).toString('base64'))
     }
     let vision: { score: number; pass: boolean; reasons: string[] }
-    try {
+    if (bypassVision) {
+      vision = { score: 0, pass: true, reasons: ['Bỏ qua chấm điểm take (bypass)'] }
+    } else try {
       vision = await this.deps.agent.scoreTake({
         framesBase64: frames,
         mime: 'image/jpeg',
         referenceBase64: [frontJpegB64],
+        referenceMime: refMime,
         shot,
         params: state.params,
       })
@@ -1236,9 +1248,19 @@ export class PipelineRunner {
     // Shot POV chấm theo first frame của chính nó, không theo chân dung:
     // nhân vật không xuất hiện trước máy nên so mặt là chấm oan.
     const povShot = isPovShotText(`${shot.promptH3} ${shot.firstFrame} ${shot.composition} ${shot.camera}`)
-    const frontJpegB64 = front && !povShot
-      ? (await imageJpegBuffer(this.bins, this.abs(cur, front.file), 512)).toString('base64')
-      : (await imageJpegBuffer(this.bins, firstFrameFile, 512)).toString('base64')
+    // Ảnh tham chiếu chấm take: thu nhỏ JPEG bằng ffmpeg khi có; không có
+    // ffmpeg thì gửi thẳng file gốc, render không bị chặn bởi bước phụ này.
+    const refFile = front && !povShot ? this.abs(cur, front.file) : firstFrameFile
+    let frontJpegB64 = ''
+    let refMime = 'image/jpeg'
+    if (this.deps.settings().agent.takeCheckBypass === false) {
+      try {
+        frontJpegB64 = (await imageJpegBuffer(this.bins, refFile, 512)).toString('base64')
+      } catch {
+        frontJpegB64 = fs.readFileSync(refFile).toString('base64')
+        refMime = refFile.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg'
+      }
+    }
     const firstUp = await uploadImage(this.comfyUrl(), `${cur.projectId}_${shot.id}_first.png`, fs.readFileSync(firstFrameFile))
     let lastUpName: string | undefined
     let lastFrameFile: string | undefined
@@ -1299,7 +1321,7 @@ export class PipelineRunner {
       if (files.length === 0) throw new Error(`Shot ${shot.id} take ${takeNo}: ComfyUI không trả file video`)
       const takeFile = this.dir(cur, 'takes', shot.id, `take-${takeNo}.mp4`)
       fs.writeFileSync(takeFile, await downloadFile(this.comfyUrl(), files[0]))
-      const scored = await this.scoreTakeFile(cur, workingShot, takeFile, frontJpegB64)
+      const scored = await this.scoreTakeFile(cur, workingShot, takeFile, frontJpegB64, refMime)
       allReasons.push(...scored.reasons)
       const record: TakeRecord = {
         id: `take-${shot.id}-${takeNo}`,
@@ -1340,10 +1362,20 @@ export class PipelineRunner {
           continue
         }
         if (e instanceof PromptCancelledError || this.stopRequested) throw new HaltError('stopped')
-        this.connectErrors++
-        log('warn', `Shot ${shot.id} take ${takeNo} lỗi: ${e instanceof Error ? e.message : String(e)}`)
-        if (this.connectErrors >= 3) {
-          cur = { ...cur, runStatus: 'error', pauseReason: 'ComfyUI mất kết nối liên tiếp — kiểm tra ComfyUI rồi bấm Chạy tiếp' }
+        const msg = e instanceof Error ? e.message : String(e)
+        log('warn', `Shot ${shot.id} take ${takeNo} lỗi: ${msg}`)
+        const isConnect = /fetch failed|ECONNREFUSED|ECONNRESET|ETIMEDOUT|network|socket/i.test(msg)
+        if (isConnect) {
+          this.connectErrors++
+          if (this.connectErrors >= 3) {
+            cur = { ...cur, runStatus: 'error', pauseReason: 'ComfyUI mất kết nối liên tiếp — kiểm tra ComfyUI rồi bấm Chạy tiếp' }
+            this.emit(cur)
+            throw new HaltError('stopped')
+          }
+        } else {
+          // Lỗi thực thi thật từ ComfyUI: dừng ngay và hiện nguyên văn lỗi,
+          // không thử lại cùng graph rồi báo nhầm thành mất kết nối.
+          cur = { ...cur, runStatus: 'error', pauseReason: `ComfyUI báo lỗi khi render ${shot.id}: ${msg}` }
           this.emit(cur)
           throw new HaltError('stopped')
         }
@@ -1556,6 +1588,7 @@ export class PipelineRunner {
           similarity: measured?.similarities[0],
         })
         try {
+          if (this.deps.settings().agent.takeCheckBypass !== false) throw new Error('bypass')
           const prevLast = await extractFrameJpeg(
             this.bins,
             prevSeg.file,
