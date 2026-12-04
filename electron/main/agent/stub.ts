@@ -216,6 +216,10 @@ export class StubAgent implements AgentProvider {
     }
   }
 
+  async translatePrompt(text: string): Promise<string> {
+    return text
+  }
+
   async writeKeyframePrompts(
     shots: Shot[],
     _script: ScriptDoc,

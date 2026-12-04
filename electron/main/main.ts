@@ -46,6 +46,7 @@ function getRunner(): PipelineRunner {
         return g ? { tempC: g.tempC, utilPercent: g.utilPercent } : null
       },
       workflowsDir: workflowsDir(),
+      userDataDir: app.getPath('userData'),
       onEvent: (e) => emitState(e.state),
     })
   }

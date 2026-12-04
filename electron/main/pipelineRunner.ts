@@ -56,11 +56,14 @@ import {
   measureJoinOverlap,
   probeVideo,
   resolveFfmpegBins,
+  ffmpegUsable,
+  downloadFfmpeg,
   stitchSegments,
   type FfmpegBins,
   type StitchSegment,
 } from './ffmpeg'
 import { log } from './logger'
+import { translateToEn } from './translate'
 import { projectDir, saveProject } from './projectStore'
 import { buildRefmodFromTemplate, buildRefmodGraph, refmodComboOptions, refmodInLoaderCombo, resolveRefmodFile } from './refmod'
 import type { VideoAppSettings } from './settings'
@@ -84,6 +87,7 @@ export interface RunnerDeps {
   settings: () => VideoAppSettings
   gpu: () => Promise<{ tempC: number; utilPercent: number } | null>
   workflowsDir: string
+  userDataDir?: string
   onEvent: (e: RunnerEvent) => void
   pollMs?: number
   promptPollMs?: number
@@ -978,10 +982,10 @@ export class PipelineRunner {
     if (brief && !povShot) parts.push('Photograph featuring the character from Picture 1, clearly visible in the scene.')
     if (povShot) parts.push("First-person POV photograph: the camera is the character's own eyes, only hands may enter the frame, no face or full person visible.")
     parts.push(frameDesc.endsWith('.') ? frameDesc : `${frameDesc}.`)
-    if (shot.camera) parts.push(`Camera: ${shot.camera}.`)
-    if (shot.lens) parts.push(`Lens: ${shot.lens}.`)
-    if (shot.lighting) parts.push(`Lighting: ${shot.lighting}.`)
-    if (shot.composition) parts.push(`Composition: ${shot.composition}.`)
+    if (shot.camera) parts.push(shot.camera.endsWith('.') ? shot.camera : `${shot.camera}.`)
+    if (shot.lens) parts.push(shot.lens.endsWith('.') ? shot.lens : `${shot.lens}.`)
+    if (shot.lighting) parts.push(shot.lighting.endsWith('.') ? shot.lighting : `${shot.lighting}.`)
+    if (shot.composition) parts.push(shot.composition.endsWith('.') ? shot.composition : `${shot.composition}.`)
     for (const slot of productSlots) {
       parts.push(
         `The product is the product from Picture ${slot}, identical shape and label, label text unchanged, standing naturally in the scene at correct scale and perspective, lit by the same light with matching shadows and reflections, fully integrated into the photograph, never pasted or floating.`,
@@ -991,7 +995,10 @@ export class PipelineRunner {
       parts.push(`Setting reference from Picture ${slot}.`)
     }
     parts.push('Photorealistic, hyper-realistic, 8k resolution.')
-    const framePrompt = parts.join(' ')
+    parts.push('Clean photograph with no text, no captions, no overlay lettering anywhere in the image.')
+    // Prompt ảnh phải là tiếng Anh: chữ tiếng Việt + nhãn mục khiến H3 vẽ
+    // chữ rác lên ảnh. Dịch qua Agent, lỗi thì giữ nguyên văn.
+    const framePrompt = await translateToEn(parts.join(' '), (t) => this.deps.agent.translatePrompt(t))
     {
       const keyframes = { ...(cur.keyframes ?? {}) }
       keyframes[shot.id] = {
@@ -1825,6 +1832,9 @@ export class PipelineRunner {
     this.continuousBusySec = 0
     this.connectErrors = 0
     this.bins = resolveFfmpegBins(this.deps.settings().ffmpegPath)
+    if (!ffmpegUsable(this.bins) && process.platform === 'win32' && this.deps.userDataDir) {
+      this.bins = await downloadFfmpeg(this.deps.userDataDir, (m) => log('info', m))
+    }
     let cur: ProjectState = { ...state, runStatus: 'running', pauseReason: undefined, resting: null }
     this.emit(cur)
     try {

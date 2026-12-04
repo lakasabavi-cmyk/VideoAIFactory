@@ -33,6 +33,8 @@ export interface AgentProvider {
     params: ProjectParams,
     brief: CharacterBrief | null,
   ): Promise<Record<string, { first: string; last?: string }>>
+  /** Dịch một prompt tiếng Việt sang tiếng Anh giàu chi tiết vật lý cho H3. */
+  translatePrompt(text: string): Promise<string>
   /** Chấm một ảnh datasheet: mắt, tỷ lệ, nốt ruồi, trang phục. */
   scoreDatasheetImage(input: {
     imageBase64: string

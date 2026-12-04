@@ -11,6 +11,57 @@ export interface FfmpegBins {
   ffprobe: string
 }
 
+export function ffmpegUsable(bins: FfmpegBins): boolean {
+  if (bins.ffmpeg.includes('/') || bins.ffmpeg.includes('\\')) return fs.existsSync(bins.ffmpeg)
+  const exe = process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'
+  return (process.env.PATH ?? '').split(path.delimiter).some((d) => d && fs.existsSync(path.join(d, exe)))
+}
+
+/**
+ * Tự tải ffmpeg về thư mục dữ liệu app khi máy không có sẵn (Windows).
+ * Nguồn: bản essentials của gyan.dev. Giải nén bằng PowerShell có sẵn.
+ */
+export async function downloadFfmpeg(userDataDir: string, onLog?: (m: string) => void): Promise<FfmpegBins> {
+  const dir = path.join(userDataDir, 'ffmpeg')
+  const exe = path.join(dir, 'ffmpeg.exe')
+  const probe = path.join(dir, 'ffprobe.exe')
+  if (fs.existsSync(exe)) return { ffmpeg: exe, ffprobe: probe }
+  fs.mkdirSync(dir, { recursive: true })
+  const zip = path.join(dir, 'ffmpeg.zip')
+  onLog?.('Không tìm thấy ffmpeg trên máy, đang tải bản kèm theo (khoảng 30MB)…')
+  const res = await fetch('https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip')
+  if (!res.ok) throw new Error(`Tải ffmpeg lỗi HTTP ${res.status}`)
+  fs.writeFileSync(zip, Buffer.from(await res.arrayBuffer()))
+  await new Promise<void>((resolve, reject) => {
+    execFile(
+      'powershell',
+      ['-NoProfile', '-Command', `Expand-Archive -LiteralPath '${zip}' -DestinationPath '${dir}' -Force`],
+      { timeout: 180_000, windowsHide: true },
+      (err) => (err ? reject(err) : resolve()),
+    )
+  })
+  // zip chứa thư mục ffmpeg-<version>-essentials_build/bin/*.exe
+  const find = (name: string): string | undefined => {
+    const stack = [dir]
+    while (stack.length) {
+      const d = stack.pop()!
+      for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+        const full = path.join(d, e.name)
+        if (e.isDirectory()) stack.push(full)
+        else if (e.name.toLowerCase() === name) return full
+      }
+    }
+    return undefined
+  }
+  const foundExe = find('ffmpeg.exe')
+  const foundProbe = find('ffprobe.exe')
+  if (!foundExe) throw new Error('Tải ffmpeg xong nhưng không thấy ffmpeg.exe trong gói')
+  fs.copyFileSync(foundExe, exe)
+  if (foundProbe) fs.copyFileSync(foundProbe, probe)
+  onLog?.('Đã tải ffmpeg xong, dùng bản kèm theo.')
+  return { ffmpeg: exe, ffprobe: probe }
+}
+
 export function resolveFfmpegBins(ffmpegPath?: string): FfmpegBins {
   const ff = (ffmpegPath ?? '').trim()
   const probeName = process.platform === 'win32' ? 'ffprobe.exe' : 'ffprobe'

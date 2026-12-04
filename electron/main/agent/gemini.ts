@@ -358,6 +358,14 @@ export class GeminiAgent implements AgentProvider {
     }
   }
 
+  async translatePrompt(text: string): Promise<string> {
+    const { text: out } = await this.call(
+      `Dịch đoạn mô tả ảnh sau sang tiếng Anh để làm prompt tạo ảnh, giữ nguyên mọi chi tiết về góc máy, ống kính, ánh sáng, bố cục và vật thể, viết thành văn xuôi liền mạch không nhãn mục, không thêm bớt nội dung. Chỉ trả về bản dịch:\n\n${text}`,
+      false,
+    )
+    return out.trim()
+  }
+
   async writeKeyframePrompts(
     shots: Shot[],
     script: ScriptDoc,

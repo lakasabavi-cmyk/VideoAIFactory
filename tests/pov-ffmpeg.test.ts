@@ -108,3 +108,19 @@ test('video api có RefMod: node Apply thừa không ai dùng bị cắt, đư�
     }
   }
 })
+
+test('translate: prompt tiếng Việt được dịch qua Agent, tiếng Anh giữ nguyên', async () => {
+  const { translateToEn, hasVietnamese } = await import('../electron/main/translate.ts')
+  assert.equal(hasVietnamese('Góc POV từ trên cao'), true)
+  assert.equal(hasVietnamese('High angle POV shot'), false)
+  const out = await translateToEn('Góc POV từ trên cao', async () => 'High angle POV shot')
+  assert.equal(out, 'High angle POV shot')
+  const keep = await translateToEn('High angle POV shot', async () => 'không dùng')
+  assert.equal(keep, 'High angle POV shot')
+})
+
+test('ffmpeg: ffmpegUsable phân biệt đường dẫn thật và tên trần không có trong PATH', async () => {
+  const { ffmpegUsable } = await import('../electron/main/ffmpeg.ts')
+  assert.equal(ffmpegUsable({ ffmpeg: '/khong/ton/tai/ffmpeg', ffprobe: 'ffprobe' }), false)
+  assert.equal(ffmpegUsable({ ffmpeg: process.execPath, ffprobe: 'ffprobe' }), true)
+})
