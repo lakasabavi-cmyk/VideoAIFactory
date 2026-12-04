@@ -37,6 +37,9 @@ export interface VideoApi {
   approveStage(projectId: string, step?: string): Promise<ProjectState | null>
   regenerateDatasheetAngle(projectId: string, angle: string): Promise<ProjectState | null>
   redoStage(projectId: string, step: string): Promise<ProjectState | null>
+  updateShot(projectId: string, shotId: string, patch: { promptH3?: string; firstFrame?: string; lastFrame?: string }): Promise<ProjectState | null>
+  updateFrontPrompt(projectId: string, text: string): Promise<ProjectState | null>
+  updateKeyframePrompt(projectId: string, shotId: string, kind: 'first' | 'last', text: string): Promise<ProjectState | null>
   setMode(projectId: string, mode: 'manual' | 'auto'): Promise<ProjectState | null>
   listProjects(): Promise<ProjectState[]>
   deleteProject(projectId: string): Promise<ProjectState[]>

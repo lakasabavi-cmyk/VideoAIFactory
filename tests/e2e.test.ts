@@ -313,7 +313,11 @@ test('e2e manual: dừng chờ duyệt sau từng step, duyệt đạt mới ch�
     assert.equal(w2b.gateStep, 'step3')
     assert.ok(w2b.shots.length > 0, 'chạy lại step3 có shot mới')
 
-    const w3 = await h.runner.approveStage(w2b)
+    const w3a = await h.runner.approveStage(w2b)
+    assert.equal(w3a.gateStep, 'step4.1')
+    assert.ok(w3a.characterBrief?.frontPrompt, 'step4.1 có prompt nhân vật')
+    assert.equal(w3a.datasheet?.length ?? 0, 0, 'step4.1 chưa sinh ảnh')
+    const w3 = await h.runner.approveStage(w3a)
     assert.equal(w3.gateStep, 'step4')
     assert.equal(w3.datasheet?.length ?? 0, 1, 'step4 chỉ có chân dung chính diện')
     assert.equal(w3.datasheet?.[0]?.angle, 'front', 'step4 là ảnh front')
@@ -328,7 +332,10 @@ test('e2e manual: dừng chờ duyệt sau từng step, duyệt đạt mới ch�
     assert.equal(w5.gateStep, 'step6')
     assert.ok(w5.refmod?.file, 'step6 có file lora refmod')
 
-    const w6 = await h.runner.approveStage(w5)
+    const w6a = await h.runner.approveStage(w5)
+    assert.equal(w6a.gateStep, 'step7.0')
+    assert.ok(Object.values(w6a.keyframes ?? {}).some((k) => k.firstPrompt), 'step7.0 có prompt first frame')
+    const w6 = await h.runner.approveStage(w6a)
     assert.equal(w6.gateStep, 'step7')
     assert.ok(Object.keys(w6.keyframes ?? {}).length > 0, 'step7 có first frame')
 

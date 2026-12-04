@@ -35,6 +35,12 @@ const api = {
     ipcRenderer.invoke('project:regenerate-datasheet-angle', projectId, angle),
   redoStage: (projectId: string, step: string): Promise<ProjectState | null> =>
     ipcRenderer.invoke('project:redo-stage', projectId, step),
+  updateShot: (projectId: string, shotId: string, patch: { promptH3?: string; firstFrame?: string; lastFrame?: string }): Promise<ProjectState | null> =>
+    ipcRenderer.invoke('project:update-shot', projectId, shotId, patch),
+  updateFrontPrompt: (projectId: string, text: string): Promise<ProjectState | null> =>
+    ipcRenderer.invoke('project:update-front-prompt', projectId, text),
+  updateKeyframePrompt: (projectId: string, shotId: string, kind: 'first' | 'last', text: string): Promise<ProjectState | null> =>
+    ipcRenderer.invoke('project:update-keyframe-prompt', projectId, shotId, kind, text),
   setMode: (projectId: string, mode: 'manual' | 'auto'): Promise<ProjectState | null> =>
     ipcRenderer.invoke('project:set-mode', projectId, mode),
   listProjects: (): Promise<ProjectState[]> => ipcRenderer.invoke('project:list'),

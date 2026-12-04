@@ -611,10 +611,17 @@ export class PipelineRunner {
   }
 
   /** Step 4: chân dung close-up chính diện nhân vật (Picture 1) theo mô tả của prompt. */
+  /** 4.1: Agent viết prompt tạo ảnh nhân vật, trả về cột phải để người dùng sửa trước khi sinh ảnh. */
+  private async stageFrontPrompt(state: ProjectState): Promise<ProjectState> {
+    state = this.beginStep(state, 'step4.1', this.agentToolLabel())
+    let cur = this.progress({ ...state, stage: 'front' }, 'Step 4.1 · Prompt tạo ảnh nhân vật')
+    cur = await this.prepareCharacter(cur)
+    return cur
+  }
+
   private async stageFrontPortrait(state: ProjectState): Promise<ProjectState> {
     state = this.beginStep(state, 'step4', this.imageToolLabel())
     let cur = this.progress({ ...state, stage: 'front' }, 'Step 4 · Tạo chân dung nhân vật')
-    cur = await this.prepareCharacter(cur)
     const existing = (cur.datasheet ?? []).find((d) => d.angle === 'front')
     if (existing && fs.existsSync(this.abs(cur, existing.file))) return cur
     const blank = await uploadImage(this.comfyUrl(), 'blank-reference.png', makeBlankPng())
@@ -907,13 +914,32 @@ export class PipelineRunner {
   }
 
   /** Sinh một ảnh first/last frame cho shot bằng H3 Image (dùng ở Step 3 và Step 6 cảnh mới). */
-  private async generateKeyframe(
-    state: ProjectState,
+  /** 7.0: ghép prompt first/last frame cho mọi shot, trả về cột phải để sửa trước khi sinh ảnh. */
+  private async stageKeyframePrompts(state: ProjectState): Promise<ProjectState> {
+    state = this.beginStep(state, 'step7.0', this.agentToolLabel())
+    let cur: ProjectState = { ...state, stage: 'keyframes' }
+    cur = this.progress(cur, 'Step 7.0 · Prompt first frame')
+    for (const [idx, shot] of cur.shots.entries()) {
+      const kinds: ('first' | 'last')[] =
+        shot.join === 'FL2VA_LOCK' ? ['first', 'last'] : idx === 0 && shot.join !== 'CONTINUE' ? ['first'] : []
+      for (const kind of kinds) {
+        const existing = cur.keyframes?.[shot.id]?.[kind === 'first' ? 'firstPrompt' : 'lastPrompt']
+        if (existing) continue
+        const { framePrompt } = await this.buildKeyframePrompt(cur, shot, kind)
+        const keyframes = { ...(cur.keyframes ?? {}) }
+        keyframes[shot.id] = { ...keyframes[shot.id], [kind === 'first' ? 'firstPrompt' : 'lastPrompt']: framePrompt }
+        cur = { ...cur, keyframes }
+        this.emit(cur)
+      }
+    }
+    return cur
+  }
+
+  private async buildKeyframePrompt(
+    cur: ProjectState,
     shot: Shot,
-    kind: 'first' | 'last'
-  ): Promise<ProjectState> {
-    let cur = state
-    if (cur.keyframes?.[shot.id]?.[kind] && fs.existsSync(this.abs(cur, cur.keyframes[shot.id][kind]!))) return cur
+    kind: 'first' | 'last',
+  ): Promise<{ framePrompt: string; refNames: string[] }> {
     const brief = cur.needsCharacter?.value ? (cur.characterBrief ?? null) : null
     // Prompt first/last frame ghép từ mô tả shot của Agent ở Step 3 + thông
     // số quay của shot + câu gọi khe tham chiếu (nhân vật/sản phẩm/POV).
@@ -942,6 +968,20 @@ export class PipelineRunner {
     // Prompt ảnh phải là tiếng Anh: chữ tiếng Việt + nhãn mục khiến H3 vẽ
     // chữ rác lên ảnh. Dịch qua Agent, lỗi thì giữ nguyên văn.
     const framePrompt = await translateToEn(parts.join(' '), (t) => this.deps.agent.translatePrompt(t))
+    return { framePrompt, refNames }
+  }
+
+  private async generateKeyframe(
+    state: ProjectState,
+    shot: Shot,
+    kind: 'first' | 'last'
+  ): Promise<ProjectState> {
+    let cur = state
+    if (cur.keyframes?.[shot.id]?.[kind] && fs.existsSync(this.abs(cur, cur.keyframes[shot.id][kind]!))) return cur
+    const stored = cur.keyframes?.[shot.id]?.[kind === 'first' ? 'firstPrompt' : 'lastPrompt']
+    const built = stored ? null : await this.buildKeyframePrompt(cur, shot, kind)
+    const framePrompt = stored ?? built!.framePrompt
+    const refNames = built ? built.refNames : (await this.frameReferenceNames(cur, !isPovShotText(`${shot.promptH3} ${shot.firstFrame} ${shot.composition} ${shot.camera}`))).names
     {
       const keyframes = { ...(cur.keyframes ?? {}) }
       keyframes[shot.id] = {
@@ -1517,6 +1557,35 @@ export class PipelineRunner {
     return true
   }
 
+  /** Người dùng sửa prompt shot ở Step 3: lưu vào state, xóa keyframe/take của shot đó. */
+  updateShot(state: ProjectState, shotId: string, patch: { promptH3?: string; firstFrame?: string; lastFrame?: string }): ProjectState {
+    const shots = state.shots.map((sh) => (sh.id === shotId ? { ...sh, ...patch } : sh))
+    const keyframes = { ...(state.keyframes ?? {}) }
+    delete keyframes[shotId]
+    const shotStates = { ...state.shotStates }
+    if (shotStates[shotId]) shotStates[shotId] = { ...shotStates[shotId], status: 'pending', takes: [], selectedTakeId: undefined }
+    const next: ProjectState = { ...state, shots, keyframes, shotStates }
+    this.emit(next)
+    return next
+  }
+
+  /** Người dùng sửa prompt tạo ảnh nhân vật ở Step 4.1. */
+  updateFrontPrompt(state: ProjectState, text: string): ProjectState {
+    if (!state.characterBrief) return state
+    const next: ProjectState = { ...state, characterBrief: { ...state.characterBrief, frontPrompt: text } }
+    this.emit(next)
+    return next
+  }
+
+  /** Người dùng sửa prompt first/last frame ở Step 7.0. */
+  updateKeyframePrompt(state: ProjectState, shotId: string, kind: 'first' | 'last', text: string): ProjectState {
+    const keyframes = { ...(state.keyframes ?? {}) }
+    keyframes[shotId] = { ...keyframes[shotId], [kind === 'first' ? 'firstPrompt' : 'lastPrompt']: text, [kind]: undefined }
+    const next: ProjectState = { ...state, keyframes }
+    this.emit(next)
+    return next
+  }
+
   async approveStage(state: ProjectState, expectedStep?: string): Promise<ProjectState> {
     // Chỉ duyệt đúng cổng mà nút bấm thuộc về; đang chạy thì bỏ qua
     // để một cú bấm không duyệt luôn cổng kế tiếp và gọi GPU ngoài ý muốn.
@@ -1642,6 +1711,9 @@ export class PipelineRunner {
       this.checkpoint(cur)
       if (this.gate(cur, 'step3')) return this.current!
       if (cur.needsCharacter?.value) {
+        cur = await this.stageFrontPrompt(cur)
+        this.checkpoint(cur)
+        if (this.gate(cur, 'step4.1')) return this.current!
         cur = await this.stageFrontPortrait(cur)
         this.checkpoint(cur)
         if (this.gate(cur, 'step4')) return this.current!
@@ -1652,6 +1724,9 @@ export class PipelineRunner {
         this.checkpoint(cur)
         if (this.gate(cur, 'step6')) return this.current!
       }
+      cur = await this.stageKeyframePrompts(cur)
+      this.checkpoint(cur)
+      if (this.gate(cur, 'step7.0')) return this.current!
       cur = await this.stageKeyframes(cur)
       this.checkpoint(cur)
       if (this.gate(cur, 'step7')) return this.current!

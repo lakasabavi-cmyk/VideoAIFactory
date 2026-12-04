@@ -227,6 +227,21 @@ function registerIpc() {
     void getRunner().redoStage(st, step)
     return st
   })
+  ipcMain.handle('project:update-shot', async (_e, projectId: string, shotId: string, patch: { promptH3?: string; firstFrame?: string; lastFrame?: string }) => {
+    const st = loadProject(projectId)
+    if (!st) return null
+    return getRunner().updateShot(st, shotId, patch)
+  })
+  ipcMain.handle('project:update-front-prompt', async (_e, projectId: string, text: string) => {
+    const st = loadProject(projectId)
+    if (!st) return null
+    return getRunner().updateFrontPrompt(st, text)
+  })
+  ipcMain.handle('project:update-keyframe-prompt', async (_e, projectId: string, shotId: string, kind: 'first' | 'last', text: string) => {
+    const st = loadProject(projectId)
+    if (!st) return null
+    return getRunner().updateKeyframePrompt(st, shotId, kind, text)
+  })
   ipcMain.handle('project:set-mode', async (_e, projectId: string, mode: 'manual' | 'auto') => {
     const st = loadProject(projectId)
     if (!st) return null

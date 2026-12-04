@@ -5,6 +5,43 @@ import { panelCls, panelHeadCls, panelTitleCls } from '../lib/ui'
 import type { IdeaSuggestion, ProjectParams, ProjectState } from '../lib/pipeline/types'
 import { mentionsPersonOrCreature } from '../lib/pipeline/keywords'
 
+function EditableText({
+  label,
+  value,
+  onSave,
+  rows = 4,
+}: {
+  label: string
+  value: string
+  onSave: (text: string) => void
+  rows?: number
+}) {
+  const [text, setText] = useState(value)
+  useEffect(() => setText(value), [value])
+  const dirty = text !== value
+  return (
+    <div className="mt-2">
+      <div className="mb-1 flex items-center justify-between">
+        <span className="text-xs text-indigo-300">{label}</span>
+        {dirty && (
+          <button
+            className="rounded bg-indigo-600 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-indigo-500"
+            onClick={() => onSave(text)}
+          >
+            {t('Lưu')}
+          </button>
+        )}
+      </div>
+      <textarea
+        className="w-full rounded bg-slate-900 p-2 text-xs leading-relaxed text-slate-200"
+        rows={rows}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+      />
+    </div>
+  )
+}
+
 export function ResultPage({
   projectId,
   selectedStep,
@@ -351,36 +388,70 @@ export function ResultPage({
                         {shot.actionAxis && <div>{t('Trục hành động')}: {shot.actionAxis}</div>}
                       </div>
                     )}
-                    <details className="mt-2" open>
-                      <summary className="cursor-pointer text-xs text-indigo-300">{t('Prompt từng shot')}</summary>
-                      <pre className="mt-2 whitespace-pre-wrap rounded bg-slate-900 p-3 text-xs">{st?.revisedPrompt ?? shot.promptH3}</pre>
-                    </details>
+                    <EditableText
+                      label={t('Prompt video H3 (sửa trực tiếp)')}
+                      value={shot.promptH3 ?? ''}
+                      rows={5}
+                      onSave={(text) => void api.updateShot(state.projectId, shot.id, { promptH3: text })}
+                    />
+                    <EditableText
+                      label={t('Mô tả first frame (sửa trực tiếp)')}
+                      value={shot.firstFrame ?? ''}
+                      rows={3}
+                      onSave={(text) => void api.updateShot(state.projectId, shot.id, { firstFrame: text })}
+                    />
                   </div>
                 )
               })}
             </div>
-            {state.runStatus === 'waiting' && state.gateStep === 'step3' && (
-              <div className="mt-3 flex gap-2">
+            <div className="mt-3 flex gap-2">
+              {state.runStatus === 'waiting' && state.gateStep === 'step3' && (
                 <button
                   className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500"
                   onClick={() => void api.approveStage(state.projectId, 'step3')}
                 >
                   {hasPersonKeyword ? t('Tạo ảnh nhân vật') : t('Tạo ảnh first frame')}
                 </button>
-                <button
-                  className="rounded-lg border border-slate-600 px-3 py-2 text-sm text-slate-200 hover:bg-slate-800"
-                  onClick={() => void api.redoStage(state.projectId, 'step3')}
-                >
-                  {t('Chạy lại chuyển thể')}
-                </button>
-              </div>
-            )}
+              )}
+              <button
+                className="rounded-lg border border-slate-600 px-3 py-2 text-sm text-slate-200 hover:bg-slate-800"
+                onClick={() => void api.redoStage(state.projectId, 'step3')}
+              >
+                {t('Chạy lại từ bước này')}
+              </button>
+            </div>
             {state.runStatus === 'running' && state.stage === 'datasheet' && (
               <p className="mt-2 text-xs text-indigo-300">{t('Đang tạo ảnh nhân vật...')}</p>
             )}
             {state.stepTimings?.step4?.error && (
               <p className="mt-2 text-xs leading-relaxed text-red-300">{state.stepTimings.step4.error}</p>
             )}
+          </section>
+        )}
+
+        {state.characterBrief && state.runStatus === 'waiting' && state.gateStep === 'step4.1' && (
+          <section className="mt-4">
+            <h3 className="mb-2 font-semibold">{t('Step 4.1. Prompt tạo ảnh nhân vật')}</h3>
+            <EditableText
+              label={t('Prompt chân dung chính diện (sửa theo ý anh rồi mới tạo ảnh)')}
+              value={state.characterBrief.frontPrompt ?? ''}
+              rows={6}
+              onSave={(text) => void api.updateFrontPrompt(state.projectId, text)}
+            />
+            <div className="mt-3 flex gap-2">
+              <button
+                className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500"
+                onClick={() => void api.approveStage(state.projectId, 'step4.1')}
+              >
+                {t('Tạo ảnh nhân vật')}
+              </button>
+              <button
+                className="rounded-lg border border-slate-600 px-3 py-2 text-sm text-slate-200 hover:bg-slate-800"
+                onClick={() => void api.redoStage(state.projectId, 'step4')}
+              >
+                {t('Viết lại prompt')}
+              </button>
+            </div>
           </section>
         )}
 
@@ -398,22 +469,22 @@ export function ResultPage({
                 </figure>
               )
             })()}
-            {state.runStatus === 'waiting' && state.gateStep === 'step4' && (
-              <div className="mt-3 flex gap-2">
+            <div className="mt-3 flex gap-2">
+              {state.runStatus === 'waiting' && state.gateStep === 'step4' && (
                 <button
                   className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500"
                   onClick={() => void api.approveStage(state.projectId, 'step4')}
                 >
                   {t('Tạo ảnh datasheet')}
                 </button>
-                <button
-                  className="rounded-lg border border-slate-600 px-3 py-2 text-sm text-slate-200 hover:bg-slate-800"
-                  onClick={() => void api.redoStage(state.projectId, 'step4')}
-                >
-                  {t('Chạy lại chân dung')}
-                </button>
-              </div>
-            )}
+              )}
+              <button
+                className="rounded-lg border border-slate-600 px-3 py-2 text-sm text-slate-200 hover:bg-slate-800"
+                onClick={() => void api.redoStage(state.projectId, 'step4')}
+              >
+                {t('Chạy lại từ bước này')}
+              </button>
+            </div>
             {state.stepTimings?.step5?.error && (
               <p className="mt-2 text-xs leading-relaxed text-red-300">{state.stepTimings.step5.error}</p>
             )}
@@ -528,6 +599,32 @@ export function ResultPage({
         {state.keyframes && Object.keys(state.keyframes).length > 0 && (
           <section id="result-step7" className={`mt-4 ${selectedStep === 'step7' ? 'rounded-lg ring-1 ring-indigo-500/60 p-2 -m-2' : ''}`}>
             <h3 className="mb-2 font-semibold">{t('Step 7. Tạo ảnh first frame')}</h3>
+            {state.runStatus === 'waiting' && state.gateStep === 'step7.0' && (
+              <div className="mb-3">
+                <p className="text-xs text-slate-400">{t('Step 7.0 · Kiểm tra và sửa prompt trước khi sinh ảnh')}</p>
+                {Object.entries(state.keyframes).flatMap(([shotId, kf]) =>
+                  (['first', 'last'] as const)
+                    .filter((kind) => (kind === 'first' ? kf.firstPrompt : kf.lastPrompt))
+                    .map((kind) => (
+                      <EditableText
+                        key={`${shotId}-${kind}`}
+                        label={`${shotId} · ${kind} frame`}
+                        value={(kind === 'first' ? kf.firstPrompt : kf.lastPrompt) ?? ''}
+                        rows={5}
+                        onSave={(text) => void api.updateKeyframePrompt(state.projectId, shotId, kind, text)}
+                      />
+                    )),
+                )}
+                <div className="mt-3 flex gap-2">
+                  <button
+                    className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500"
+                    onClick={() => void api.approveStage(state.projectId, 'step7.0')}
+                  >
+                    {t('Tạo ảnh first frame')}
+                  </button>
+                </div>
+              </div>
+            )}
             <div className="grid grid-cols-4 gap-2">
               {Object.entries(state.keyframes).flatMap(([shotId, kf]) =>
                 (['first', 'last'] as const)
@@ -550,22 +647,22 @@ export function ResultPage({
                   )),
               )}
             </div>
-            {state.runStatus === 'waiting' && state.gateStep === 'step7' && (
-              <div className="mt-3 flex gap-2">
+            <div className="mt-3 flex gap-2">
+              {state.runStatus === 'waiting' && state.gateStep === 'step7' && (
                 <button
                   className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500"
                   onClick={() => void api.approveStage(state.projectId, 'step7')}
                 >
                   {t('Tạo video')}
                 </button>
-                <button
-                  className="rounded-lg border border-slate-600 px-3 py-2 text-sm text-slate-200 hover:bg-slate-800"
-                  onClick={() => void api.redoStage(state.projectId, 'step7')}
-                >
-                  {t('Chạy lại first frame')}
-                </button>
-              </div>
-            )}
+              )}
+              <button
+                className="rounded-lg border border-slate-600 px-3 py-2 text-sm text-slate-200 hover:bg-slate-800"
+                onClick={() => void api.redoStage(state.projectId, 'step7')}
+              >
+                {t('Chạy lại từ bước này')}
+              </button>
+            </div>
             {state.stepTimings?.step8?.error && (
               <p className="mt-2 text-xs leading-relaxed text-red-300">{state.stepTimings.step8.error}</p>
             )}
