@@ -1,5 +1,6 @@
 import { DEFAULT_AGENT_PROMPTS, fillPrompt, type AgentPrompts } from '../../../src/lib/pipeline/agentPrompts'
 import { cleanIdea, ideaIssues } from '../../../src/lib/pipeline/ideas'
+import { isPovShotText } from '../../../src/lib/pipeline/keywords'
 import { parseVisionScore, type VisionScore } from '../../../src/lib/pipeline/qc'
 import type {
   CharacterBrief,
@@ -13,6 +14,25 @@ import { log } from '../logger'
 import type { AgentConfig, AgentProvider } from './types'
 
 export const FALLBACK_MODEL = 'gemini-3.5-flash-lite'
+
+/** Prompt chấm take: shot POV chấm tay + hành động + vật thể, không đòi mặt nhân vật (máy là mắt nhân vật, ảnh tham chiếu là first frame của shot). */
+export function buildScoreTakePrompt(shot: Shot): string {
+  const pov = isPovShotText(`${shot.promptH3 ?? ''} ${shot.firstFrame ?? ''} ${shot.composition ?? ''} ${shot.camera ?? ''} ${shot.action ?? ''}`)
+  if (pov) {
+    return [
+      'Chấm một take video AI góc nhìn thứ nhất (POV) qua các frame trích theo thứ tự thời gian. Các frame đầu là của take; ảnh cuối là first frame tham chiếu của shot.',
+      `Shot yêu cầu: ${shot.action ?? shot.promptH3 ?? ''}. Góc máy: ${shot.camera ?? ''}.`,
+      'Kiểm tra: (1) đúng góc nhìn thứ nhất xuyên suốt — không mặt hay toàn thân người nào lọt vào khung, chỉ tay được phép xuất hiện; (2) hành động khớp yêu cầu shot; (3) tay tự nhiên, không biến dạng rõ, không vật thể lạ xuất hiện; (4) vật thể/sản phẩm trong khung giữ đúng hình dáng và nhãn như first frame, khung hình đúng cỡ cảnh.',
+      'Có mặt/toàn thân người lọt khung, tay biến dạng nghiêm trọng hoặc sản phẩm sai nhãn rõ: score tối đa 4.',
+    ].join('\n')
+  }
+  return [
+    'Chấm một take video AI qua các frame trích theo thứ tự thời gian. Các frame đầu là của take; ảnh cuối là datasheet tham chiếu nhận diện.',
+    `Shot yêu cầu: ${shot.action ?? shot.promptH3 ?? ''}. Góc máy: ${shot.camera ?? ''}.`,
+    'Kiểm tra: (1) nhân vật đúng người trong datasheet xuyên suốt các frame; (2) hành động khớp yêu cầu shot; (3) mắt không lỗi nghiêm trọng, tay không biến dạng rõ, không vật thể lạ xuất hiện; (4) khung hình đúng cỡ cảnh, nhân vật không bị cắt mất đầu/chân ngoài ý muốn.',
+    'Sai người, mặt méo hoặc tay biến dạng nghiêm trọng: score tối đa 4.',
+  ].join('\n')
+}
 
 export interface GeminiResult {
   text: string
@@ -455,12 +475,7 @@ export class GeminiAgent implements AgentProvider {
     shot: Shot
     params: ProjectParams
   }): Promise<VisionScore> {
-    const prompt = [
-      'Chấm một take video AI qua các frame trích theo thứ tự thời gian. Các frame đầu là của take; ảnh cuối là datasheet tham chiếu nhận diện.',
-      `Shot yêu cầu: ${input.shot.action ?? input.shot.promptH3 ?? ''}. Góc máy: ${input.shot.camera ?? ''}.`,
-      'Kiểm tra: (1) nhân vật đúng người trong datasheet xuyên suốt các frame; (2) hành động khớp yêu cầu shot; (3) mắt không lỗi nghiêm trọng, tay không biến dạng rõ, không vật thể lạ xuất hiện; (4) khung hình đúng cỡ cảnh, nhân vật không bị cắt mất đầu/chân ngoài ý muốn.',
-      'Sai người, mặt méo hoặc tay biến dạng nghiêm trọng: score tối đa 4.',
-    ].join('\n')
+    const prompt = buildScoreTakePrompt(input.shot)
     return this.visionScore(prompt, [
       ...input.framesBase64.map((d) => ({ mime: input.mime, dataBase64: d })),
       ...input.referenceBase64.map((d) => ({ mime: input.mime, dataBase64: d })),

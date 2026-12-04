@@ -14,7 +14,11 @@ export interface FfmpegBins {
 export function resolveFfmpegBins(ffmpegPath?: string): FfmpegBins {
   const ff = (ffmpegPath ?? '').trim()
   const probeName = process.platform === 'win32' ? 'ffprobe.exe' : 'ffprobe'
-  if (ff) {
+  // Chỉ tôn trọng đường dẫn tùy chỉnh khi nó là đường dẫn thật còn tồn tại.
+  // Tên trần ("ffmpeg") hoặc đường dẫn đã chết (file bị xóa/đổi máy) thì rơi
+  // xuống tự tìm: PATH trước, bản đóng gói ffmpeg-static sau — tránh cảnh
+  // settings cũ giữ một giá trị chết làm app báo ENOENT mãi.
+  if (ff && (ff.includes('/') || ff.includes('\\')) && fs.existsSync(ff)) {
     return { ffmpeg: ff, ffprobe: path.join(path.dirname(ff), probeName) }
   }
   // ffmpeg của máy (PATH) trước, bản đóng gói cùng app (ffmpeg-static) dự phòng.
@@ -22,6 +26,18 @@ export function resolveFfmpegBins(ffmpegPath?: string): FfmpegBins {
   const inPath = (process.env.PATH ?? '').split(path.delimiter).some((d) => d && fs.existsSync(path.join(d, exe)))
   if (inPath) return { ffmpeg: 'ffmpeg', ffprobe: 'ffprobe' }
   const here = typeof __dirname === 'string' ? __dirname : process.cwd()
+  try {
+    // ffmpeg-static tự trả đường dẫn binary của nó (kể cả bản đóng gói).
+    const req = typeof require === 'function' ? require : undefined
+    const staticPath = req?.('ffmpeg-static') as string | undefined
+    if (staticPath) {
+      const unpacked = staticPath.replace('app.asar', 'app.asar.unpacked')
+      if (fs.existsSync(unpacked)) return { ffmpeg: unpacked, ffprobe: path.join(path.dirname(unpacked), probeName) }
+      if (fs.existsSync(staticPath)) return { ffmpeg: staticPath, ffprobe: path.join(path.dirname(staticPath), probeName) }
+    }
+  } catch {
+    // rơi xuống danh sách ứng viên
+  }
   const candidates = [
     path.join(process.cwd(), 'node_modules', 'ffmpeg-static', exe),
     path.join(here, '..', '..', 'node_modules', 'ffmpeg-static', exe),
@@ -38,7 +54,14 @@ function run(bin: string, args: string[], timeoutMs = 600_000): Promise<{ stdout
     execFile(bin, args, { timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => {
       if (err) {
         const tail = String(stderr ?? '').slice(-800)
-        reject(new Error(`${path.basename(bin)} lỗi: ${err.message}\n${tail}`))
+        const enoent = (err as NodeJS.ErrnoException).code === 'ENOENT'
+        reject(
+          new Error(
+            enoent
+              ? `Không tìm thấy ${path.basename(bin)} (đường dẫn app đang dùng: ${bin}). Chạy lại npm install trong thư mục app để tải ffmpeg kèm theo, hoặc đặt đường dẫn ffmpeg.exe trong Cài đặt.`
+              : `${path.basename(bin)} lỗi: ${err.message}\n${tail}`,
+          ),
+        )
         return
       }
       resolve({ stdout: Buffer.isBuffer(stdout) ? stdout : Buffer.from(String(stdout)), stderr: String(stderr ?? '') })

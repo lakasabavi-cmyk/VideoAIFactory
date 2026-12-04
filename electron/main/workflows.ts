@@ -329,6 +329,23 @@ export function prepareVideoApi(
       n.inputs.show_info = job.refmodFile.endsWith('.safetensors') ? job.refmodFile : `${job.refmodFile}.safetensors`
     }
   }
+  if (!job.refmodFile) {
+    // Không có RefMod (vd toàn bộ shot POV): gỡ Loader + Apply, nối thẳng
+    // conditioning từ node sinh video sang consumer của Apply.
+    const applyIds = new Set(byType('MiniMaxH3RefModApply').map(([id]) => id))
+    const loaderIds = new Set(byType('MiniMaxH3RefModsLoader').map(([id]) => id))
+    for (const [, n] of entries) {
+      for (const [k, v] of Object.entries(n.inputs)) {
+        if (Array.isArray(v) && typeof v[0] === 'string' && applyIds.has(v[0])) {
+          const applyNode = api[v[0]]
+          const cond = applyNode?.inputs?.conditioning
+          if (Array.isArray(cond)) n.inputs[k] = cond
+          else delete n.inputs[k]
+        }
+      }
+    }
+    for (const id of [...applyIds, ...loaderIds]) delete api[id]
+  }
 
   const firstImg = entries.find(([, n]) => n.class_type === 'LoadImage' && titleOf(n).includes('first frame'))
   if (!firstImg) throw new Error('Workflow video thiếu node LoadImage First frame')
@@ -365,11 +382,39 @@ export function prepareVideoApi(
     }
   }
 
+  pruneUnreachable(api, objectInfo)
+
   return {
     conversion: { api, nodes: new Map(), widgetMap: new Map(), excludedExecIds: [] },
     faceFixedExecId,
     originalExecId,
     genFrames,
+  }
+}
+
+/**
+ * Cắt node không tới được node đầu ra nào. ComfyUI kiểm tra input của MỌI
+ * node trong prompt khi queue, kể cả node chết (vd Apply thừa không ai dùng
+ * đầu ra, chuỗi stage 2 sau khi SaveVideo của nó bị gỡ) — một combo chết
+ * trỏ file không tồn tại cũng đủ làm queue fail. Node đầu ra = spec
+ * output_node hoặc class Save*; giữ mọi node nuôi chúng qua link.
+ */
+export function pruneUnreachable(api: ApiPrompt, objectInfo: ObjectInfo): void {
+  const keep = new Set<string>()
+  const visit = (id: string) => {
+    if (keep.has(id) || !api[id]) return
+    keep.add(id)
+    for (const v of Object.values(api[id].inputs ?? {})) {
+      if (Array.isArray(v) && typeof v[0] === 'string') visit(v[0])
+    }
+  }
+  for (const [id, n] of Object.entries(api)) {
+    const spec = objectInfo[n.class_type] as { output_node?: boolean } | undefined
+    if (spec?.output_node || n.class_type.startsWith('Save')) visit(id)
+  }
+  if (keep.size === 0) return
+  for (const id of Object.keys(api)) {
+    if (!keep.has(id)) delete api[id]
   }
 }
 

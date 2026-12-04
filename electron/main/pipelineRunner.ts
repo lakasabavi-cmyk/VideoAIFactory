@@ -923,10 +923,10 @@ export class PipelineRunner {
   // -------------------------------------------------------------------------
   // Step 3/6: sinh ảnh first/last frame bằng H3 Image
   // -------------------------------------------------------------------------
-  /** Ảnh tham chiếu dataset cho sinh frame: front + full_body nếu có nhân vật, ngược lại ảnh trống giữ conditioning. */
-  private async frameReferenceNames(cur: ProjectState): Promise<{ names: string[]; frontJpegB64: string | null; productSlots: number[]; sceneSlots: number[] }> {
-    const front = (cur.datasheet ?? []).find((d) => d.angle === 'front')
-    const fullBody = (cur.datasheet ?? []).find((d) => d.angle === 'full_body')
+  /** Ảnh tham chiếu dataset cho sinh frame: front + full_body nếu có nhân vật, ngược lại ảnh trống giữ conditioning. Shot POV không nạp chân dung nhân vật: máy là mắt nhân vật, nạp chân dung vào chỉ kéo người vào khung. */
+  private async frameReferenceNames(cur: ProjectState, includeCharacter = true): Promise<{ names: string[]; frontJpegB64: string | null; productSlots: number[]; sceneSlots: number[] }> {
+    const front = includeCharacter ? (cur.datasheet ?? []).find((d) => d.angle === 'front') : undefined
+    const fullBody = includeCharacter ? (cur.datasheet ?? []).find((d) => d.angle === 'full_body') : undefined
     const names: string[] = []
     for (const rec of [front, fullBody].filter(Boolean) as DatasheetImage[]) {
       const up = await uploadImage(
@@ -951,9 +951,11 @@ export class PipelineRunner {
       const blank = await uploadImage(this.comfyUrl(), 'blank-reference.png', makeBlankPng())
       names.push(blank.name)
     }
-    const frontJpegB64 = front
-      ? (await imageJpegBuffer(this.bins, this.abs(cur, front.file), 512)).toString('base64')
-      : null
+    // Chỉ cần JPEG mặt khi chấm điểm keyframe; bypass thì khỏi đụng ffmpeg.
+    const frontJpegB64 =
+      front && this.deps.settings().agent.keyframeCheckBypass === false
+        ? (await imageJpegBuffer(this.bins, this.abs(cur, front.file), 512)).toString('base64')
+        : null
     return { names, frontJpegB64, productSlots, sceneSlots }
   }
 
@@ -969,8 +971,8 @@ export class PipelineRunner {
     // Prompt first/last frame ghép từ mô tả shot của Agent ở Step 3 + thông
     // số quay của shot + câu gọi khe tham chiếu (nhân vật/sản phẩm/POV).
     // Không gọi Agent thêm: mô tả shot đã là nội dung Agent viết.
-    const { names: refNames, frontJpegB64, productSlots, sceneSlots } = await this.frameReferenceNames(cur)
     const povShot = isPovShotText(`${shot.promptH3} ${shot.firstFrame} ${shot.composition} ${shot.camera}`)
+    const { names: refNames, frontJpegB64, productSlots, sceneSlots } = await this.frameReferenceNames(cur, !povShot)
     const frameDesc = ((kind === 'first' ? shot.firstFrame : shot.lastFrame || shot.firstFrame) ?? '').trim()
     const parts: string[] = []
     if (brief && !povShot) parts.push('Photograph featuring the character from Picture 1, clearly visible in the scene.')
@@ -1224,7 +1226,10 @@ export class PipelineRunner {
       if (!kf) throw new Error(`Shot ${shot.id} thiếu ảnh first frame`)
       firstFrameFile = this.abs(cur, kf)
     }
-    const frontJpegB64 = front
+    // Shot POV chấm theo first frame của chính nó, không theo chân dung:
+    // nhân vật không xuất hiện trước máy nên so mặt là chấm oan.
+    const povShot = isPovShotText(`${shot.promptH3} ${shot.firstFrame} ${shot.composition} ${shot.camera}`)
+    const frontJpegB64 = front && !povShot
       ? (await imageJpegBuffer(this.bins, this.abs(cur, front.file), 512)).toString('base64')
       : (await imageJpegBuffer(this.bins, firstFrameFile, 512)).toString('base64')
     const firstUp = await uploadImage(this.comfyUrl(), `${cur.projectId}_${shot.id}_first.png`, fs.readFileSync(firstFrameFile))
@@ -1266,7 +1271,9 @@ export class PipelineRunner {
         promptH3,
         firstFrameName: firstUp.name,
         lastFrameName: lastUpName,
-        refmodFile: cur.refmodStep?.mode === 'created' ? cur.refmod?.file : undefined,
+        // Shot POV không áp RefMod: identity tokens chỉ kéo mặt/người vào
+        // khung tay-không; workflow tự gỡ Loader + Apply khi không có file.
+        refmodFile: !isPovShotText(`${workingShot.promptH3} ${workingShot.firstFrame} ${workingShot.composition} ${workingShot.camera}`) && cur.refmodStep?.mode === 'created' ? cur.refmod?.file : undefined,
         framesUsed: shot.framesUsed,
         seed,
         aspectRatio: cur.params.aspectRatio,

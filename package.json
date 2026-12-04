@@ -60,7 +60,7 @@
   "scripts": {
     "build": "npm run build:app && npm run build:electron && npm run build:preload",
     "build:app": "vite build",
-    "build:electron": "esbuild electron/main/main.ts --bundle --platform=node --target=node18 --format=cjs --external:electron --outfile=dist/electron/main.cjs",
+    "build:electron": "esbuild electron/main/main.ts --bundle --platform=node --target=node18 --format=cjs --external:electron --external:ffmpeg-static --outfile=dist/electron/main.cjs",
     "build:preload": "esbuild electron/preload/index.ts --bundle --platform=node --target=node18 --format=cjs --external:electron --outfile=dist/preload/index.cjs",
     "check:i18n": "python3 scripts/check-i18n.py",
     "dev": "concurrently \"npm run vite\" \"npm run electron\"",
@@ -73,6 +73,6 @@
     "type-check": "tsc --noEmit",
     "vite": "vite"
   },
-  "version": "1.4.3",
+  "version": "1.4.4",
   "type": "module"
 }
