@@ -35,44 +35,6 @@ export interface AgentProvider {
   ): Promise<Record<string, { first: string; last?: string }>>
   /** Dịch một prompt tiếng Việt sang tiếng Anh giàu chi tiết vật lý cho H3. */
   translatePrompt(text: string): Promise<string>
-  /** Chấm một ảnh datasheet: mắt, tỷ lệ, nốt ruồi, trang phục. */
-  scoreDatasheetImage(input: {
-    imageBase64: string
-    mime: string
-    angle: string
-    brief: CharacterBrief
-    expectFullBody: boolean
-  }): Promise<VisionScore>
-  /** Chấm keyframe so với datasheet tham chiếu + mô tả shot. */
-  scoreKeyframe(input: {
-    imageBase64: string
-    mime: string
-    referenceBase64: string[]
-    shotDescription: string
-  }): Promise<VisionScore>
-  /** Chấm take video qua các frame trích + datasheet tham chiếu. */
-  scoreTake(input: {
-    framesBase64: string[]
-    mime: string
-    referenceBase64: string[]
-    referenceMime?: string
-    shot: Shot
-    params: ProjectParams
-  }): Promise<VisionScore>
-  /** Chấm khớp nối CONTINUE: frame cuối take trước vs frame đầu take sau. */
-  scoreJoin(input: { prevLastBase64: string; nextFirstBase64: string; mime: string }): Promise<VisionScore>
-  /** Chấm nhận diện clip test RefMod so với datasheet. */
-  scoreIdentity(input: {
-    framesBase64: string[]
-    mime: string
-    referenceBase64: string[]
-  }): Promise<VisionScore>
-  /** Chép lời audio của take (ASR qua Agent) để so với câu thoại kịch bản. */
-  transcribeAudio(input: { audioBase64: string; mime: string; expectedLine: string }): Promise<{ transcript: string }>
-  /** Sửa prompt của shot sau khi 3 take trượt (vẫn bám nhịp kịch bản). */
-  reviseShotPrompt(shot: Shot, script: ScriptDoc, params: ProjectParams, failureReasons: string[]): Promise<string>
-  /** Rút ngắn câu thoại khi take thoại hỏng lặp lại. */
-  shortenDialogue(line: string): Promise<string>
 }
 
 export interface AgentConfig {
@@ -82,9 +44,6 @@ export interface AgentConfig {
   /** Prompt dataset theo góc (người dùng sửa trong Cài đặt). */
   datasetPrompts?: Partial<Record<string, string>>
   /** Bypass kiểm tra QC ảnh datasheet (không upload ảnh chấm điểm); mặc định bật khi Agent miễn phí. */
-  datasheetCheckBypass?: boolean
-  keyframeCheckBypass?: boolean
-  takeCheckBypass?: boolean
   apiKey: string
   model: string
   apiUrl: string

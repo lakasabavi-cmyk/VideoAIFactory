@@ -10,9 +10,6 @@ import { splitBatches } from '../../src/lib/pipeline/batch'
 import { genFramesFor } from '../../src/lib/pipeline/estimate'
 import { decideHealth } from '../../src/lib/pipeline/health'
 import {
-  chooseBestTake,
-  combinedTakeScore,
-  dialogueMatchScore,
   fixTotalFrames,
   QC_PASS_SCORE,
 } from '../../src/lib/pipeline/qc'
@@ -552,33 +549,8 @@ export class PipelineRunner {
         cur = { ...cur, gpuBusySecThisSession: cur.gpuBusySecThisSession + busySec }
         const tmpFile = this.dir(cur, 'datasheet', `${angle}_try${attempt}.png`)
         fs.writeFileSync(tmpFile, buffer)
-        if (!best) best = { buffer, score: 0, seed, pass: false }
-        // Bypass QC: Agent miễn phí hạn chế upload ảnh — nhận ảnh đầu tiên, không chấm.
-        if (this.deps.settings().agent.datasheetCheckBypass !== false) {
-          qcErrored = true
-          break
-        }
-        let qc: { score: number; pass: boolean } | null = null
-        try {
-          const jpeg = await imageJpegBuffer(this.bins, tmpFile, 768)
-          qc = await this.deps.agent.scoreDatasheetImage({
-            imageBase64: jpeg.toString('base64'),
-            mime: 'image/jpeg',
-            angle,
-            brief,
-            expectFullBody: angle === 'full_body',
-          })
-        } catch (qcErr) {
-          qcErrored = true
-          log('warn', `QC datasheet ${angle} không chấm được: ${qcErr instanceof Error ? qcErr.message : String(qcErr)}`)
-          cur = { ...cur, warnings: [...cur.warnings, `QC góc ${angle} không chấm được (Agent lỗi), app giữ ảnh đã sinh`] }
-        }
-        if (qc) {
-          if (qc.score >= best.score) best = { buffer, score: qc.score, seed, pass: qc.pass }
-          if (qc.pass) break
-        } else {
-          break
-        }
+        best = { buffer, score: 0, seed, pass: true }
+        break
       } catch (e) {
         if (e instanceof HealthInterruptError) {
           cur = await this.healthGate(cur, 'between_shots')
@@ -707,43 +679,12 @@ export class PipelineRunner {
     let cur = this.beginStep(state, 'step5.7', this.agentToolLabel())
     cur = this.progress(cur, '5.7 Kiểm tra bộ datasheet')
     const checks: NonNullable<ProjectState['datasheetCheck']> = []
-    const bypass = this.deps.settings().agent.datasheetCheckBypass !== false
     for (const angle of DATASHEET_ANGLES) {
       const rec = (cur.datasheet ?? []).find((d) => d.angle === angle)
       if (!rec || !fs.existsSync(this.abs(cur, rec.file))) {
         checks.push({ angle, ok: false, score: 0, reason: 'Thiếu ảnh' })
-        continue
-      }
-      if (bypass) {
-        checks.push({ angle, ok: true, score: rec.score, reason: 'Bỏ qua kiểm tra QC (bypass)' })
-        continue
-      }
-      if (rec.qcPass !== undefined) {
-        checks.push({
-          angle,
-          ok: rec.qcPass,
-          score: rec.score,
-          reason: rec.qcPass ? undefined : 'Góc chụp/chất lượng chưa đạt QC',
-        })
-        continue
-      }
-      try {
-        const jpeg = await imageJpegBuffer(this.bins, this.abs(cur, rec.file), 768)
-        const qc = await this.deps.agent.scoreDatasheetImage({
-          imageBase64: jpeg.toString('base64'),
-          mime: 'image/jpeg',
-          angle,
-          brief: cur.characterBrief!,
-          expectFullBody: angle === 'full_body',
-        })
-        const datasheet = (cur.datasheet ?? []).map((d) =>
-          d.angle === angle ? { ...d, score: qc.score, qcPass: qc.pass } : d,
-        )
-        cur = { ...cur, datasheet }
-        checks.push({ angle, ok: qc.pass, score: qc.score, reason: qc.pass ? undefined : 'Góc chụp/chất lượng chưa đạt QC' })
-      } catch (e) {
-        log('warn', `Kiểm tra datasheet ${angle} lỗi: ${e instanceof Error ? e.message : String(e)}`)
-        checks.push({ angle, ok: false, score: 0, reason: 'Chưa chấm được (Agent lỗi)' })
+      } else {
+        checks.push({ angle, ok: true, score: 0 })
       }
     }
     cur = { ...cur, datasheetCheck: checks }
@@ -962,12 +903,7 @@ export class PipelineRunner {
       const blank = await uploadImage(this.comfyUrl(), 'blank-reference.png', makeBlankPng())
       names.push(blank.name)
     }
-    // Chỉ cần JPEG mặt khi chấm điểm keyframe; bypass thì khỏi đụng ffmpeg.
-    const frontJpegB64 =
-      front && this.deps.settings().agent.keyframeCheckBypass === false
-        ? (await imageJpegBuffer(this.bins, this.abs(cur, front.file), 512)).toString('base64')
-        : null
-    return { names, frontJpegB64, productSlots, sceneSlots }
+    return { names, frontJpegB64: null, productSlots, sceneSlots }
   }
 
   /** Sinh một ảnh first/last frame cho shot bằng H3 Image (dùng ở Step 3 và Step 6 cảnh mới). */
@@ -1029,42 +965,8 @@ export class PipelineRunner {
           filenamePrefix: `video_factory/${cur.projectId}/kf_${shot.id}_${kind}`,
         })
         cur = { ...cur, gpuBusySecThisSession: cur.gpuBusySecThisSession + busySec }
-        const tmp = this.dir(cur, 'keyframes', `${shot.id}_${kind}_try${attempt}.png`)
-        fs.writeFileSync(tmp, buffer)
-        // Bypass chấm điểm first frame (mặc định bật): lấy luôn ảnh đầu tiên.
-        if (this.deps.settings().agent.keyframeCheckBypass !== false) {
-          best = { buffer, score: 0, pass: true }
-          break
-        }
-        const jpeg = await imageJpegBuffer(this.bins, tmp, 768)
-        const qcReqs: string[] = []
-        if (!brief) qcReqs.push('Ảnh KHÔNG được có người, mặt người, tay hay bộ phận cơ thể người nào.')
-        if (brief && !povShot) qcReqs.push('Nhân vật từ ảnh tham chiếu phải xuất hiện rõ trong ảnh, đúng khuôn mặt và dáng người của ảnh tham chiếu; ảnh không có nhân vật là không đạt.')
-        if (povShot) qcReqs.push('Ảnh POV góc nhìn thứ nhất: không thấy mặt hay toàn thân người nào, chỉ tay được phép vào khung.')
-        if ((cur.params.referenceImages ?? []).some((r) => r.role === 'product'))
-          qcReqs.push(
-            'Sản phẩm phải khớp ảnh tham chiếu sản phẩm: đúng hình dáng, đúng nhãn và chữ trên nhãn không biến dạng/không bịa chữ; sản phẩm đứng tự nhiên đúng tỉ lệ, không chồng chéo thô lên vật khác.',
-          )
-        if (!best) best = { buffer, score: 0, pass: false }
-        let qc: { score: number; pass: boolean } | null = null
-        try {
-          qc = await this.deps.agent.scoreKeyframe({
-            imageBase64: jpeg.toString('base64'),
-            mime: 'image/jpeg',
-            referenceBase64: frontJpegB64 ? [frontJpegB64] : [],
-            shotDescription:
-              (kind === 'first' ? shot.firstFrame : shot.lastFrame) +
-              (qcReqs.length ? ` Yêu cầu bắt buộc: ${qcReqs.join(' ')}` : ''),
-          })
-        } catch (qcErr) {
-          log('warn', `QC keyframe ${shot.id} không chấm được: ${qcErr instanceof Error ? qcErr.message : String(qcErr)}`)
-        }
-        if (qc) {
-          if (qc.score >= best.score) best = { buffer, score: qc.score, pass: qc.pass }
-          if (qc.pass) break
-        } else {
-          break
-        }
+        best = { buffer, score: 0, pass: true }
+        break
       } catch (e) {
         if (e instanceof HealthInterruptError) {
           cur = await this.healthGate(cur, 'between_shots')
@@ -1144,65 +1046,6 @@ export class PipelineRunner {
   // -------------------------------------------------------------------------
   // Giai đoạn 5: render từng shot theo batch, chọn take tự động
   // -------------------------------------------------------------------------
-  private async scoreTakeFile(
-    state: ProjectState,
-    shot: Shot,
-    takeFile: string,
-    frontJpegB64: string,
-    refMime = 'image/jpeg'
-  ): Promise<{ score: number; pass: boolean; reasons: string[]; dialogueMatch?: number }> {
-    const bypassVision = this.deps.settings().agent.takeCheckBypass !== false
-    const probe = await probeVideo(this.bins, takeFile)
-    const frames: string[] = []
-    for (const frac of [0.1, 0.5, 0.9]) {
-      const idx = Math.max(0, Math.min(probe.frames - 1, Math.floor(probe.frames * frac)))
-      frames.push((await extractFrameJpeg(this.bins, takeFile, idx, 512)).toString('base64'))
-    }
-    let vision: { score: number; pass: boolean; reasons: string[] }
-    if (bypassVision) {
-      vision = { score: 0, pass: true, reasons: ['Bỏ qua chấm điểm take (bypass)'] }
-    } else try {
-      vision = await this.deps.agent.scoreTake({
-        framesBase64: frames,
-        mime: 'image/jpeg',
-        referenceBase64: [frontJpegB64],
-        referenceMime: refMime,
-        shot,
-        params: state.params,
-      })
-    } catch (qcErr) {
-      log('warn', `QC take ${shot.id} không chấm được: ${qcErr instanceof Error ? qcErr.message : String(qcErr)}`)
-      vision = { score: 0, pass: false, reasons: ['QC không chấm được (Agent lỗi)'] }
-    }
-    let dialogueMatch: number | undefined
-    const reasons = [...vision.reasons]
-    if (state.params.audioMode === 'thoai' && shot.dialogue) {
-      if (!probe.hasAudio) {
-        dialogueMatch = 0
-        reasons.push('Take không có track tiếng')
-      } else {
-        const meanDb = await audioMeanVolumeDb(this.bins, takeFile)
-        const hasSpeech = meanDb !== null && meanDb > -45
-        if (!hasSpeech) {
-          dialogueMatch = 0
-          reasons.push('Take gần như im lặng, không nghe rõ tiếng nói')
-        } else {
-          const wav = await extractAudioWav(this.bins, takeFile)
-          const { transcript } = await this.deps.agent.transcribeAudio({
-            audioBase64: wav.toString('base64'),
-            mime: 'audio/wav',
-            expectedLine: shot.dialogue.line,
-          })
-          dialogueMatch = dialogueMatchScore(shot.dialogue.line, transcript)
-          if (dialogueMatch < 0.6) reasons.push(`Thoại ASR lệch chữ (khớp ${Math.round(dialogueMatch * 100)}%): "${transcript}"`)
-        }
-      }
-    }
-    const score = combinedTakeScore(vision, dialogueMatch)
-    const pass = vision.pass && (dialogueMatch === undefined || dialogueMatch >= 0.6)
-    return { score, pass, reasons, dialogueMatch }
-  }
-
   private async renderShot(state: ProjectState, shot: Shot): Promise<ProjectState> {
     let cur = state
     const objectInfo = await this.getObjectInfoCached()
@@ -1244,22 +1087,6 @@ export class PipelineRunner {
       const kf = cur.keyframes?.[shot.id]?.first
       if (!kf) throw new Error(`Shot ${shot.id} thiếu ảnh first frame`)
       firstFrameFile = this.abs(cur, kf)
-    }
-    // Shot POV chấm theo first frame của chính nó, không theo chân dung:
-    // nhân vật không xuất hiện trước máy nên so mặt là chấm oan.
-    const povShot = isPovShotText(`${shot.promptH3} ${shot.firstFrame} ${shot.composition} ${shot.camera}`)
-    // Ảnh tham chiếu chấm take: thu nhỏ JPEG bằng ffmpeg khi có; không có
-    // ffmpeg thì gửi thẳng file gốc, render không bị chặn bởi bước phụ này.
-    const refFile = front && !povShot ? this.abs(cur, front.file) : firstFrameFile
-    let frontJpegB64 = ''
-    let refMime = 'image/jpeg'
-    if (this.deps.settings().agent.takeCheckBypass === false) {
-      try {
-        frontJpegB64 = (await imageJpegBuffer(this.bins, refFile, 512)).toString('base64')
-      } catch {
-        frontJpegB64 = fs.readFileSync(refFile).toString('base64')
-        refMime = refFile.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg'
-      }
     }
     const firstUp = await uploadImage(this.comfyUrl(), `${cur.projectId}_${shot.id}_first.png`, fs.readFileSync(firstFrameFile))
     let lastUpName: string | undefined
@@ -1321,12 +1148,10 @@ export class PipelineRunner {
       if (files.length === 0) throw new Error(`Shot ${shot.id} take ${takeNo}: ComfyUI không trả file video`)
       const takeFile = this.dir(cur, 'takes', shot.id, `take-${takeNo}.mp4`)
       fs.writeFileSync(takeFile, await downloadFile(this.comfyUrl(), files[0]))
-      const scored = await this.scoreTakeFile(cur, workingShot, takeFile, frontJpegB64, refMime)
-      allReasons.push(...scored.reasons)
       const record: TakeRecord = {
         id: `take-${shot.id}-${takeNo}`,
         seed,
-        score: scored.score,
+        score: 0,
         file: this.rel(cur, takeFile),
         promptH3,
         firstFrameFile: this.rel(cur, firstFrameFile),
@@ -1334,7 +1159,6 @@ export class PipelineRunner {
         genFrames: prepared.genFrames,
         renderSec: Math.round(busySec),
         maxTempC,
-        dialogueMatch: scored.dialogueMatch,
         note: usedFallback ? 'Dùng bản ORIGINAL vì thiếu bản FACE-FIXED' : undefined,
       }
       fs.writeFileSync(`${takeFile}.json`, JSON.stringify(record, null, 2), 'utf8')
@@ -1343,11 +1167,11 @@ export class PipelineRunner {
       curSt.renderSecTotal = (curSt.renderSecTotal ?? 0) + Math.round(busySec)
       cur = { ...cur, shotStates: { ...cur.shotStates, [shot.id]: curSt } }
       this.emit(cur)
-      return scored.pass ? record : null
+      return record
     }
 
     let takeNo = (st.takes.length ?? 0)
-    // Vòng 1: tối đa 3 take.
+    // Mỗi shot render đúng 1 take.
     for (let i = 0; i < 3 && !selected; i++) {
       this.checkpoint(cur)
       takeNo++
@@ -1381,44 +1205,8 @@ export class PipelineRunner {
         }
       }
     }
-    // Vòng 2: sửa prompt (+ rút ngắn thoại nếu ASR là nguyên nhân), 2 take nữa.
-    if (!selected) {
-      const bestSoFar = chooseBestTake(cur.shotStates[shot.id].takes)
-      const asrFailed = bestSoFar?.dialogueMatch !== undefined && bestSoFar.dialogueMatch < 0.6
-      if (asrFailed && workingShot.dialogue) {
-        const shorter = await this.deps.agent.shortenDialogue(workingShot.dialogue.line)
-        workingShot = { ...workingShot, dialogue: { ...workingShot.dialogue, line: shorter } }
-        cur = {
-          ...cur,
-          shots: cur.shots.map((s) => (s.id === shot.id ? workingShot : s)),
-          warnings: [...cur.warnings, `Shot ${shot.id}: rút ngắn câu thoại thành "${shorter}" sau khi ASR lệch chữ`],
-        }
-      }
-      promptH3 = await this.deps.agent.reviseShotPrompt(workingShot, cur.script!, cur.params, allReasons.slice(-6))
-      const curSt = { ...cur.shotStates[shot.id], revisedPrompt: promptH3 }
-      cur = { ...cur, shotStates: { ...cur.shotStates, [shot.id]: curSt } }
-      this.emit(cur)
-      for (let i = 0; i < 2 && !selected; i++) {
-        this.checkpoint(cur)
-        takeNo++
-        cur = this.progress(cur, `Render ${shot.id} take ${takeNo} (prompt đã sửa)`)
-        try {
-          selected = await runTake(takeNo)
-        } catch (e) {
-          if (e instanceof HealthInterruptError) {
-            cur = await this.healthGate(cur, 'between_shots')
-            takeNo--
-            i--
-            continue
-          }
-          if (e instanceof PromptCancelledError || this.stopRequested) throw new HaltError('stopped')
-          log('warn', `Shot ${shot.id} take ${takeNo} lỗi: ${e instanceof Error ? e.message : String(e)}`)
-        }
-      }
-    }
-
     const finalSt = { ...cur.shotStates[shot.id] }
-    const best = selected ?? chooseBestTake(finalSt.takes)
+    const best = selected ?? finalSt.takes[finalSt.takes.length - 1]
     if (best?.file) {
       // Step final (chuẩn bị ghép): frame đầu của shot luôn là ảnh tham chiếu nên bỏ frame đầu;
       // CONTINUE đối chiếu last frame của shot trước để bỏ frame trùng.
@@ -1448,11 +1236,7 @@ export class PipelineRunner {
     }
     if (best) {
       finalSt.selectedTakeId = best.id
-      finalSt.status = selected ? 'done' : 'warning'
-      if (!selected) {
-        finalSt.warning = `Shot ${shot.id} chưa đạt QC sau mọi vòng take — chọn take điểm cao nhất (${best.score}/10)`
-        cur = { ...cur, warnings: [...cur.warnings, finalSt.warning] }
-      }
+      finalSt.status = 'done'
     } else {
       finalSt.status = 'failed'
       finalSt.warning = `Shot ${shot.id} không render được take nào`
@@ -1587,26 +1371,6 @@ export class PipelineRunner {
           overlapDropped: startFrame,
           similarity: measured?.similarities[0],
         })
-        try {
-          if (this.deps.settings().agent.takeCheckBypass !== false) throw new Error('bypass')
-          const prevLast = await extractFrameJpeg(
-            this.bins,
-            prevSeg.file,
-            (cur.shotStates[prevSeg.shot.id]?.stitchStartFrame ?? 1) + prevSeg.shot.framesUsed - 1,
-            384,
-          )
-          const nextFirst = await extractFrameJpeg(this.bins, takeFile, 0, 384)
-          const joinQc = await this.deps.agent.scoreJoin({
-            prevLastBase64: prevLast.toString('base64'),
-            nextFirstBase64: nextFirst.toString('base64'),
-            mime: 'image/jpeg',
-          })
-          if (joinQc.score < 5) {
-            cur = { ...cur, warnings: [...cur.warnings, `Khớp nối ${prevSeg.shot.id}->${shot.id} yếu (điểm ${joinQc.score}/10): ${joinQc.reasons.join('; ')}`] }
-          }
-        } catch (e) {
-          log('warn', `Chấm khớp nối ${shot.id} lỗi: ${e instanceof Error ? e.message : String(e)}`)
-        }
       }
       segments.push({ shotId, startFrame, frameCount: shot.framesUsed, hasAudio: probe.hasAudio })
       prevSeg = { shot, file: takeFile }

@@ -237,35 +237,11 @@ export class StubAgent implements AgentProvider {
     return out
   }
 
-  async scoreDatasheetImage(): Promise<VisionScore> {
-    return { ...STUB_PASS }
-  }
 
-  async scoreKeyframe(): Promise<VisionScore> {
-    return { ...STUB_PASS }
-  }
 
-  async scoreTake(): Promise<VisionScore> {
-    return { ...STUB_PASS }
-  }
 
-  async scoreJoin(): Promise<VisionScore> {
-    return { ...STUB_PASS }
-  }
 
-  async scoreIdentity(): Promise<VisionScore> {
-    return { ...STUB_PASS }
-  }
 
-  async transcribeAudio(input: { expectedLine: string }): Promise<{ transcript: string }> {
-    return { transcript: input.expectedLine }
-  }
 
-  async reviseShotPrompt(shot: Shot): Promise<string> {
-    return `${shot.promptH3 ?? ''} Simpler motion: one clear action only, hands stay relaxed and away from the face.`
-  }
 
-  async shortenDialogue(line: string): Promise<string> {
-    return line.trim().split(/\s+/).slice(0, 8).join(' ')
-  }
 }

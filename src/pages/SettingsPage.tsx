@@ -129,37 +129,6 @@ export function SettingsPage() {
         </div>
       </section>
       <section className="rounded-xl border border-slate-800 bg-slate-900 p-4">
-        <h2 className="mb-1 text-sm font-semibold">{t('Kiểm tra ảnh datasheet')}</h2>
-        <label className="flex items-start gap-2 text-sm text-slate-200">
-          <input
-            type="checkbox"
-            className="mt-0.5"
-            checked={s.agent.datasheetCheckBypass !== false}
-            onChange={(e) => setAgent({ datasheetCheckBypass: e.target.checked })}
-          />
-          <span>
-            {t('Bypass kiểm tra QC ảnh datasheet')}
-            <span className="block text-xs leading-relaxed text-slate-400">
-              {t('Bật: app không upload ảnh lên Agent để chấm điểm (hợp với Agent miễn phí), chỉ kiểm tra đủ 7 ảnh rồi qua Step 6. Tắt: chấm từng góc chụp, ảnh chưa đạt hiện nút tạo lại.')}
-            </span>
-          </span>
-        </label>
-        <label className="mt-3 flex items-start gap-2 text-sm text-slate-200">
-          <input
-            type="checkbox"
-            className="mt-0.5"
-            checked={s.agent.keyframeCheckBypass !== false}
-            onChange={(e) => setAgent({ keyframeCheckBypass: e.target.checked })}
-          />
-          <span>
-            {t('Bỏ qua chấm điểm first frame')}
-            <span className="block text-xs leading-relaxed text-slate-400">
-              {t('Bật: first/last frame sinh một lần lấy luôn, không gửi Agent chấm điểm. Tắt: chấm từng ảnh, chưa đạt thì sinh lại tối đa hai lần.')}
-            </span>
-          </span>
-        </label>
-      </section>
-      <section className="rounded-xl border border-slate-800 bg-slate-900 p-4">
         <h2 className="mb-1 text-sm font-semibold">{t('Prompt dataset theo góc')}</h2>
         <p className="mb-3 text-xs leading-relaxed text-slate-400">
           {t('Ảnh chân dung chính diện đã tạo làm tham chiếu <picture 1> để tạo các góc còn lại. App tự kèm trang phục chuẩn của nhân vật sau prompt.')}
