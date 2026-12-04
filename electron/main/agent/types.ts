@@ -38,7 +38,7 @@ export interface AgentProvider {
 }
 
 export interface AgentConfig {
-  providerId: 'gemini' | 'meta' | 'stub'
+  providerId: 'gemini' | 'meta' | 'openai' | 'anthropic' | 'stub'
   /** Prompt gửi Agent theo step (người dùng sửa trong Cài đặt). */
   prompts?: Partial<import('../../../src/lib/pipeline/agentPrompts').AgentPrompts>
   /** Prompt dataset theo góc (người dùng sửa trong Cài đặt). */

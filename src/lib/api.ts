@@ -10,7 +10,7 @@ export interface SettingsDto {
   workflowPath: string
   imageWorkflowPath: string
   language: 'vi' | 'en'
-  agent: { providerId: 'gemini' | 'meta' | 'stub'; apiKey: string; model: string; apiUrl: string; prompts?: Partial<import('./pipeline/agentPrompts').AgentPrompts>; datasetPrompts?: Partial<Record<string, string>>; }
+  agent: { providerId: 'gemini' | 'meta' | 'openai' | 'anthropic' | 'stub'; apiKey: string; model: string; apiUrl: string; prompts?: Partial<import('./pipeline/agentPrompts').AgentPrompts>; datasetPrompts?: Partial<Record<string, string>>; }
   health: {
     maxContinuousMinutes: number
     batchRestMinMinutes: number

@@ -35,7 +35,7 @@ export default function App() {
       .getSettings()
       .then((s) => {
         setLang(s.language)
-        setAgentLabel(s.agent.providerId === 'meta' ? `Meta · ${s.agent.model}` : s.agent.providerId === 'stub' ? 'Agent mẫu' : `Gemini · ${s.agent.model}`)
+        setAgentLabel(s.agent.providerId === 'meta' ? `Meta · ${s.agent.model}` : s.agent.providerId === 'openai' ? `ChatGPT · ${s.agent.model}` : s.agent.providerId === 'anthropic' ? `Claude · ${s.agent.model}` : s.agent.providerId === 'stub' ? 'Agent mẫu' : `Gemini · ${s.agent.model}`)
       })
       .catch(() => undefined)
     api.appVersion().then(setVersion).catch(() => undefined)

@@ -6,6 +6,14 @@ import { AGENT_PROMPT_STEPS, DATASET_ANGLES, DATASET_ANGLE_LABELS, DEFAULT_AGENT
 
 const MODEL_PRESETS = ['gemini-3.8-flash', 'gemini-3.5-flash-lite']
 const META_MODEL_PRESETS = ['muse-spark-1.3', 'muse-wonder-1.0']
+const OPENAI_MODEL_PRESETS = ['gpt-5', 'gpt-5-mini', 'gpt-5.4']
+const ANTHROPIC_MODEL_PRESETS = ['claude-sonnet-5.5', 'claude-opus-5.5', 'claude-haiku-5.5']
+const PRESETS_BY_PROVIDER: Record<string, string[]> = {
+  gemini: MODEL_PRESETS,
+  meta: META_MODEL_PRESETS,
+  openai: OPENAI_MODEL_PRESETS,
+  anthropic: ANTHROPIC_MODEL_PRESETS,
+}
 
 export function SettingsPage() {
   const [s, setS] = useState<SettingsDto | null>(null)
@@ -36,6 +44,8 @@ export function SettingsPage() {
             [
               ['gemini', 'Gemini', t('Agent thật — gợi ý ý tưởng, viết kịch bản và prompt')],
               ['meta', 'Meta Model API', t('Muse Spark / Wonder của Meta — gợi ý ý tưởng, viết kịch bản và prompt')],
+              ['openai', 'ChatGPT (OpenAI)', t('GPT viết kịch bản và prompt — cần API key trả phí')],
+              ['anthropic', 'Claude (Anthropic)', t('Claude viết kịch bản và prompt — cần API key trả phí')],
               ['stub', t('Agent mẫu'), t('Dữ liệu giả để xem giao diện, không cần key')],
             ] as const
           ).map(([id, name, desc]) => (
@@ -50,7 +60,7 @@ export function SettingsPage() {
           ))}
         </div>
 
-        {(s.agent.providerId === 'gemini' || s.agent.providerId === 'meta') && (
+        {s.agent.providerId !== 'stub' && (
           <>
             <label className="mt-4 block space-y-1">
               <span className={labelCls}>{t('API key')}</span>
@@ -60,7 +70,7 @@ export function SettingsPage() {
                   className={inputCls}
                   value={s.agent.apiKey}
                   onChange={(e) => setAgent({ apiKey: e.target.value })}
-                  placeholder={s.agent.providerId === 'meta' ? 'Model API key…' : 'AIza…'}
+                  placeholder={s.agent.providerId === 'meta' ? 'Model API key…' : s.agent.providerId === 'openai' ? 'sk-…' : s.agent.providerId === 'anthropic' ? 'sk-ant-…' : 'AIza…'}
                   autoComplete="off"
                 />
                 <button className="shrink-0 rounded-lg border border-slate-700 px-3 text-sm hover:bg-slate-800" onClick={() => setShowKey(!showKey)}>
@@ -70,24 +80,28 @@ export function SettingsPage() {
               <span className="block text-xs text-slate-500">
                 {s.agent.providerId === 'meta'
                   ? t('Lấy key tại dev.meta.ai — key chỉ lưu trên máy này')
-                  : t('Lấy key miễn phí tại aistudio.google.com/apikey — key chỉ lưu trên máy này')}
+                  : s.agent.providerId === 'openai'
+                    ? t('Lấy key tại platform.openai.com — key chỉ lưu trên máy này')
+                    : s.agent.providerId === 'anthropic'
+                      ? t('Lấy key tại console.anthropic.com — key chỉ lưu trên máy này')
+                      : t('Lấy key miễn phí tại aistudio.google.com/apikey — key chỉ lưu trên máy này')}
               </span>
             </label>
             <label className="mt-3 block space-y-1">
               <span className={labelCls}>{t('Model')}</span>
               <select
                 className={inputCls}
-                value={(s.agent.providerId === 'meta' ? META_MODEL_PRESETS : MODEL_PRESETS).includes(s.agent.model) ? s.agent.model : '__custom'}
+                value={(PRESETS_BY_PROVIDER[s.agent.providerId] ?? MODEL_PRESETS).includes(s.agent.model) ? s.agent.model : '__custom'}
                 onChange={(e) => {
                   if (e.target.value !== '__custom') setAgent({ model: e.target.value })
                 }}
               >
-                {(s.agent.providerId === 'meta' ? META_MODEL_PRESETS : MODEL_PRESETS).map((m) => (
+                {(PRESETS_BY_PROVIDER[s.agent.providerId] ?? MODEL_PRESETS).map((m) => (
                   <option key={m} value={m}>{m}</option>
                 ))}
                 <option value="__custom">{t('Model khác…')}</option>
               </select>
-              {!(s.agent.providerId === 'meta' ? META_MODEL_PRESETS : MODEL_PRESETS).includes(s.agent.model) && (
+              {!(PRESETS_BY_PROVIDER[s.agent.providerId] ?? MODEL_PRESETS).includes(s.agent.model) && (
                 <input className={`mt-2 ${inputCls}`} value={s.agent.model} onChange={(e) => setAgent({ model: e.target.value })} />
               )}
             </label>
@@ -97,7 +111,7 @@ export function SettingsPage() {
                 className={inputCls}
                 value={s.agent.apiUrl}
                 onChange={(e) => setAgent({ apiUrl: e.target.value })}
-                placeholder={s.agent.providerId === 'meta' ? 'https://api.meta.ai/v1' : undefined}
+                placeholder={s.agent.providerId === 'meta' ? 'https://api.meta.ai/v1' : s.agent.providerId === 'openai' ? 'https://api.openai.com/v1' : s.agent.providerId === 'anthropic' ? 'https://api.anthropic.com/v1' : undefined}
               />
             </label>
           </>
