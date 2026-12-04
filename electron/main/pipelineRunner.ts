@@ -30,6 +30,7 @@ import {
   type CharacterRecord,
 } from '../../src/lib/pipeline/characters'
 import { buildScriptSummary } from '../../src/lib/pipeline/scriptSlice'
+import { agentToolLabelForStep } from '../../src/lib/pipeline/stepModels'
 import type {
   AgentUsageTotals,
   CharacterBrief,
@@ -82,7 +83,7 @@ import {
 import { log } from './logger'
 import { translateToEn } from './translate'
 import { projectDir, saveProject } from './projectStore'
-import { buildRefmodFromTemplate, buildRefmodGraph, refmodComboOptions, refmodInLoaderCombo, resolveRefmodFile } from './refmod'
+import { buildRefmodFromTemplate, buildRefmodGraph, refmodComboOptions, refmodInLoaderCombo, refmodNameForCharacter, resolveRefmodFile } from './refmod'
 import type { VideoAppSettings } from './settings'
 import {
   DATASHEET_ANGLES,
@@ -415,13 +416,14 @@ export class PipelineRunner {
   // Giai đoạn 1: kịch bản -> shot plan -> prompt -> batch
   // -------------------------------------------------------------------------
   private async stageScript(state: ProjectState): Promise<ProjectState> {
-    state = this.beginStep(state, 'step2', this.agentToolLabel())
+    state = this.beginStep(state, 'step2', this.agentToolLabel(state.script ? 'step2-script' : 'step2-analyze'))
     let cur = state
     if (cur.script) return cur
     cur = this.progress({ ...cur, stage: 'script' }, 'Viết kịch bản')
     const { analysis } = await this.deps.agent.analyzeIdea(cur.idea.text, cur.params)
     this.checkpoint(cur)
 
+    cur = this.setStepTool(cur, 'step2', this.agentToolLabel('step2-script'))
     let script = await this.deps.agent.writeScript(cur.idea.text, analysis, cur.params)
     if (script.feasibility.verdict === 'bo' || script.feasibility.score < 8) {
       const retry = await this.deps.agent.writeScript(
@@ -455,7 +457,7 @@ export class PipelineRunner {
   }
 
   private async stageShots(state: ProjectState): Promise<ProjectState> {
-    state = this.beginStep(state, 'step3', this.agentToolLabel())
+    state = this.beginStep(state, 'step3', this.agentToolLabel('step3-convert'))
     let cur = state
     const script = cur.script!
     if (cur.shots.length > 0 && cur.batches.length > 0 && cur.needsCharacter) return cur
@@ -486,7 +488,9 @@ export class PipelineRunner {
           cur,
           `Tổng thời lượng lệch ${deviation > 0 ? '+' : ''}${deviation} giây — nhờ Agent chỉnh thời lượng shot`
         )
+        cur = this.setStepTool(cur, 'step3', this.agentToolLabel('step3-adjust-durations'))
         list = normalizeShots(await this.deps.agent.adjustShotDurations(list, cur.params))
+        cur = this.setStepTool(cur, 'step3', this.agentToolLabel('step3-convert'))
         const after = durationDeviationSec(list, cur.params.durationSec)
         if (Math.abs(after) >= MAX_DURATION_DEVIATION_SEC) {
           cur = {
@@ -537,6 +541,7 @@ export class PipelineRunner {
           },
         }
       } else {
+        cur = this.setStepTool(cur, 'step3', this.agentToolLabel('step3-character-check'))
         const needs = await this.deps.agent.needsConsistentCharacter(script, cur.params)
         // Chốt chặn cứng: Agent hay coi sản phẩm/đồ vật là "nhân vật chính".
         // Kịch bản không nhắc người/sinh vật nào thì không tạo dataset nhân vật —
@@ -593,6 +598,7 @@ export class PipelineRunner {
     if (cur.needsCharacter?.value) {
       cur = await this.matchCharacter(cur)
     }
+    cur = this.setStepTool(cur, 'step3', this.agentToolLabel('step3-convert'))
     cur = this.accumulateUsage(cur)
     this.emit(cur)
     return cur
@@ -613,8 +619,10 @@ export class PipelineRunner {
     if (cur.params.existingRefmod) return cur
     if ((cur.params.referenceImages ?? []).some((r) => r.role === 'character')) return cur
     if (!cur.script) return cur
+    const script = cur.script
     try {
-      const requirement = await this.deps.agent.characterRequirement(cur.script, cur.params)
+      cur = this.setStepTool(cur, 'step3', this.agentToolLabel('step3-character-requirement'))
+      const requirement = await this.deps.agent.characterRequirement(script, cur.params)
       if (!requirement) return cur
       const registry = loadRegistry()
       const candidates = hardFilterCharacters(registry, requirement)
@@ -635,6 +643,7 @@ export class PipelineRunner {
           },
         }
       } else {
+        cur = this.setStepTool(cur, 'step3', this.agentToolLabel('step3-character-rank'))
         const ranked = await this.deps.agent.rankCharacters(requirement, candidates, cur.params)
         const picked = candidates.find((c) => c.id === ranked.characterId) ?? candidates[0]
         cur = {
@@ -1012,7 +1021,7 @@ export class PipelineRunner {
   /** Step 4: chân dung close-up chính diện nhân vật (Picture 1) theo mô tả của prompt. */
   /** 4.1: Agent viết prompt tạo ảnh nhân vật, trả về cột phải để người dùng sửa trước khi sinh ảnh. */
   private async stageFrontPrompt(state: ProjectState): Promise<ProjectState> {
-    state = this.beginStep(state, 'step4.1', this.agentToolLabel())
+    state = this.beginStep(state, 'step4.1', this.agentToolLabel('step4-design-character'))
     let cur = this.progress({ ...state, stage: 'front' }, 'Step 4.1 · Prompt tạo ảnh nhân vật')
     cur = await this.prepareCharacter(cur)
     return cur
@@ -1140,7 +1149,7 @@ export class PipelineRunner {
    * lỗi (Agent không trả lời được) thì để styleOk=undefined, không chặn.
    */
   private async checkDatasheet(state: ProjectState): Promise<ProjectState> {
-    let cur = this.beginStep(state, 'step5.7', this.agentToolLabel())
+    let cur = this.beginStep(state, 'step5.7', this.agentToolLabel('step5.7-style-check'))
     cur = this.progress(cur, '5.7 Kiểm tra bộ datasheet')
     cur = await this.ensureSubjectClassification(cur)
     const brief = cur.characterBrief
@@ -1350,7 +1359,16 @@ export class PipelineRunner {
       )
       names.push(up.name)
     }
-    const name = 'VideoAiFactory_subject1' // tên cố định: project mới ghi đè file cũ, loader luôn nhận
+    // Tên RefMod theo nhân vật (Extract.name = Save.filename_prefix như
+    // workflow chuẩn) — không dùng tên cố định để project/nhân vật khác
+    // không ghi đè file RefMod trong kho của nhau.
+    const name = refmodNameForCharacter({
+      characterId: state.characterMatch?.characterId,
+      characterName: state.characterMatch?.characterName,
+      suggestedName: state.characterMatch?.requirement?.suggestedName,
+      paramsCharacter: state.params.character,
+      projectId: state.projectId,
+    })
     // Ưu tiên workflow mẫu TaoRefModeNhanVat.json của người dùng (thông số Extract
     // anh đã chỉnh sẵn); lỗi thì dựng graph từ /object_info như trước.
     let built: ReturnType<typeof buildRefmodGraph>
@@ -1555,7 +1573,7 @@ export class PipelineRunner {
   /** Sinh một ảnh first/last frame cho shot bằng H3 Image (dùng ở Step 3 và Step 6 cảnh mới). */
   /** 7.0: ghép prompt first/last frame cho mọi shot, trả về cột phải để sửa trước khi sinh ảnh. */
   private async stageKeyframePrompts(state: ProjectState): Promise<ProjectState> {
-    state = this.beginStep(state, 'step7.0', this.agentToolLabel())
+    state = this.beginStep(state, 'step7.0', this.agentToolLabel('step7-keyframe-prompts'))
     let cur: ProjectState = { ...state, stage: 'keyframes' }
     cur = this.progress(cur, 'Step 7.0 · Prompt first frame')
     for (const shot of cur.shots) {
@@ -2134,21 +2152,34 @@ export class PipelineRunner {
     return cur
   }
 
-  private agentToolLabel(): string {
-    const a = this.deps.settings().agent
-    if (a.providerId === 'meta') return `Meta · ${a.model || 'muse-spark-1.3'}`
-    if (a.providerId === 'stub') return 'Agent mẫu'
-    return `Gemini · ${a.model || 'gemini-3.8-flash'}`
+  private agentToolLabel(agentStep = 'agent'): string {
+    return agentToolLabelForStep(agentStep, this.deps.settings().agent)
   }
 
   private imageToolLabel(): string {
     return 'H3 Image'
   }
 
+  /** Cập nhật nhãn tool của task đang chạy khi chuyển sang lượt gọi Agent khác. */
+  private setStepTool(state: ProjectState, step: string, tool: string): ProjectState {
+    const prev = state.stepTimings?.[step]
+    if (!prev || prev.tool === tool) return state
+    const next: ProjectState = {
+      ...state,
+      stepTimings: {
+        ...(state.stepTimings ?? {}),
+        [step]: { ...prev, tool },
+      },
+    }
+    this.emit(next)
+    return next
+  }
+
   private beginStep(state: ProjectState, step: string, tool: string): ProjectState {
     const prev = state.stepTimings?.[step]
     // Step đã hoàn thành: giữ nguyên 100% và thời lượng đã chốt, không đếm lại.
-    if (prev && !prev.error) return state
+    // Step chưa xong mà Cài đặt model vừa đổi: giữ mốc bắt đầu nhưng cập nhật nhãn.
+    if (prev && !prev.error) return prev.finishedAt ? state : this.setStepTool(state, step, tool)
     const next: ProjectState = {
       ...state,
       stepTimings: {

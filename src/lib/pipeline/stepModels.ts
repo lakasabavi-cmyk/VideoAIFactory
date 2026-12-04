@@ -61,3 +61,23 @@ export function resolveStepModel(step: string, cfg: StepModelConfig): string {
 export function modelFallbackChain(primary: string): string[] {
   return [...new Set([primary, ...GEMINI_FALLBACK_CHAIN])]
 }
+
+/**
+ * Nhãn tool của task: luôn lấy model đã phân giải cho đúng step nội bộ,
+ * không lấy model chính chung của provider. Nhờ vậy Step viết kịch bản
+ * hiện Hydrogen mặc định và đổi theo ghi đè trong Cài đặt.
+ */
+export function agentToolLabelForStep(step: string, cfg: StepModelConfig): string {
+  if (cfg.providerId === 'stub') return 'Agent mẫu'
+  const providerLabel =
+    cfg.providerId === 'meta'
+      ? 'Meta'
+      : cfg.providerId === 'openai'
+        ? 'ChatGPT'
+        : cfg.providerId === 'anthropic'
+          ? 'Claude'
+          : 'Gemini'
+  const fallbackModel = cfg.providerId === 'meta' ? 'muse-spark-1.3' : DEFAULT_STEP_MODELS.ideas
+  const model = resolveStepModel(step, { ...cfg, model: cfg.model || fallbackModel }) || fallbackModel
+  return `${providerLabel} · ${model}`
+}

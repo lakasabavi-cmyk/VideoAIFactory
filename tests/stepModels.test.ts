@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
+  agentToolLabelForStep,
   modelFallbackChain,
   resolveStepModel,
   stepModelGroup,
@@ -22,6 +23,16 @@ test('stepModels: cài đặt ghi đè thắng mặc định', () => {
   const overridden = { ...cfg, stepModels: { creative: 'gemini-3.8-flash' as const } }
   assert.equal(resolveStepModel('step2-script', overridden), 'gemini-3.8-flash')
   assert.equal(resolveStepModel('step1-ideas', overridden), 'gemini-3.8-flash')
+})
+
+test('stepModels: nhãn task lấy model của step, không lấy model chính', () => {
+  assert.equal(agentToolLabelForStep('step2-script', cfg), 'Gemini · gemini-4-hydrogen')
+  assert.equal(agentToolLabelForStep('step2-analyze', cfg), 'Gemini · gemini-3.8-flash')
+  assert.equal(agentToolLabelForStep('step5.7-style-check', cfg), 'Gemini · gemini-3.5-flash-lite')
+
+  const overridden = { ...cfg, stepModels: { creative: 'gemini-3.5-flash-lite' as const } }
+  assert.equal(agentToolLabelForStep('step2-script', overridden), 'Gemini · gemini-3.5-flash-lite')
+  assert.equal(agentToolLabelForStep('step2-script', { providerId: 'openai', model: 'gpt-5' }), 'ChatGPT · gpt-5')
 })
 
 test('stepModels: provider khác Gemini dùng model chính', () => {

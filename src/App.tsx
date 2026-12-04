@@ -7,6 +7,7 @@ import { ProgressPage } from './pages/ProgressPage'
 import { ResultPage } from './pages/ResultPage'
 import { SettingsPage } from './pages/SettingsPage'
 import type { IdeaSuggestion, ProjectParams } from './lib/pipeline/types'
+import { agentToolLabelForStep } from './lib/pipeline/stepModels'
 
 type Page = 'workshop' | 'settings'
 
@@ -18,6 +19,7 @@ export default function App() {
   const [gpu, setGpu] = useState<{ tempC: number; utilPercent: number } | null>(null)
   const [comfy, setComfy] = useState<{ online: boolean; running: number; pending: number } | null>(null)
   const [agentLabel, setAgentLabel] = useState('')
+  const [step1AgentLabel, setStep1AgentLabel] = useState('')
   // Dây chuyền thủ công: ý tưởng từ cột giữa chuyển sang cột phải để duyệt từng bước.
   const [flow, setFlow] = useState<{
     ideas: IdeaSuggestion[]
@@ -35,7 +37,8 @@ export default function App() {
       .getSettings()
       .then((s) => {
         setLang(s.language)
-        setAgentLabel(s.agent.providerId === 'meta' ? `Meta · ${s.agent.model}` : s.agent.providerId === 'openai' ? `ChatGPT · ${s.agent.model}` : s.agent.providerId === 'anthropic' ? `Claude · ${s.agent.model}` : s.agent.providerId === 'stub' ? 'Agent mẫu' : `Gemini · ${s.agent.model}`)
+        setAgentLabel(agentToolLabelForStep('agent', s.agent))
+        setStep1AgentLabel(agentToolLabelForStep('step1-ideas', s.agent))
       })
       .catch(() => undefined)
     api.appVersion().then(setVersion).catch(() => undefined)
@@ -127,7 +130,7 @@ export default function App() {
                   params,
                   loading: true,
                   startedAt: new Date().toISOString(),
-                  tool: agentLabel || undefined,
+                  tool: step1AgentLabel || agentLabel || undefined,
                 })
                 setProjectId(null)
                 void api.deleteAllProjects().catch(() => undefined)

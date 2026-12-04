@@ -5,7 +5,14 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { buildMockObjectInfo } from './fixtures/objectInfo'
 import { prepareVideoGraph, prepareImageGraph } from '../electron/main/workflows'
-import { buildRefmodFromTemplate, buildRefmodGraph, resolveRefmodFile } from '../electron/main/refmod'
+import {
+  buildRefmodFromTemplate,
+  buildRefmodGraph,
+  REFMOD_CANONICAL_EXTRACT_WIDGETS,
+  REFMOD_CANONICAL_VAE,
+  refmodNameForCharacter,
+  resolveRefmodFile,
+} from '../electron/main/refmod'
 import type { RawGraph } from '../electron/main/graphExpand'
 
 const appDir = join(import.meta.dirname, '..')
@@ -35,7 +42,7 @@ test('refmod: node Extract cổng động autogrow vẫn nối đủ 7 ảnh', (
   assert.equal(extract.inputs.name, 'prj-x_subject1')
 })
 
-test('refmod: workflow mẫu UI bỏ bypass 7 LoadImageOutput, nối refs_image đúng thứ tự', () => {
+test('refmod: workflow mẫu UI khớp workflow chuẩn — node, widget, VAE, cổng 7 trống', () => {
   const template = JSON.parse(readFileSync(join(process.cwd(), 'workflows/TaoRefModeNhanVat.json'), 'utf8'))
   const files = Array.from({ length: 7 }, (_, i) => `anh_${i + 1}.png`)
   const built = buildRefmodFromTemplate(template, buildMockObjectInfo() as never, files, 'prj-x_subject1')
@@ -46,12 +53,60 @@ test('refmod: workflow mẫu UI bỏ bypass 7 LoadImageOutput, nối refs_image 
     assert.equal(built.api[link[0]].class_type, 'LoadImage')
     assert.equal(built.api[link[0]].inputs.image, files[i], `ref_image_${i} nhận ảnh ${i + 1}`)
   }
+  assert.equal(extract.inputs['refs_image.ref_image_7'], undefined, 'cổng 7 để trống như workflow chuẩn')
   assert.equal(extract.inputs.name, 'prj-x_subject1')
+  for (const [key, value] of Object.entries(REFMOD_CANONICAL_EXTRACT_WIDGETS)) {
+    assert.deepEqual(extract.inputs[key], value, `widget ${key} khớp workflow chuẩn`)
+  }
+  const vaeLink = extract.inputs.vae as [string, number]
+  assert.ok(Array.isArray(vaeLink), 'Extract nối VAE')
+  assert.equal(built.api[vaeLink[0]].class_type, 'VAELoader')
+  assert.equal(built.api[vaeLink[0]].inputs.vae_name, REFMOD_CANONICAL_VAE)
   const save = Object.values(built.api).find((n) => /refmodsave/i.test(n.class_type))!
   assert.equal(save.inputs.filename_prefix, 'prj-x_subject1')
+  assert.equal(save.inputs.subfolder, '')
+  assert.deepEqual(save.inputs.mods, [Object.keys(built.api).find((id) => built.api[id] === extract), 0])
+  const types = Object.values(built.api).map((n) => n.class_type).sort()
+  assert.deepEqual(types, [
+    'LoadImage', 'LoadImage', 'LoadImage', 'LoadImage', 'LoadImage', 'LoadImage', 'LoadImage',
+    'MiniMaxH3RefModExtract', 'MiniMaxH3RefModSave', 'VAELoader',
+  ])
 })
 
-test('refmod: spec không có cổng nào thì dùng tên image_1..image_N', () => {
+test('refmod: loại góc hỏng thì nén ảnh gọn từ cổng 0, không sót ảnh mẫu', () => {
+  const template = JSON.parse(readFileSync(join(process.cwd(), 'workflows/TaoRefModeNhanVat.json'), 'utf8'))
+  // 5.7 loại 2 góc: còn 5 ảnh (front + 4 góc đạt), thứ tự đã nén ở pipeline.
+  const files = ['front.png', 'full_body.png', 'crying.png', 'head_down.png', 'head_up.png']
+  const built = buildRefmodFromTemplate(template, buildMockObjectInfo() as never, files, 'meo_nam')
+  const extract = Object.values(built.api).find((n) => /extract/i.test(n.class_type))!
+  for (let i = 0; i < 5; i++) {
+    const link = extract.inputs[`refs_image.ref_image_${i}`] as [string, number]
+    assert.ok(link, `ref_image_${i} có link`)
+    assert.equal(built.api[link[0]].inputs.image, files[i], `cổng ${i} nhận ảnh nén thứ ${i + 1}`)
+  }
+  for (let i = 5; i < 8; i++) {
+    assert.equal(extract.inputs[`refs_image.ref_image_${i}`], undefined, `cổng ${i} trống sau nén`)
+  }
+  const loadImages = Object.values(built.api).filter((n) => n.class_type === 'LoadImage')
+  assert.equal(loadImages.length, 5, 'chỉ 5 LoadImage vào graph')
+  assert.ok(
+    !JSON.stringify(built.api).includes('5MP_Qwen_image_2.1_00002'),
+    'không còn ảnh mẫu của template trong graph',
+  )
+})
+
+test('refmod: tên file theo nhân vật, Extract và Save dùng chung', () => {
+  assert.equal(
+    refmodNameForCharacter({ characterId: 'meo-nam', projectId: 'prj-1' }),
+    'VideoAiFactory_meo_nam',
+  )
+  assert.equal(
+    refmodNameForCharacter({ suggestedName: 'Mèo Nấm', projectId: 'prj-abc' }),
+    'VideoAiFactory_meo_nam_prj_abc',
+  )
+})
+
+test('refmod: spec không khai cổng ảnh thì dùng cổng chuẩn refs_image.ref_image_0..6', () => {
   const info = JSON.parse(JSON.stringify(buildMockObjectInfo())) as Record<string, { input: { required: Record<string, unknown>; optional?: Record<string, unknown> } }>
   info['MiniMaxH3RefModExtract'].input = { required: { vae: ['VAE'], name: ['STRING', {}] } }
   const template = {
@@ -62,7 +117,8 @@ test('refmod: spec không có cổng nào thì dùng tên image_1..image_N', () 
   const files = Array.from({ length: 7 }, (_, i) => `anh_${i + 1}.png`)
   const built = buildRefmodFromTemplate(template, info as never, files, 'prj-x_subject1')
   const extract = Object.values(built.api).find((n) => /extract/i.test(n.class_type))!
-  for (let i = 1; i <= 7; i++) assert.ok(extract.inputs[`image_${i}`], `image_${i} có link`)
+  for (let i = 0; i < 7; i++) assert.ok(extract.inputs[`refs_image.ref_image_${i}`], `ref_image_${i} có link`)
+  assert.equal(extract.inputs['refs_image.ref_image_7'], undefined, 'cổng 7 trống')
 })
 
 test('refmod: resolveRefmodFile lấy tên file thật khi Save thêm hậu tố', () => {
@@ -239,7 +295,7 @@ test('converter: workflow ảnh không reference → không slot Picture nào', 
   assert.ok(Object.values(prep.conversion.api).some((n) => n.class_type === 'SaveImage'))
 })
 
-test('refmod: graph Extract nối 7 ảnh datasheet vào image_1..7', () => {
+test('refmod: graph dự phòng khóa theo workflow chuẩn (cổng refs_image, widget, VAE, Save)', () => {
   const info = buildMockObjectInfo()
   const files = ['a.png', 'b.png', 'c.png', 'd.png', 'e.png', 'f.png', 'g.png']
   const built = buildRefmodGraph(info, files, 'prj_subject1')
@@ -247,12 +303,24 @@ test('refmod: graph Extract nối 7 ảnh datasheet vào image_1..7', () => {
   const extract = Object.values(built.api).find((n) => n.class_type === 'MiniMaxH3RefModExtract')
   assert.ok(extract)
   assert.equal(extract.inputs.name, 'prj_subject1')
-  for (let i = 1; i <= 7; i++) {
-    const link = extract.inputs[`image_${i}`] as [string, number]
-    assert.ok(Array.isArray(link), `image_${i} có link`)
-    assert.equal(built.api[link[0]].class_type, 'LoadImage')
-    assert.equal(built.api[link[0]].inputs.image, files[i - 1])
+  for (const [key, value] of Object.entries(REFMOD_CANONICAL_EXTRACT_WIDGETS)) {
+    assert.deepEqual(extract.inputs[key], value, `widget ${key} khớp workflow chuẩn`)
   }
+  for (let i = 0; i < 7; i++) {
+    const link = extract.inputs[`refs_image.ref_image_${i}`] as [string, number]
+    assert.ok(Array.isArray(link), `ref_image_${i} có link`)
+    assert.equal(built.api[link[0]].class_type, 'LoadImage')
+    assert.equal(built.api[link[0]].inputs.image, files[i])
+  }
+  assert.equal(extract.inputs['refs_image.ref_image_7'], undefined, 'cổng 7 trống')
+  assert.equal(extract.inputs['refs_video.ref_video_0'], undefined, 'không nối ảnh vào cổng video')
+  const vaeLink = extract.inputs.vae as [string, number]
+  assert.equal(built.api[vaeLink[0]].class_type, 'VAELoader')
+  assert.equal(built.api[vaeLink[0]].inputs.vae_name, REFMOD_CANONICAL_VAE)
+  const save = Object.values(built.api).find((n) => n.class_type === 'MiniMaxH3RefModSave')
+  assert.ok(save, 'có node Save riêng như workflow chuẩn')
+  assert.equal(save.inputs.filename_prefix, 'prj_subject1')
+  assert.equal(save.inputs.subfolder, '')
 })
 
 test('refmod: workflow mẫu TaoRefModeNhanVat giữ thông số, nối 7 ảnh, đổi tên project', () => {
@@ -270,14 +338,19 @@ test('refmod: workflow mẫu TaoRefModeNhanVat giữ thông số, nối 7 ảnh,
   assert.equal(built.expectedFile, 'prj_subject1.safetensors')
   const extract = built.api['1']
   assert.equal(extract.inputs.name, 'prj_subject1')
-  assert.equal(extract.inputs.identity, 500, 'giữ thông số identity của mẫu')
-  assert.equal(extract.inputs.mode, 'Full Reference')
-  for (let i = 1; i <= 7; i++) {
-    const link = extract.inputs[`image_${i}`] as [string, number]
-    assert.ok(Array.isArray(link), `image_${i} có link`)
-    assert.equal(built.api[link[0]].inputs.image, files[i - 1])
+  for (const [key, value] of Object.entries(REFMOD_CANONICAL_EXTRACT_WIDGETS)) {
+    assert.deepEqual(extract.inputs[key], value, `widget ${key} khớp workflow chuẩn`)
   }
+  for (let i = 0; i < 7; i++) {
+    const link = extract.inputs[`refs_image.ref_image_${i}`] as [string, number]
+    assert.ok(Array.isArray(link), `ref_image_${i} có link`)
+    assert.equal(built.api[link[0]].inputs.image, files[i])
+  }
+  assert.equal(extract.inputs['refs_image.ref_image_7'], undefined, 'cổng 7 trống')
+  assert.deepEqual(extract.inputs.vae, ['5', 0], 'giữ link VAE của mẫu')
+  assert.equal(built.api['5'].inputs.vae_name, REFMOD_CANONICAL_VAE)
   assert.equal(built.api['2'].inputs.filename_prefix, 'prj_subject1')
+  assert.equal(built.api['2'].inputs.subfolder, '')
 })
 
 test('refmod: Extract 1 input ảnh → chuỗi ImageBatch gộp 6 ảnh', () => {

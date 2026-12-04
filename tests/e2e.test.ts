@@ -143,15 +143,24 @@ test('e2e: project Short 16s câm chạy đầu-cuối đến master đúng 384 
     for (const d of final.datasheet!) {
       assert.ok(existsSync(join(projectDir('prj-silent'), d.file)), `datasheet ${d.angle} tồn tại`)
     }
-    assert.equal(final.refmod?.file, 'VideoAiFactory_subject1.safetensors')
-    assert.ok(h.mock.refmods.includes('VideoAiFactory_subject1.safetensors'))
+    assert.ok(final.refmod?.file, 'có file RefMod')
+    assert.match(final.refmod!.file, /^VideoAiFactory_.+\.safetensors$/, 'tên RefMod theo nhân vật')
+    assert.ok(h.mock.refmods.includes(final.refmod!.file))
 
     // graph Extract nối 7 ảnh
     const extractSub = h.mock.submissions.find((s) => s.kind === 'refmod')
     assert.ok(extractSub, 'đã submit graph Extract')
     const extractNode = Object.values(extractSub.api).find((n) => /extract/i.test(n.class_type))
-    assert.equal(extractNode?.inputs.name, 'VideoAiFactory_subject1')
+    assert.equal(extractNode?.inputs.name, final.refmod!.file.replace(/\.safetensors$/, ''), 'Extract.name = tên file RefMod')
+    assert.equal(extractNode?.inputs.mode, 'Full Reference', 'widget Extract khớp workflow chuẩn')
+    assert.equal(extractNode?.inputs.max_tokens, 5120)
+    const saveNode = Object.values(extractSub.api).find((n) => /refmodsave/i.test(n.class_type))
+    assert.equal(saveNode?.inputs.filename_prefix, extractNode?.inputs.name, 'Save dùng chung tên nhân vật')
+    assert.equal(saveNode?.inputs.subfolder, '')
+    const vaeNode = Object.values(extractSub.api).find((n) => n.class_type === 'VAELoader')
+    assert.equal(vaeNode?.inputs.vae_name, 'minimax_h3_video_vae_fp16.safetensors', 'VAE chuẩn')
     for (let i = 0; i < 7; i++) assert.ok(extractNode?.inputs[`refs_image.ref_image_${i}`], `ref_image_${i} có link`)
+    assert.equal(extractNode?.inputs['refs_image.ref_image_7'], undefined, 'cổng 7 trống')
 
     // shot S1 (FL2VA_LOCK): prompt, last frame, refmod, seed, độ dài
     const s1 = videoSubsFor(h.mock, 'S1_take1_facefixed')[0]
@@ -165,7 +174,7 @@ test('e2e: project Short 16s câm chạy đầu-cuối đến master đúng 384 
     assert.deepEqual(s1.api['140:131'].inputs.last_frame, ['last_frame_img', 0], 'S1 khóa last frame')
     assert.equal(s1.api['last_frame_img'].inputs.image, 'prj-silent_S1_last.png', 'last frame vào node LoadImage')
     // LoRA RefMod vào slot mod_1 của RefModsLoader
-    assert.equal(s1.api['140:176'].inputs.mod_1, 'VideoAiFactory_subject1.safetensors', 'lora vào mod_1')
+    assert.equal(s1.api['140:176'].inputs.mod_1, final.refmod!.file, 'lora vào mod_1')
     const s1Take = final.shotStates['S1'].takes.find((t) => t.id === final.shotStates['S1'].selectedTakeId)
     assert.equal(s1.api['150'].inputs.seed, s1Take?.seed, 'seed trong graph khớp seed ghi ở take')
     const s1Shot = final.shots.find((s) => s.id === 'S1')!
@@ -179,7 +188,7 @@ test('e2e: project Short 16s câm chạy đầu-cuối đến master đúng 384 
     assert.equal(s2.api['140:131'].inputs.last_frame, undefined, 'S2 không khóa last frame')
     assert.equal(s2.api['184'], undefined, 'S2 không có node last frame (giữ bypass)')
     assert.equal(s2.api['239'].inputs.image, 'prj-silent_S2_first.png', 'first frame S2 vào node First frame')
-    assert.equal(s2.api['140:176'].inputs.mod_1, 'VideoAiFactory_subject1.safetensors', 'lora vào mod_1 ở S2')
+    assert.equal(s2.api['140:176'].inputs.mod_1, final.refmod!.file, 'lora vào mod_1 ở S2')
     const uploaded = h.mock.uploads.get('prj-silent_S2_first.png')
     assert.ok(uploaded, 'first frame S2 đã upload')
     const s1Start = final.shotStates['S1'].stitchStartFrame ?? 1

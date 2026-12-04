@@ -61,9 +61,43 @@ export function buildMockObjectInfo(opts: MockObjectInfoOptions = {}): Record<st
   }
   loaderSpecs.push(['show_info', COMBO(refmodOptions)], ['max_total_tokens', I])
 
+  // Spec Extract khớp node thật của workflow chuẩn TaoRefModeNhanVat:
+  // widget theo đúng thứ tự widgets_values, cổng ảnh autogrow
+  // refs_image.ref_image_0..7 + refs_video riêng, vae nối VAELoader.
+  const extractAutogrow = (prefix: string) =>
+    ['COMFY_AUTOGROW_V3', { template: { input: { required: { image: ['IMAGE'] } } }, prefix, min: 0, max: 7 }] as unknown
+  const extractRequired: Spec = winputs([
+    ['name', S],
+    ['mode', COMBO(['Compressed Reference', 'Full Reference', 'training', 'encode'])],
+    ['concept_type', COMBO(['generic', 'identity', 'pose_motion', 'clothing', 'background', 'style'])],
+    ['background_retention', F],
+    ['ref_resolution', I],
+    ['pool_h', I],
+    ['pool_w', I],
+    ['latent_frames', I],
+    ['identity', I],
+    ['merge', B],
+    ['motion_only', B],
+    ['multiplier', I],
+    ['max_tokens', I],
+    ['description', S],
+    ['save', B],
+  ])
   const extractOptional: Spec = opts.extractSingleImage
-    ? { image: T('IMAGE') }
-    : { image_1: T('IMAGE'), image_2: T('IMAGE'), image_3: T('IMAGE'), image_4: T('IMAGE'), image_5: T('IMAGE'), image_6: T('IMAGE'), image_7: T('IMAGE'), image_8: T('IMAGE') }
+    ? { image: T('IMAGE'), vae: T('VAE') }
+    : {
+        refs_image: extractAutogrow('ref_image_'),
+        refs_video: extractAutogrow('ref_video_'),
+        refs_bundle: T('H3_REF_LIST'),
+        mask: T('MASK'),
+        av_encoder: T('MINIMAX_H3_AV_ENCODER'),
+        vae: T('VAE'),
+        mask_list: T('H3_MASK_LIST'),
+        extraction_preset: COMBO(['manual', 'identity_encode', 'style_experimental', 'motion_sequence']),
+        subfolder: S,
+        budget_policy: COMBO(['truncate', 'error']),
+        image_refs: COMBO(['stack', 'separate']),
+      }
 
   return {
     // ---- loaders / primitive ----
@@ -159,12 +193,12 @@ export function buildMockObjectInfo(opts: MockObjectInfoOptions = {}): Record<st
       output: ['CONDITIONING'], output_name: ['conditioning'],
     },
     MiniMaxH3RefModExtract: {
-      input: { required: winputs([['name', S]]), optional: extractOptional },
-      output: ['H3_REF_MODS', 'STRING'], output_name: ['mods', 'file'], output_node: true,
+      input: { required: extractRequired, optional: extractOptional },
+      output: ['H3_REF_MODS', 'STRING'], output_name: ['mods', 'details'], output_node: false,
     },
     MiniMaxH3RefModSave: {
       input: { required: winputs([['filename_prefix', S], ['subfolder', S], ['mods', T('H3_REF_MODS')]]) },
-      output: [], output_name: [], output_node: true,
+      output: ['H3_REF_MODS', 'STRING'], output_name: ['mods', 'saved_paths'], output_node: true,
     },
     MiniMaxH3SigmaShift: {
       input: { required: winputs([['model', T('MODEL')], ['shift', F]]) },
