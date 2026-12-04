@@ -63,9 +63,53 @@ export class OpenAiAgent extends GeminiAgent {
     )
   }
 
-  protected override async call(prompt: string, _useGrounding: boolean): Promise<GeminiResult> {
+  protected override async call(prompt: string, useGrounding: boolean): Promise<GeminiResult> {
+    if (useGrounding) {
+      try {
+        const text = await this.chatGrounded(prompt, 120_000)
+        return { text, grounded: true }
+      } catch (e) {
+        log('warn', `OpenAI web search không dùng được, lùi về không grounding: ${String(e).slice(0, 200)}`)
+      }
+    }
     const text = await this.chat(prompt, 90_000)
     return { text, grounded: false }
+  }
+
+  /** Responses API + công cụ web_search: lấy trend thật thay vì bịa từ dữ liệu cũ. */
+  private async chatGrounded(prompt: string, timeoutMs: number): Promise<string> {
+    if (!this.cfg.apiKey) throw new Error('Chưa nhập API key của Agent trong Cài đặt.')
+    const base = (this.cfg.apiUrl || 'https://api.openai.com/v1').replace(/\/$/, '')
+    const res = await fetch(`${base}/responses`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${this.cfg.apiKey}`,
+      },
+      body: JSON.stringify({
+        model: this.cfg.model || 'gpt-5',
+        input: prompt,
+        tools: [{ type: 'web_search' }],
+      }),
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+    if (!res.ok) {
+      const txt = await res.text().catch(() => '')
+      throw new Error(`OpenAI Responses HTTP ${res.status}: ${txt.slice(0, 300)}`)
+    }
+    const data = (await res.json()) as {
+      output_text?: string
+      output?: { type?: string; content?: { type?: string; text?: string }[] }[]
+    }
+    const text =
+      data.output_text ??
+      (data.output ?? [])
+        .flatMap((o) => o.content ?? [])
+        .filter((c) => c.type === 'output_text' || c.type === 'text')
+        .map((c) => c.text ?? '')
+        .join('')
+    if (!text) throw new Error('OpenAI web search trả về rỗng.')
+    return text
   }
 
   protected override async callMedia(

@@ -17,7 +17,7 @@ export class AnthropicAgent extends GeminiAgent {
     super(cfg)
   }
 
-  private async chat(content: unknown, timeoutMs: number): Promise<string> {
+  private async chat(content: unknown, timeoutMs: number, useWebSearch = false): Promise<string> {
     if (!this.cfg.apiKey) throw new Error('Chưa nhập API key của Agent trong Cài đặt.')
     const primary = this.cfg.model || 'claude-sonnet-5.5'
     const models = [primary, ANTHROPIC_FALLBACK_MODEL, primary]
@@ -37,6 +37,9 @@ export class AnthropicAgent extends GeminiAgent {
             model,
             max_tokens: 16384,
             messages: [{ role: 'user', content }],
+            ...(useWebSearch
+              ? { tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 3 }] }
+              : {}),
           }),
           signal: AbortSignal.timeout(timeoutMs),
         })
@@ -67,7 +70,15 @@ export class AnthropicAgent extends GeminiAgent {
     )
   }
 
-  protected override async call(prompt: string, _useGrounding: boolean): Promise<GeminiResult> {
+  protected override async call(prompt: string, useGrounding: boolean): Promise<GeminiResult> {
+    if (useGrounding) {
+      try {
+        const text = await this.chat(prompt, 150_000, true)
+        return { text, grounded: true }
+      } catch (e) {
+        log('warn', `Anthropic web search không dùng được, lùi về không grounding: ${String(e).slice(0, 200)}`)
+      }
+    }
     const text = await this.chat(prompt, 120_000)
     return { text, grounded: false }
   }
