@@ -1,0 +1,321 @@
+{
+  "generated_from": "trend_warehouse.db",
+  "count": 15,
+  "trends": [
+    {
+      "topic": "dryer vent cleaning service",
+      "category": "lifestyle",
+      "group": 3,
+      "group_label": "Widespread",
+      "base_score": 2.2399,
+      "velocity": 2.0389,
+      "source_diversity": 1.0,
+      "first_seen": "2026-12-04T14:30:11.596437+00:00",
+      "last_seen": "2026-12-04T14:30:51.064101+00:00",
+      "sources": [
+        "nextbig"
+      ],
+      "latest_metrics": {
+        "stage_code": 3.0,
+        "growth_pct_1y": 884.0
+      },
+      "evidence_urls": [
+        "https://nextbig.io/thing"
+      ]
+    },
+    {
+      "topic": "aigc",
+      "category": "ai_tools",
+      "group": 3,
+      "group_label": "Widespread",
+      "base_score": 2.116,
+      "velocity": 1.926,
+      "source_diversity": 1.0,
+      "first_seen": "2026-12-04T14:30:11.596437+00:00",
+      "last_seen": "2026-12-04T14:30:51.064101+00:00",
+      "sources": [
+        "nextbig"
+      ],
+      "latest_metrics": {
+        "stage_code": 3.0,
+        "growth_pct_1y": 572.0
+      },
+      "evidence_urls": [
+        "https://nextbig.io/thing"
+      ]
+    },
+    {
+      "topic": "ipl",
+      "category": "fashion",
+      "group": 3,
+      "group_label": "Widespread",
+      "base_score": 2.1031,
+      "velocity": 1.9143,
+      "source_diversity": 1.0,
+      "first_seen": "2026-12-04T14:30:11.596437+00:00",
+      "last_seen": "2026-12-04T14:30:51.064101+00:00",
+      "sources": [
+        "nextbig"
+      ],
+      "latest_metrics": {
+        "stage_code": 3.0,
+        "growth_pct_1y": 550.0
+      },
+      "evidence_urls": [
+        "https://nextbig.io/thing"
+      ]
+    },
+    {
+      "topic": "squishy",
+      "category": "other",
+      "group": 3,
+      "group_label": "Widespread",
+      "base_score": 2.0975,
+      "velocity": 1.9093,
+      "source_diversity": 1.0,
+      "first_seen": "2026-12-04T14:30:11.596437+00:00",
+      "last_seen": "2026-12-04T14:30:51.064101+00:00",
+      "sources": [
+        "nextbig"
+      ],
+      "latest_metrics": {
+        "stage_code": 3.0,
+        "growth_pct_1y": 541.0
+      },
+      "evidence_urls": [
+        "https://nextbig.io/thing"
+      ]
+    },
+    {
+      "topic": "grass fed collagen peptides",
+      "category": "other",
+      "group": 3,
+      "group_label": "Widespread",
+      "base_score": 2.0604,
+      "velocity": 1.8755,
+      "source_diversity": 1.0,
+      "first_seen": "2026-12-04T14:30:11.596437+00:00",
+      "last_seen": "2026-12-04T14:30:51.064101+00:00",
+      "sources": [
+        "nextbig"
+      ],
+      "latest_metrics": {
+        "stage_code": 3.0,
+        "growth_pct_1y": 486.0
+      },
+      "evidence_urls": [
+        "https://nextbig.io/thing"
+      ]
+    },
+    {
+      "topic": "best water filtration system for home",
+      "category": "lifestyle",
+      "group": 3,
+      "group_label": "Widespread",
+      "base_score": 2.0109,
+      "velocity": 1.8304,
+      "source_diversity": 1.0,
+      "first_seen": "2026-12-04T14:30:11.596437+00:00",
+      "last_seen": "2026-12-04T14:30:51.064101+00:00",
+      "sources": [
+        "nextbig"
+      ],
+      "latest_metrics": {
+        "stage_code": 3.0,
+        "growth_pct_1y": 425.0
+      },
+      "evidence_urls": [
+        "https://nextbig.io/thing"
+      ]
+    },
+    {
+      "topic": "vinted",
+      "category": "products",
+      "group": 3,
+      "group_label": "Widespread",
+      "base_score": 2.01,
+      "velocity": 1.8296,
+      "source_diversity": 1.0,
+      "first_seen": "2026-12-04T14:30:11.596437+00:00",
+      "last_seen": "2026-12-04T14:30:51.064101+00:00",
+      "sources": [
+        "nextbig"
+      ],
+      "latest_metrics": {
+        "stage_code": 3.0,
+        "growth_pct_1y": 424.0
+      },
+      "evidence_urls": [
+        "https://nextbig.io/thing"
+      ]
+    },
+    {
+      "topic": "comfort clogs",
+      "category": "fashion",
+      "group": 3,
+      "group_label": "Widespread",
+      "base_score": 1.9835,
+      "velocity": 1.8055,
+      "source_diversity": 1.0,
+      "first_seen": "2026-12-04T14:30:11.596437+00:00",
+      "last_seen": "2026-12-04T14:30:51.064101+00:00",
+      "sources": [
+        "nextbig"
+      ],
+      "latest_metrics": {
+        "stage_code": 3.0,
+        "growth_pct_1y": 396.0
+      },
+      "evidence_urls": [
+        "https://nextbig.io/thing"
+      ]
+    },
+    {
+      "topic": "best long distance moving companies",
+      "category": "lifestyle",
+      "group": 3,
+      "group_label": "Widespread",
+      "base_score": 1.905,
+      "velocity": 1.734,
+      "source_diversity": 1.0,
+      "first_seen": "2026-12-04T14:30:11.596437+00:00",
+      "last_seen": "2026-12-04T14:30:51.064101+00:00",
+      "sources": [
+        "nextbig"
+      ],
+      "latest_metrics": {
+        "stage_code": 3.0,
+        "growth_pct_1y": 327.0
+      },
+      "evidence_urls": [
+        "https://nextbig.io/thing"
+      ]
+    },
+    {
+      "topic": "split pay",
+      "category": "other",
+      "group": 3,
+      "group_label": "Widespread",
+      "base_score": 1.8587,
+      "velocity": 1.6919,
+      "source_diversity": 1.0,
+      "first_seen": "2026-12-04T14:30:11.596437+00:00",
+      "last_seen": "2026-12-04T14:30:51.064101+00:00",
+      "sources": [
+        "nextbig"
+      ],
+      "latest_metrics": {
+        "stage_code": 3.0,
+        "growth_pct_1y": 294.0
+      },
+      "evidence_urls": [
+        "https://nextbig.io/thing"
+      ]
+    },
+    {
+      "topic": "pdrn serum",
+      "category": "fashion",
+      "group": 3,
+      "group_label": "Widespread",
+      "base_score": 1.8433,
+      "velocity": 1.6779,
+      "source_diversity": 1.0,
+      "first_seen": "2026-12-04T14:30:11.596437+00:00",
+      "last_seen": "2026-12-04T14:30:51.064101+00:00",
+      "sources": [
+        "nextbig"
+      ],
+      "latest_metrics": {
+        "stage_code": 3.0,
+        "growth_pct_1y": 284.0
+      },
+      "evidence_urls": [
+        "https://nextbig.io/thing"
+      ]
+    },
+    {
+      "topic": "retinal serum",
+      "category": "fashion",
+      "group": 3,
+      "group_label": "Widespread",
+      "base_score": 1.8321,
+      "velocity": 1.6677,
+      "source_diversity": 1.0,
+      "first_seen": "2026-12-04T14:30:11.596437+00:00",
+      "last_seen": "2026-12-04T14:30:51.064101+00:00",
+      "sources": [
+        "nextbig"
+      ],
+      "latest_metrics": {
+        "stage_code": 3.0,
+        "growth_pct_1y": 277.0
+      },
+      "evidence_urls": [
+        "https://nextbig.io/thing"
+      ]
+    },
+    {
+      "topic": "doctor's best high absorption magnesium",
+      "category": "other",
+      "group": 3,
+      "group_label": "Widespread",
+      "base_score": 1.7926,
+      "velocity": 1.6317,
+      "source_diversity": 1.0,
+      "first_seen": "2026-12-04T14:30:11.596437+00:00",
+      "last_seen": "2026-12-04T14:30:51.064101+00:00",
+      "sources": [
+        "nextbig"
+      ],
+      "latest_metrics": {
+        "stage_code": 3.0,
+        "growth_pct_1y": 254.0
+      },
+      "evidence_urls": [
+        "https://nextbig.io/thing"
+      ]
+    },
+    {
+      "topic": "claude desktop",
+      "category": "ai_tools",
+      "group": 3,
+      "group_label": "Widespread",
+      "base_score": 1.7889,
+      "velocity": 1.6284,
+      "source_diversity": 1.0,
+      "first_seen": "2026-12-04T14:30:11.596437+00:00",
+      "last_seen": "2026-12-04T14:30:51.064101+00:00",
+      "sources": [
+        "nextbig"
+      ],
+      "latest_metrics": {
+        "stage_code": 3.0,
+        "growth_pct_1y": 252.0
+      },
+      "evidence_urls": [
+        "https://nextbig.io/thing"
+      ]
+    },
+    {
+      "topic": "GLM",
+      "category": "ai_tools",
+      "group": 3,
+      "group_label": "Widespread",
+      "base_score": 1.7834,
+      "velocity": 1.6233,
+      "source_diversity": 1.0,
+      "first_seen": "2026-12-04T14:30:11.596437+00:00",
+      "last_seen": "2026-12-04T14:30:51.064101+00:00",
+      "sources": [
+        "nextbig"
+      ],
+      "latest_metrics": {
+        "stage_code": 3.0,
+        "growth_pct_1y": 249.0
+      },
+      "evidence_urls": [
+        "https://nextbig.io/thing"
+      ]
+    }
+  ]
+}
