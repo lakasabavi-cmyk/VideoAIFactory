@@ -284,15 +284,12 @@ test('gemini convertScript: chuẩn hóa frame theo durationSec và kèm Avoid t
         id: 'S1', beatId: 'beat-1', durationSec: 3, join: 'NEW_ANGLE',
         action: 'Cô gái giơ tay chào mèo',
         prompt: 'A young woman waves at her cat in a sunlit living room, static camera.',
-        firstFramePrompt: 'Photorealistic frame: young woman mid-wave beside a cat.',
         negativeConstraints: 'extra people, readable text',
       },
       {
         id: 'S2', beatId: 'beat-2', framesUsed: 500, join: 'CONTINUE',
         action: 'Mèo giơ chân bắt chước',
         prompt: 'The cat raises a paw, matching her wave. Avoid: distorted paws.',
-        firstFramePrompt: 'Photorealistic frame: cat raising one paw.',
-        lastFramePrompt: 'Photorealistic frame: cat paw fully raised.',
         negativeConstraints: 'distorted paws',
       },
     ]))
@@ -320,10 +317,74 @@ test('gemini convertScript: chuẩn hóa frame theo durationSec và kèm Avoid t
     assert.equal(shots[0].negativeConstraints, 'extra people, readable text')
     assert.ok(shots[1].framesUsed <= 192, 'frame kẹp dưới trần 120/shot')
     assert.ok(!/Avoid: distorted paws\. Avoid:/.test(shots[1].promptH3 ?? ''), 'không nhân đôi Avoid')
-    assert.equal(shots[1].lastFramePrompt, 'Photorealistic frame: cat paw fully raised.')
+    // Step 3 chỉ trả hướng quay + hành động + prompt video: shot không
+    // mang mô tả khung mở đầu/kết thúc (Step 7.0 suy khung từ hành động,
+    // tránh đốt token hai lần) và không mang prompt tạo ảnh first frame.
+    assert.ok(!('firstFrame' in shots[0]) && !('lastFrame' in shots[1]))
+    assert.ok(!('firstFramePrompt' in shots[0]) && !('lastFramePrompt' in shots[1]))
+    // Schema gửi Agent ở Step 3 không còn trường khung nào.
+    assert.doesNotMatch(bodies[0], /firstFrame|lastFrame/)
+    assert.match(bodies[0], /Do NOT describe the opening or closing frame/)
     // Prompt chuyển thể mở đầu bằng MODEL_PROFILE nguyên văn (tiền tố tĩnh).
     assert.match(bodies[0], /MODEL_PROFILE/)
     assert.match(bodies[0], /thinkingLevel":"MEDIUM"/)
+  } finally {
+    globalThis.fetch = orig
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('gemini writeKeyframePrompts: suy khung từ hành động, không gửi mô tả khung Step 3', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'vaf-agent-'))
+  const bodies: string[] = []
+  const orig = globalThis.fetch
+  globalThis.fetch = (async (_url: string, init: { body: string }) => {
+    bodies.push(init.body)
+    return okResponse(JSON.stringify({
+      S1: { first: 'A young woman beside her cat, hand just starting to rise, sunlit living room.' },
+      S2: {
+        first: 'The cat sitting facing the woman, both front paws on the floor.',
+        last: 'The cat with one front paw raised high beside its face.',
+      },
+    }))
+  }) as never
+  try {
+    initAgentCache(dir)
+    bumpAgentCacheSalt()
+    const agent = new GeminiAgent(cfg as never, { sleep: async () => {} })
+    const out = await agent.writeKeyframePrompts(
+      [
+        {
+          id: 'S1', framesUsed: 72, join: 'NEW_ANGLE',
+          action: 'Cô gái bắt đầu giơ tay chào mèo, tay chưa giơ hẳn',
+          camera: 'medium shot, static', lens: '50mm', lighting: 'soft morning window light',
+          composition: 'woman left of frame, cat right', actionAxis: 'facing camera',
+          promptH3: 'A young woman waves at her cat.',
+        },
+        {
+          id: 'S2', framesUsed: 72, join: 'FL2VA_LOCK',
+          action: 'Mèo ngồi đối diện rồi giơ một chân trước lên ngang mặt',
+          camera: 'medium close-up', lens: '85mm', lighting: 'soft morning window light',
+          composition: 'cat center frame', actionAxis: 'facing camera',
+          promptH3: 'The cat raises a paw.',
+        },
+      ] as never,
+      { title: 'Nhảy cùng mèo', logline: 'Cô gái nhảy cùng mèo' } as never,
+      { videoKind: 'short', durationSec: 6, content: 'nhảy cùng mèo', genres: ['Nhảy'], aspectRatio: '9:16', audioMode: 'cam' } as never,
+      null,
+      {
+        S1: { pov: false, characterSlots: [1], productSlots: [], sceneSlots: [], continuitySlot: null },
+        S2: { pov: false, characterSlots: [1], productSlots: [], sceneSlots: [], continuitySlot: null },
+      },
+    )
+    assert.match(out.S1.first, /hand just starting to rise/)
+    assert.match(out.S2.last ?? '', /paw raised high/)
+    // Payload gửi Agent: có hành động + hướng quay, không có mô tả khung
+    // mở đầu/kết thúc của Step 3 (không đốt token hai lần).
+    assert.match(bodies[0], /action start state/)
+    assert.match(bodies[0], /action end state/)
+    assert.doesNotMatch(bodies[0], /openingFrame|closingFrame/)
+    assert.match(bodies[0], /Cô gái bắt đầu giơ tay chào mèo/)
   } finally {
     globalThis.fetch = orig
     await rm(dir, { recursive: true, force: true })

@@ -164,14 +164,14 @@ ghi GIỮ VI thì giữ tiếng Việt.
 | Step 2 · Chuyển thể thành cảnh quay | Step 2 · Convert to shots |
 | Step 2 · Tạo prompt video H3 | Step 2 · Write H3 video prompts |
 | Step 3 · Prompt ảnh nhân vật chính diện | Step 3 · Front character image prompt |
-| Step 3 · Prompt first/last frame | Step 3 · First/last frame prompts |
+| Step 7.0 · Prompt first/last frame | Step 7.0 · First/last frame prompts |
 | {theLoai} = thể loại đã chọn, {chuDe} = "quảng cáo sản phẩm trong ảnh tham chiếu" khi có ảnh sản phẩm, hoặc "về {nội dung}". Có ảnh tham chiếu thì app gửi kèm ảnh. | {theLoai} = chosen genre, {chuDe} = "advertise the product in the reference image" when a product image exists, otherwise "about {content}". Reference images are attached automatically. |
 | App kèm theo ý tưởng và thông số form. | The app appends the idea and form parameters. |
 | {theLoai}, {thoiLuong} tự thay. App kèm theo ý tưởng đã duyệt, phân tích, thông số và định dạng kịch bản (phong cách, âm thanh, từng nhịp). | {theLoai} and {thoiLuong} are substituted. The app appends the approved idea, analysis, parameters and the script format (style, sound, beats). |
-| App kèm theo kịch bản và định dạng shot (số frame, nối tiếp/cảnh mới, khung đầu/cuối). | The app appends the script and the shot format (frames, continue/new angle, first/last frame). |
+| App kèm theo kịch bản và định dạng shot (số frame, nối tiếp/cảnh mới, hướng quay, mô tả khung mở đầu, prompt H3). Prompt tạo ảnh first frame viết ở Step 7.0. | The app appends the script and the shot format (frames, continue/new angle, shot direction, opening-frame description, H3 prompt). First-frame image prompts are written at Step 7.0. |
 | App kèm theo các shot quay và định dạng trả về. | The app appends the shots and the reply format. |
 | App kèm theo kịch bản. Chỉ chạy khi kịch bản có nhân vật/sinh vật cần nhất quán. | The app appends the script. Runs only when the script has a character/creature needing consistency. |
-| App kèm theo các shot quay; có ảnh đính kèm thì tự thêm ghi chú sử dụng ảnh đính kèm. | The app appends the shots; with attachments it adds the use-the-attached-image note automatically. |
+| App kèm theo mọi shot quay, brief nhân vật và khe ảnh tham chiếu từng shot; Agent viết prompt ảnh cho mọi shot trong một lượt. App tự gắn câu gọi khe Picture và dịch sang tiếng Anh. | The app appends all shots, the character brief and each shot reference slots; the Agent writes image prompts for all shots in one batch. The app appends the Picture reference lines and translates to English. |
 | Prompt dataset theo góc | Dataset prompts by angle |
 | Ảnh chân dung chính diện đã tạo làm tham chiếu <picture 1> để tạo các góc còn lại. App tự kèm trang phục chuẩn của nhân vật sau prompt. | The generated front portrait is the <picture 1> reference for the other angles. The app appends the character's standard outfit after the prompt. |
 | Chính diện (dự phòng khi Agent không trả prompt) | Front (fallback when the Agent returns no prompt) |
@@ -306,7 +306,12 @@ ghi GIỮ VI thì giữ tiếng Việt.
 | chưa có tài sản | no assets yet |
 | Tạo nhân vật mới | Create a new character |
 | Prompt video H3 (sửa trực tiếp) | H3 video prompt (edit directly) |
-| Mô tả first frame (sửa trực tiếp) | First frame description (edit directly) |
+| Khung mở đầu (hướng quay) | Opening frame (shot direction) |
+| Khung kết thúc (hướng quay) | Closing frame (shot direction) |
+| Prompt tạo ảnh first frame được viết ở Step 7.0 cho mọi shot cùng một lượt. | First-frame image prompts are written at Step 7.0 for all shots in one batch. |
+| Đây là nguyên văn prompt sẽ gửi tạo ảnh. Dòng khóa nhận diện sạch ở cuối prompt được giữ đúng một lần khi lưu. | This is the exact prompt that will be sent for image generation. The clean-identity guard line at the end is kept exactly once when saved. |
+| Prompt đã sửa khác prompt của ảnh hiện tại — bấm Chạy lại từ bước này để tạo lại chân dung theo prompt mới. | The edited prompt differs from the current portrait prompt — press Rerun from this step to regenerate the portrait with the new prompt. |
+| Prompt dưới đây là nguyên văn sẽ gửi tạo ảnh cho từng shot. Sửa prompt của shot nào thì ảnh của shot đó được tạo lại. | The prompts below are the exact text sent for image generation per shot. Editing a shot prompt regenerates that shot image. |
 | Chạy lại từ bước này | Rerun from this step |
 | Step 4.1. Prompt tạo ảnh nhân vật | Step 4.1. Character image prompt |
 | Prompt chân dung chính diện (sửa theo ý anh rồi mới tạo ảnh) | Frontal portrait prompt (edit before generating) |

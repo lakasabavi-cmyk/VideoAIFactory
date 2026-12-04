@@ -57,7 +57,7 @@ const api = {
     ipcRenderer.invoke('characters:pick-datasheet'),
   setCharacter: (projectId: string, characterId: string | null): Promise<ProjectState | null> =>
     ipcRenderer.invoke('project:set-character', projectId, characterId),
-  updateShot: (projectId: string, shotId: string, patch: { promptH3?: string; firstFrame?: string; lastFrame?: string }): Promise<ProjectState | null> =>
+  updateShot: (projectId: string, shotId: string, patch: { promptH3?: string }): Promise<ProjectState | null> =>
     ipcRenderer.invoke('project:update-shot', projectId, shotId, patch),
   updateFrontPrompt: (projectId: string, text: string): Promise<ProjectState | null> =>
     ipcRenderer.invoke('project:update-front-prompt', projectId, text),

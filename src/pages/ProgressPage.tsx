@@ -6,6 +6,7 @@ import {
   STEP_TASKS,
   currentPipelineStage,
   currentStepTask,
+  gateTaskId,
   progressPercent,
   stepTaskStatus,
   type StepTaskId,
@@ -314,7 +315,7 @@ export function ProgressPage({
                 const summary = stepSummary(state, step)
                 const timing = state.stepTimings?.[step]
                 const failed = !!timing?.error
-                const waitingHere = state.runStatus === 'waiting' && state.gateStep === step
+                const waitingHere = state.runStatus === 'waiting' && gateTaskId(state.gateStep) === step
                 const elapsedMs = timing
                   ? (timing.finishedAt ? Date.parse(timing.finishedAt) : nowTick) - Date.parse(timing.startedAt)
                   : 0

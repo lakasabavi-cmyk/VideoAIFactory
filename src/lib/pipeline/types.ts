@@ -118,9 +118,13 @@ export interface Shot {
   durationSec?: number
   join: JoinKind
   sceneBlock?: string
+  /**
+   * Hành động của shot, nêu rõ tư thế bắt đầu và tư thế kết thúc:
+   * Step 7.0 suy first frame từ trạng thái đầu, last frame (FL2VA_LOCK)
+   * từ trạng thái cuối của hành động này — Step 3 không mô tả khung
+   * riêng (tránh đốt token hai lần).
+   */
   action?: string
-  firstFrame?: string
-  lastFrame?: string
   dialogue?: { speaker: string; line: string }
   // Chi tiết quay phim do Agent tự tả bằng chữ theo kịch bản (app không
   // biết trước kịch bản nên không ép mã cỡ cảnh hay số tiêu cự):
@@ -130,12 +134,27 @@ export interface Shot {
   composition?: string
   actionAxis?: string
   promptH3?: string
-  /** Prompt tạo ảnh first frame do Agent viết ở Step chuyển thể. */
-  firstFramePrompt?: string
-  /** Prompt tạo ảnh last frame (shot FL2VA_LOCK). */
-  lastFramePrompt?: string
   /** Ràng buộc phủ định của shot (đã kèm vào promptH3 dạng câu Avoid). */
   negativeConstraints?: string
+}
+
+/**
+ * Khe ảnh tham chiếu (Picture 1..n) của một shot khi sinh first frame:
+ * app tính từ datasheet + ảnh tải lên + liên tục shot trước, gửi kèm
+ * Agent ở Step 7.0 để Agent biết khe nào là gì; câu gọi khe do app
+ * gắn vào prompt cuối, Agent không tự viết số khe.
+ */
+export interface KeyframeSlotInfo {
+  /** Shot POV: máy là mắt nhân vật, không nạp chân dung. */
+  pov: boolean
+  /** Khe chân dung nhân vật (Picture 1, Picture 2 toàn thân nếu có). */
+  characterSlots: number[]
+  /** Khe ảnh sản phẩm người dùng tải lên. */
+  productSlots: number[]
+  /** Khe ảnh bối cảnh người dùng tải lên. */
+  sceneSlots: number[]
+  /** Khe first frame shot trước (shot CONTINUE), null khi không có. */
+  continuitySlot: number | null
 }
 
 export interface ScaleEstimate {
@@ -248,6 +267,8 @@ export interface DatasheetImage {
   score: number
   attempts: number
   seed: number
+  /** Prompt nguyên văn đã gửi tạo ảnh này (rỗng = ảnh nạp từ kho/tải lên, không sinh tại đây). */
+  prompt?: string
   /** QC góc chụp: true = đạt, false = chưa đạt, undefined = chưa chấm được. */
   qcPass?: boolean
   /** Khớp phong cách với Picture 1 (kiểm ở 5.7): true/false, undefined = chưa kiểm được. */

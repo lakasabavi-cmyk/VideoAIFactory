@@ -33,7 +33,7 @@ export const DEFAULT_AGENT_PROMPTS: AgentPrompts = {
   designCharacter:
     'From the video script, write a prompt to generate a front close-up image of the main character as reference for consistency with MiniMax H3 Image. Note: the person in the image is always Asian.',
   writeKeyframePrompts:
-    'From each shot below, write an English prompt to generate the first frame image for H3 video (and the last frame for FL2VA_LOCK shots). Note: the person in the image is always Asian.',
+    'Write, for every shot below in one batch, an English image-generation prompt for its first frame (and the last frame for FL2VA_LOCK shots). Derive each first frame from the shot\'s action start state together with its camera, composition and lighting; derive each FL2VA_LOCK last frame from the action end state. Each prompt describes the still image itself: subject placement, pose at that moment, setting, light and camera. Do not mention reference picture numbers; the app appends reference lines separately. The person in the image is always Asian.',
   characterRequirement:
     'Read the video script and state the main character requirement: gender, age range, role and persona of the recurring person or creature. If the script has no recurring person or creature, say so.',
   rankCharacters:
@@ -65,9 +65,12 @@ export const CONVERSION_RULES = `Rules:
 - The end state of each shot must match the start of the next shot when they join with CONTINUE.
 - Each shot is one camera angle/pose; shot count is free, per-shot duration is free up to 8 seconds, and the total duration must stay within 2 seconds of the target.`
 
-/** Định dạng đầu ra chuyển thể (lớp tĩnh). */
+/** Định dạng đầu ra chuyển thể (lớp tĩnh). Step 3 chỉ ra hướng quay +
+ * hành động + prompt video — không mô tả khung mở đầu/kết thúc (tránh
+ * đốt token hai lần): Step 7.0 suy first/last frame từ trạng thái đầu/
+ * cuối của hành động cùng hướng quay, viết prompt tạo ảnh một batch. */
 export const CONVERSION_OUTPUT_SCHEMA =
-  'Return ONLY a JSON array of shots: [{"id":"S1","beatId":"beat-1","durationSec":3.0,"framesUsed":72,"join":"CONTINUE|NEW_ANGLE|FL2VA_LOCK","camera":"angle & movement","lens":"lens","lighting":"lighting","composition":"composition","actionAxis":"action axis","action":"what happens in the shot","prompt":"English H3 video prompt for this shot","firstFramePrompt":"English prompt to generate the first frame image","lastFramePrompt":"English prompt for the last frame image, FL2VA_LOCK only","negativeConstraints":"short comma list of things to avoid","dialogue":{"speaker":"...","line":"..."}}] — framesUsed at 24fps, each shot at most 192 frames (8 seconds; per-shot duration is free under that ceiling), generation frames follow 17n+5 (56/73/90/107/124/141/158/175/192), shot count is free (one shot per camera angle/pose), total duration must stay within 2 seconds of the target duration.'
+  'Return ONLY a JSON array of shots: [{"id":"S1","beatId":"beat-1","durationSec":3.0,"framesUsed":72,"join":"CONTINUE|NEW_ANGLE|FL2VA_LOCK","camera":"angle & movement","lens":"lens","lighting":"lighting","composition":"composition","actionAxis":"action axis","action":"what happens in the shot, stating the start pose and the end pose clearly","prompt":"English H3 video prompt for this shot","negativeConstraints":"short comma list of things to avoid","dialogue":{"speaker":"...","line":"..."}}] — framesUsed at 24fps, each shot at most 192 frames (8 seconds; per-shot duration is free under that ceiling), generation frames follow 17n+5 (56/73/90/107/124/141/158/175/192), shot count is free (one shot per camera angle/pose), total duration must stay within 2 seconds of the target duration. Do NOT describe the opening or closing frame and do NOT write image-generation prompts: first/last frame images are generated later from each shot\'s action start/end state and camera direction, so the action field must state its start and end pose clearly.'
 
 export const AGENT_PROMPT_STEPS: { key: keyof AgentPrompts; label: string; hint: string }[] = [
   {
@@ -93,12 +96,12 @@ export const AGENT_PROMPT_STEPS: { key: keyof AgentPrompts; label: string; hint:
   {
     key: 'breakdownShots',
     label: 'Step 2 · Chuyển thể thành cảnh quay',
-    hint: 'App kèm theo MODEL_PROFILE cố định, kịch bản rút gọn và định dạng shot (số frame, nối tiếp/cảnh mới, khung đầu/cuối).',
+    hint: 'App kèm theo MODEL_PROFILE cố định, kịch bản rút gọn và định dạng shot (số frame, nối tiếp/cảnh mới). Step 3 không mô tả khung mở đầu/kết thúc.',
   },
   {
     key: 'writePrompts',
     label: 'Step 2 · Tạo prompt video H3',
-    hint: 'Câu lệnh này ghép cùng câu chuyển thể trong một lượt gọi Step 3 duy nhất (ra shot + prompt + prompt khung hình).',
+    hint: 'Câu lệnh này ghép cùng câu chuyển thể trong một lượt gọi Step 3 duy nhất (ra shot + prompt video; prompt tạo ảnh first frame viết ở Step 7.0, suy từ hành động và hướng quay của shot).',
   },
   {
     key: 'designCharacter',
@@ -107,8 +110,8 @@ export const AGENT_PROMPT_STEPS: { key: keyof AgentPrompts; label: string; hint:
   },
   {
     key: 'writeKeyframePrompts',
-    label: 'Step 3 · Prompt first/last frame',
-    hint: 'App kèm theo các shot quay; có ảnh đính kèm thì tự thêm ghi chú sử dụng ảnh đính kèm.',
+    label: 'Step 7.0 · Prompt first/last frame',
+    hint: 'Một lượt gọi cho mọi shot: app kèm hành động + hướng quay của từng shot, brief nhân vật và khe ảnh tham chiếu; Agent suy khung mở đầu từ trạng thái bắt đầu hành động, khung kết thúc (FL2VA_LOCK) từ trạng thái cuối hành động, viết thẳng prompt tiếng Anh; app chỉ gắn câu gọi khe. Prompt cuối hiện ở Step 7.0 để sửa trước khi sinh ảnh.',
   },
   {
     key: 'characterRequirement',

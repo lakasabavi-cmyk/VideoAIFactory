@@ -5,6 +5,8 @@ import { panelCls, panelHeadCls, panelTitleCls } from '../lib/ui'
 import type { IdeaSuggestion, ProjectParams, ProjectState } from '../lib/pipeline/types'
 import { mentionsPersonOrCreature } from '../lib/pipeline/keywords'
 import { TREND_GROUP_LABELS } from '../lib/pipeline/trendSlice'
+import { shouldShowFrontPromptEditor } from '../lib/pipeline/state'
+import { ensureCleanIdentityGuard } from '../lib/pipeline/frontPrompt'
 
 /** Nhóm trend + khoảng trống + góc làm mới của ý tưởng từ kho trend. */
 function IdeaTrendInfo({ idea }: { idea: IdeaSuggestion }) {
@@ -98,6 +100,12 @@ export function ResultPage({
     if (!selectedStep) return
     document.getElementById(`result-${selectedStep}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }, [selectedStep, state?.stage])
+  // Đang dừng ở cổng duyệt: cuộn thẳng tới mục của cổng đó (4.1/7.0 có
+  // mục riêng) để ô sửa prompt nằm ngay trong tầm nhìn.
+  useEffect(() => {
+    if (state?.runStatus !== 'waiting' || !state.gateStep) return
+    document.getElementById(`result-${state.gateStep}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }, [state?.runStatus, state?.gateStep])
   useEffect(() => {
     if (!projectId) {
       setState(null)
@@ -463,12 +471,6 @@ export function ResultPage({
                       rows={5}
                       onSave={(text) => void api.updateShot(state.projectId, shot.id, { promptH3: text })}
                     />
-                    <EditableText
-                      label={t('Mô tả first frame (sửa trực tiếp)')}
-                      value={shot.firstFrame ?? ''}
-                      rows={3}
-                      onSave={(text) => void api.updateShot(state.projectId, shot.id, { firstFrame: text })}
-                    />
                   </div>
                 )
               })}
@@ -498,28 +500,35 @@ export function ResultPage({
           </section>
         )}
 
-        {state.characterBrief && state.runStatus === 'waiting' && state.gateStep === 'step4.1' && (
-          <section className="mt-4">
+        {shouldShowFrontPromptEditor(state) && (
+          <section id="result-step4.1" className="mt-4">
             <h3 className="mb-2 font-semibold">{t('Step 4.1. Prompt tạo ảnh nhân vật')}</h3>
             <EditableText
               label={t('Prompt chân dung chính diện (sửa theo ý anh rồi mới tạo ảnh)')}
-              value={state.characterBrief.frontPrompt ?? ''}
+              value={ensureCleanIdentityGuard(state.characterBrief?.frontPrompt ?? '')}
               rows={6}
               onSave={(text) => void api.updateFrontPrompt(state.projectId, text)}
             />
+            <p className="mt-1 text-xs leading-relaxed text-slate-400">
+              {t('Đây là nguyên văn prompt sẽ gửi tạo ảnh. Dòng khóa nhận diện sạch ở cuối prompt được giữ đúng một lần khi lưu.')}
+            </p>
             <div className="mt-3 flex gap-2">
-              <button
-                className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500"
-                onClick={() => void api.approveStage(state.projectId, 'step4.1')}
-              >
-                {t('Tạo ảnh nhân vật')}
-              </button>
-              <button
-                className="rounded-lg border border-slate-600 px-3 py-2 text-sm text-slate-200 hover:bg-slate-800"
-                onClick={() => void api.redoStage(state.projectId, 'step4')}
-              >
-                {t('Viết lại prompt')}
-              </button>
+              {state.runStatus === 'waiting' && state.gateStep === 'step4.1' && (
+                <button
+                  className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500"
+                  onClick={() => void api.approveStage(state.projectId, 'step4.1')}
+                >
+                  {t('Tạo ảnh nhân vật')}
+                </button>
+              )}
+              {state.runStatus === 'waiting' && (
+                <button
+                  className="rounded-lg border border-slate-600 px-3 py-2 text-sm text-slate-200 hover:bg-slate-800"
+                  onClick={() => void api.redoStage(state.projectId, 'step4')}
+                >
+                  {t('Viết lại prompt')}
+                </button>
+              )}
             </div>
           </section>
         )}
@@ -549,6 +558,35 @@ export function ResultPage({
                 </figure>
               )
             })()}
+            {state.characterBrief && (
+              <div className="mt-3 max-w-xl">
+                <EditableText
+                  label={t('Prompt chân dung chính diện (sửa theo ý anh rồi mới tạo ảnh)')}
+                  value={ensureCleanIdentityGuard(state.characterBrief.frontPrompt ?? '')}
+                  rows={5}
+                  onSave={(text) => void api.updateFrontPrompt(state.projectId, text)}
+                />
+                {(() => {
+                  const front = (state.datasheet ?? []).find((d) => d.angle === 'front')
+                  const current = ensureCleanIdentityGuard(state.characterBrief?.frontPrompt ?? '')
+                  return (
+                    <>
+                      {front?.prompt && (
+                        <details className="mt-2 rounded bg-slate-950/60 p-2">
+                          <summary className="cursor-pointer text-xs text-slate-300">{t('Prompt tạo ảnh')}</summary>
+                          <p className="mt-1 whitespace-pre-wrap text-[11px] leading-relaxed text-slate-400">{front.prompt}</p>
+                        </details>
+                      )}
+                      {front?.prompt && front.prompt !== current && (
+                        <p className="mt-1 text-xs leading-relaxed text-amber-300">
+                          {t('Prompt đã sửa khác prompt của ảnh hiện tại — bấm Chạy lại từ bước này để tạo lại chân dung theo prompt mới.')}
+                        </p>
+                      )}
+                    </>
+                  )
+                })()}
+              </div>
+            )}
             <div className="mt-3 flex gap-2">
               {state.runStatus === 'waiting' && state.gateStep === 'step4' && (
                 <button
@@ -604,6 +642,12 @@ export function ResultPage({
                           {check.regenerated ? ` · ${t('đã sinh lại một lần')}` : ''}
                           {bad && !missing ? ` · ${t('bị loại khỏi RefMod')}` : ''}
                         </div>
+                      )}
+                      {d.prompt && (
+                        <details className="px-1.5 pb-1.5">
+                          <summary className="cursor-pointer text-[10px] text-slate-300">{t('Prompt tạo ảnh')}</summary>
+                          <p className="mt-1 whitespace-pre-wrap text-[10px] leading-relaxed text-slate-400">{d.prompt}</p>
+                        </details>
                       )}
                       {bad && state.runStatus === 'waiting' && state.gateStep === 'step5' && (
                         <div className="px-1.5 pb-1.5">
@@ -695,8 +739,11 @@ export function ResultPage({
           <section id="result-step7" className={`mt-4 ${selectedStep === 'step7' ? 'rounded-lg ring-1 ring-indigo-500/60 p-2 -m-2' : ''}`}>
             <h3 className="mb-2 font-semibold">{t('Step 7. Tạo ảnh first frame')}</h3>
             {state.runStatus === 'waiting' && state.gateStep === 'step7.0' && (
-              <div className="mb-3">
+              <div id="result-step7.0" className="mb-3">
                 <p className="text-xs text-slate-400">{t('Step 7.0 · Kiểm tra và sửa prompt trước khi sinh ảnh')}</p>
+                <p className="mt-1 text-xs leading-relaxed text-slate-400">
+                  {t('Prompt dưới đây là nguyên văn sẽ gửi tạo ảnh cho từng shot. Sửa prompt của shot nào thì ảnh của shot đó được tạo lại.')}
+                </p>
                 {Object.entries(state.keyframes).flatMap(([shotId, kf]) =>
                   (['first', 'last'] as const)
                     .filter((kind) => (kind === 'first' ? kf.firstPrompt : kf.lastPrompt))

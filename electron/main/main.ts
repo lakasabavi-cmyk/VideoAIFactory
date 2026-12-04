@@ -307,7 +307,7 @@ function registerIpc() {
     void getRunner().redoStage(st, step)
     return st
   })
-  ipcMain.handle('project:update-shot', async (_e, projectId: string, shotId: string, patch: { promptH3?: string; firstFrame?: string; lastFrame?: string }) => {
+  ipcMain.handle('project:update-shot', async (_e, projectId: string, shotId: string, patch: { promptH3?: string }) => {
     const st = loadProject(projectId)
     if (!st) return null
     return getRunner().updateShot(st, shotId, patch)

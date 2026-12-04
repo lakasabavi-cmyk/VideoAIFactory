@@ -50,7 +50,7 @@ export const MAX_OUTPUT_TOKENS = 32768
 
 /** Prompt chấm take: shot POV chấm tay + hành động + vật thể, không đòi mặt nhân vật (máy là mắt nhân vật, ảnh tham chiếu là first frame của shot). */
 export function buildScoreTakePrompt(shot: Shot): string {
-  const pov = isPovShotText(`${shot.promptH3 ?? ''} ${shot.firstFrame ?? ''} ${shot.composition ?? ''} ${shot.camera ?? ''} ${shot.action ?? ''}`)
+  const pov = isPovShotText(`${shot.promptH3 ?? ''} ${shot.composition ?? ''} ${shot.camera ?? ''} ${shot.action ?? ''}`)
   if (pov) {
     return [
       'Chấm một take video AI góc nhìn thứ nhất (POV) qua các frame trích theo thứ tự thời gian. Các frame đầu là của take; ảnh cuối là first frame tham chiếu của shot.',
@@ -429,8 +429,10 @@ export class GeminiAgent implements AgentProvider {
   /**
    * Step chuyển thể một lượt gọi: MODEL_PROFILE (tiền tố tĩnh, nguyên văn)
    * + Task (hai câu của Hung) + Rules + định dạng đầu ra + lát cắt kịch bản.
-   * Đầu ra mỗi shot: Scene ID, Duration (giây + frame 17n+5), Prompt,
-   * First/Last frame prompt, Negative constraints.
+   * Đầu ra mỗi shot: Scene ID, Duration (giây + frame 17n+5), hướng quay,
+   * hành động (nêu rõ tư thế đầu/cuối), Prompt video, Negative constraints.
+   * Không mô tả khung mở đầu/kết thúc — Step 7.0 suy first/last frame từ
+   * hành động và viết prompt tạo ảnh theo batch.
    */
   async convertScript(script: ScriptDoc, params: ProjectParams): Promise<Shot[]> {
     const task = [
@@ -461,10 +463,6 @@ export class GeminiAgent implements AgentProvider {
       action?: string
       prompt?: string
       promptH3?: string
-      firstFramePrompt?: string
-      lastFramePrompt?: string
-      firstFrame?: string
-      lastFrame?: string
       negativeConstraints?: string
       dialogue?: { speaker: string; line: string }
     }
@@ -482,8 +480,6 @@ export class GeminiAgent implements AgentProvider {
             ? `${basePrompt} Avoid: ${negative}.`
             : basePrompt
           : basePrompt
-        const firstFramePrompt = (s.firstFramePrompt ?? s.firstFrame ?? '').trim() || undefined
-        const lastFramePrompt = (s.lastFramePrompt ?? s.lastFrame ?? '').trim() || undefined
         return {
           id: s.id && s.id !== 'undefined' ? s.id : `S${i + 1}`,
           beatId: s.beatId,
@@ -499,10 +495,6 @@ export class GeminiAgent implements AgentProvider {
           actionAxis: s.actionAxis,
           dialogue: s.dialogue,
           promptH3: promptH3 || undefined,
-          firstFramePrompt,
-          lastFramePrompt,
-          firstFrame: firstFramePrompt,
-          lastFrame: lastFramePrompt,
           negativeConstraints: negative || undefined,
         }
       })
@@ -515,10 +507,10 @@ export class GeminiAgent implements AgentProvider {
         const r = await this.call(prompt, false, { thinking: 'medium', step: 'step3-convert' })
         const shots = normalize(extractJson<RawShot[]>(r.text))
         if (shots.length === 0) throw new Error('Agent không trả shot nào.')
-        const missing = shots.filter((s) => !s.promptH3?.trim() || !s.firstFramePrompt?.trim())
+        const missing = shots.filter((s) => !s.promptH3?.trim())
         if (missing.length === 0) return shots
         lastErr = new Error(
-          `Agent thiếu prompt/khung đầu cho shot: ${missing.map((s) => s.id).join(', ')}`,
+          `Agent thiếu prompt video cho shot: ${missing.map((s) => s.id).join(', ')}`,
         )
       } catch (e) {
         lastErr = e instanceof Error ? e : new Error(String(e))
@@ -814,70 +806,44 @@ export class GeminiAgent implements AgentProvider {
     script: ScriptDoc,
     params: ProjectParams,
     brief: CharacterBrief | null,
+    slotsByShot?: Record<string, import('../../../src/lib/pipeline/types').KeyframeSlotInfo>,
   ): Promise<Record<string, { first: string; last?: string }>> {
-    const hasAttachments = (params.referenceImages ?? []).length > 0 || Boolean(brief)
+    // Step 7.0 — một lượt gọi batch cho mọi shot. Agent suy first frame
+    // từ trạng thái bắt đầu hành động + hướng quay (last frame FL2VA từ
+    // trạng thái cuối hành động) và viết thẳng prompt tiếng Anh; app chỉ
+    // gắn câu gọi khe tham chiếu, không dịch lại (tránh đốt token lần hai).
     const prompt = [
       this.promptFor('writeKeyframePrompts'),
-      hasAttachments
-        ? 'Attachments exist: each prompt must note using the attached images as reference'
+      'Derive each first frame from the shot\'s action start state together with its camera, composition and lighting; the shot\'s video prompt describes the same action, so the frame must match the action\'s opening moment exactly. For FL2VA_LOCK shots, derive the last frame from the action end state. Write the prompt body only, in English. Do NOT mention reference picture numbers or attached images — the app appends reference lines separately. Refer to the recurring character simply as "the character"; identity (face, hair, body) comes from the reference image, so never describe the face, hair, mole or body build. Describe only the still image: subject placement, pose at that moment, setting, light, camera.',
+      brief?.wardrobe?.length
+        ? `Wardrobe tách khỏi nhận diện (mặc vào theo shot, datasheet/RefMod là nhân vật trần): ${brief.wardrobe.join(', ')}. Shot nào nhân vật xuất hiện trước máy thì prompt của shot đó phải mặc/cầm các món này lên nhân vật; shot POV hoặc không có nhân vật thì không nhắc.`
         : '',
       brief
-        ? 'Nhân vật đã có ảnh close-up chính diện làm Picture 1: prompt gọi nhân vật là "the character from Picture 1"'
-        : '',
-      brief?.wardrobe?.length
-        ? `Wardrobe tách khỏi nhận diện (mặc vào theo shot, datasheet/RefMod là nhân vật trần): ${brief.wardrobe.join(', ')}. Shot nào kịch bản có các món này thì prompt first frame phải mặc/cầm chúng lên nhân vật.`
-        : '',
+        ? `Character brief (identity only, for context): ${brief.description}${brief.outfit ? ` Standard outfit: ${brief.outfit}.` : ''}`
+        : 'No recurring character: do not invent people unless a shot action explicitly shows one.',
       `Script: ${script.title} — ${script.logline}`,
       this.paramsText(params),
       `Shots: ${JSON.stringify(
         shots.map((s) => ({
           id: s.id,
           join: s.join,
+          action: s.action,
           camera: s.camera,
           lens: s.lens,
           lighting: s.lighting,
           composition: s.composition,
           actionAxis: s.actionAxis,
-          firstFrame: s.firstFrame,
-          lastFrame: s.lastFrame,
+          referenceSlots: slotsByShot?.[s.id],
         })),
       )}`,
-      'Return ONLY JSON: {"S1":{"first":"first frame prompt","last":"last frame prompt if FL2VA_LOCK"}}',
+      'POV shots (referenceSlots.pov = true): first-person view, the camera is the character\'s own eyes; only hands may enter the frame, no face or full person visible.',
+      'Return ONLY JSON keyed by shot id: {"S1":{"first":"first frame image prompt body","last":"last frame image prompt body, FL2VA_LOCK only"}} — one entry per shot, every shot included.',
     ]
       .filter(Boolean)
       .join('\n\n')
-    const parse = (text: string) =>
-      extractJson<Record<string, { first: string; last?: string }>>(text)
-    let out = parse((await this.call(prompt, false, { thinking: 'low', step: 'step7-keyframe-prompts' })).text)
-    // Khóa thao tác: có ảnh đính kèm thì prompt phải có ghi chú sử dụng ảnh đính kèm.
-    const mentionsRef = (s?: string) =>
-      /attached|reference image|picture 1|ảnh đính kèm|ảnh tham chiếu/i.test(s ?? '')
-    const missingNote = () =>
-      shots.some(
-        (s) =>
-          !mentionsRef(out[s.id]?.first) ||
-          (s.join === 'FL2VA_LOCK' && out[s.id]?.last && !mentionsRef(out[s.id]?.last)),
-      )
-    if (hasAttachments && missingNote()) {
-      const retry = await this.call(
-        `${prompt}\n\nThe previous version lacked attachment-reference notes in some prompts. Rewrite the full JSON; every prompt must state it uses the attached images as reference.`,
-        false,
-        { thinking: 'low', step: 'step7-keyframe-prompts' },
-      )
-      out = parse(retry.text)
-      if (missingNote()) {
-        // Ghi chú tham chiếu là khóa thao tác của pipeline: bổ sung câu ghi chú
-        // sự thật vào prompt còn thiếu, không đổi phần sáng tạo của Agent.
-        for (const s of shots) {
-          const rec = out[s.id]
-          if (!rec) continue
-          if (!mentionsRef(rec.first))
-            rec.first = `${rec.first} Use the attached reference image as the visual reference.`
-          if (rec.last && !mentionsRef(rec.last))
-            rec.last = `${rec.last} Use the attached reference image as the visual reference.`
-        }
-      }
-    }
+    const out = extractJson<Record<string, { first: string; last?: string }>>(
+      (await this.call(prompt, false, { thinking: 'low', step: 'step7-keyframe-prompts' })).text,
+    )
     return out
   }
 }

@@ -158,12 +158,20 @@ export function stageStatus(state: ProjectState, stage: PipelineStage): 'done' |
 export const STEP_TASKS = ['step1', 'step2', 'step3', 'step4', 'step5', 'step6', 'step7', 'step8', 'step9', 'step10'] as const
 export type StepTaskId = (typeof STEP_TASKS)[number]
 
+/** Task cha của một cổng duyệt: cổng con 4.1 thuộc Step 4, 7.0 thuộc Step 7. */
+export function gateTaskId(gateStep: string | undefined): StepTaskId | null {
+  if (!gateStep) return null
+  const base = gateStep.split('.')[0]
+  return (STEP_TASKS as readonly string[]).includes(base) ? (base as StepTaskId) : null
+}
+
 export function stepTaskStatus(state: ProjectState, step: StepTaskId): 'done' | 'current' | 'pending' {
   // Step 1 (AI gợi ý) xong ngay khi project được tạo từ ý tưởng đã duyệt.
   if (step === 'step1') return 'done'
   // Đang chờ duyệt: step vừa xong là step hiện tại, các step sau chưa xuất hiện.
   if (state.runStatus === 'waiting' && state.gateStep) {
-    const gateIdx = STEP_TASKS.indexOf(state.gateStep as StepTaskId)
+    const gateTask = gateTaskId(state.gateStep)
+    const gateIdx = gateTask ? STEP_TASKS.indexOf(gateTask) : -1
     const idx = STEP_TASKS.indexOf(step)
     if (idx < gateIdx) return 'done'
     if (idx === gateIdx) return 'current'
@@ -231,4 +239,14 @@ export function progressPercent(state: ProjectState): number {
     return Math.round(50 + (done / total) * 42)
   }
   return base[stage]
+}
+
+/**
+ * Ô sửa prompt tạo ảnh nhân vật (Step 4.1) hiện trong mục Step 4 mỗi
+ * khi đã có brief nhân vật mà chân dung chính diện chưa sinh — không
+ * chỉ lúc đang dừng ở cổng duyệt.
+ */
+export function shouldShowFrontPromptEditor(state: ProjectState): boolean {
+  if (!state.characterBrief) return false
+  return !(state.datasheet ?? []).some((d) => d.angle === 'front')
 }

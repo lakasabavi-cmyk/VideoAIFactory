@@ -67,8 +67,6 @@ function shot(id: string, framesUsed: number): Shot {
     join: 'NEW_ANGLE',
     sceneBlock: 'A',
     action: 'x',
-    firstFrame: 'x',
-    lastFrame: 'x',
         camera: 'cận mặt thẳng, máy tĩnh',
         lens: '85mm f/1.8',
     lighting: 'sáng cửa sổ mềm',

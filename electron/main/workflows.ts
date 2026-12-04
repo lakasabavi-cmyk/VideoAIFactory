@@ -4,6 +4,7 @@
 import fs from 'node:fs'
 import { DEFAULT_DATASET_PROMPTS } from '../../src/lib/pipeline/agentPrompts'
 import { genFramesFor } from '../../src/lib/pipeline/estimate'
+import { CLEAN_IDENTITY_GUARD, ensureCleanIdentityGuard } from '../../src/lib/pipeline/frontPrompt'
 import type {
   AspectRatio,
   CharacterBrief,
@@ -598,7 +599,7 @@ export function datasheetStyleLine(brief: CharacterBrief, styleBoost = false): s
  * phụ kiện vào nhận diện nên "gỡ ở Step 5" không ăn thua; dòng dưới
  * chỉ là hàng rào phòng ngừa trong prompt góc, không phải lệnh gỡ.
  */
-export const CLEAN_IDENTITY_GUARD = 'Bare character only: no hats, no props, no accessories.'
+export { CLEAN_IDENTITY_GUARD }
 
 export function datasheetCleanIdentityLine(_brief: CharacterBrief): string {
   return CLEAN_IDENTITY_GUARD
@@ -612,7 +613,7 @@ export function datasheetCleanIdentityLine(_brief: CharacterBrief): string {
  */
 export function frontIdentityPrompt(brief: CharacterBrief): string {
   const base = brief.frontPrompt?.trim() || datasheetPrompt(brief, 'front')
-  return base.includes('no hats') ? base : `${base} ${CLEAN_IDENTITY_GUARD}`
+  return ensureCleanIdentityGuard(base)
 }
 
 /**
@@ -729,7 +730,14 @@ export function keyframePrompt(
   brief: CharacterBrief | null,
   kind: 'first' | 'last'
 ): string {
-  const frameDesc = kind === 'first' ? shot.firstFrame : shot.lastFrame
+  // Khung suy từ hành động của shot: first = trạng thái bắt đầu,
+  // last = trạng thái cuối (Step 3 không mô tả khung riêng).
+  const action = (shot.action ?? '').trim()
+  const frameDesc = action
+    ? kind === 'first'
+      ? `Opening moment of the action: ${action}`
+      : `End state of the action: ${action}`
+    : ''
   const hasProduct = (params.referenceImages ?? []).some((r) => r.role === 'product')
   const lines = [
     `Cinematic film still, ${shot.camera ?? 'medium shot'}.`,

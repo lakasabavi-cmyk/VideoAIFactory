@@ -19,6 +19,7 @@ import { resolveFfmpegBins, probeVideo, extractFramePng } from '../electron/main
 import { DEFAULT_HEALTH_RULES } from '../src/lib/pipeline/types'
 import type { ProjectParams, ProjectState } from '../src/lib/pipeline/types'
 import type { VideoAppSettings } from '../electron/main/settings'
+import { getLogPath, initLogger } from '../electron/main/logger'
 
 const appDir = join(import.meta.dirname, '..')
 const bins = resolveFfmpegBins()
@@ -26,6 +27,7 @@ const bins = resolveFfmpegBins()
 interface Harness {
   mock: MockComfy
   runner: PipelineRunner
+  agent: StubAgent
   root: string
   states: ProjectState[]
   cleanup: () => Promise<void>
@@ -36,6 +38,7 @@ async function makeHarness(opts: {
   gpuTemp?: () => number | null
   health?: Partial<VideoAppSettings['health']>
   onEvent?: (s: ProjectState, runner: PipelineRunner) => void
+  agent?: StubAgent
 }): Promise<Harness> {
   const root = await mkdtemp(join(tmpdir(), 'vaf-e2e-'))
   const projectsDir = join(root, 'projects')
@@ -60,9 +63,10 @@ async function makeHarness(opts: {
     trendSliceLimit: 15,
     browseDirs: { refmod: '', lora: '', datasheet: '' },
   })
+  const agent = opts.agent ?? new StubAgent()
   let runner: PipelineRunner
   runner = new PipelineRunner({
-    agent: new StubAgent(),
+    agent,
     settings,
     gpu: async () => {
       const tempC = opts.gpuTemp ? opts.gpuTemp() : 55
@@ -79,6 +83,7 @@ async function makeHarness(opts: {
   return {
     mock,
     runner,
+    agent,
     root,
     states,
     cleanup: async () => {
@@ -86,6 +91,26 @@ async function makeHarness(opts: {
       await rm(root, { recursive: true, force: true })
     },
   }
+}
+
+/** Prompt ảnh nguyên văn mock ComfyUI nhận được cho job có filename_prefix chứa marker. */
+function sentImagePrompts(mock: MockComfy, marker: string): string[] {
+  const out: string[] = []
+  for (const sub of mock.submissions) {
+    if (sub.kind !== 'image') continue
+    const nodes = Object.values(sub.api)
+    const hit = nodes.some(
+      (n) => typeof n.inputs.filename_prefix === 'string' && n.inputs.filename_prefix.includes(marker),
+    )
+    if (!hit) continue
+    // Workflow ảnh: prompt nằm ở node PrimitiveStringMultiline "PROMPT"
+    // (input value); các node upsampler bị mute nên không vào API.
+    const promptNode =
+      nodes.find((n) => n.class_type === 'PrimitiveStringMultiline' && typeof n.inputs.value === 'string') ??
+      nodes.find((n) => typeof n.inputs.prompt === 'string')
+    if (promptNode) out.push((promptNode.inputs.value ?? promptNode.inputs.prompt) as string)
+  }
+  return out
 }
 
 function makeState(projectId: string, params: ProjectParams, ideaText: string): ProjectState {
@@ -334,19 +359,38 @@ test('e2e manual: dừng chờ duyệt sau từng step, duyệt đạt mới ch�
     assert.ok(w2b.shots.length > 0, 'chạy lại step3 có shot mới')
 
     const w3a = await h.runner.approveStage(w2b)
+    assert.equal(w3a.runStatus, 'waiting', 'manual phải dừng ở cổng 4.1')
     assert.equal(w3a.gateStep, 'step4.1')
     assert.ok(w3a.characterBrief?.frontPrompt, 'step4.1 có prompt nhân vật')
     assert.equal(w3a.datasheet?.length ?? 0, 0, 'step4.1 chưa sinh ảnh')
-    const w3 = await h.runner.approveStage(w3a)
+    // Prompt hiện ở ô sửa 4.1 là bản cuối cùng: dòng khóa nhận diện
+    // sạch có mặt đúng một lần ngay trong prompt đã lưu.
+    const guard = 'Bare character only: no hats, no props, no accessories.'
+    assert.equal(w3a.characterBrief!.frontPrompt!.split(guard).length - 1, 1, 'dòng khóa có đúng một lần')
+    // Sửa prompt ở 4.1: bản lưu là bản sẽ gửi (dòng khóa giữ đúng một lần).
+    const editedFront = h.runner.updateFrontPrompt(w3a, 'Edited front portrait prompt, warm window light.')
+    assert.equal(editedFront.characterBrief!.frontPrompt, `Edited front portrait prompt, warm window light. ${guard}`)
+    const w3 = await h.runner.approveStage(editedFront)
     assert.equal(w3.gateStep, 'step4')
     assert.equal(w3.datasheet?.length ?? 0, 1, 'step4 chỉ có chân dung chính diện')
     assert.equal(w3.datasheet?.[0]?.angle, 'front', 'step4 là ảnh front')
+    // Hiển thị = gửi thật: bản ghi front lưu nguyên văn prompt đã gửi.
+    assert.equal(w3.datasheet?.[0]?.prompt, editedFront.characterBrief!.frontPrompt)
+    assert.deepEqual(sentImagePrompts(h.mock, 'datasheet_front'), [editedFront.characterBrief!.frontPrompt])
 
     const w4 = await h.runner.approveStage(w3)
     assert.equal(w4.gateStep, 'step5')
     assert.equal(w4.datasheet?.length ?? 0, 7, 'step5 đủ bộ datasheet 7 ảnh')
     assert.ok(w4.stepTimings?.['step5.1']?.finishedAt, 'task con 5.1 có thời gian')
     assert.ok(w4.stepTimings?.['step5.6']?.finishedAt, 'task con 5.6 có thời gian')
+    // Step 5: mỗi ảnh lưu nguyên văn prompt đã gửi của góc đó.
+    for (const d of w4.datasheet ?? []) {
+      assert.ok(d.prompt, `góc ${d.angle} có prompt đã lưu`)
+      assert.ok(
+        sentImagePrompts(h.mock, `datasheet_${d.angle}`).includes(d.prompt!),
+        `prompt góc ${d.angle} khớp prompt mock nhận`,
+      )
+    }
 
     const w5 = await h.runner.approveStage(w4)
     assert.equal(w5.gateStep, 'step6')
@@ -354,12 +398,41 @@ test('e2e manual: dừng chờ duyệt sau từng step, duyệt đạt mới ch�
 
     const w6a = await h.runner.approveStage(w5)
     assert.equal(w6a.gateStep, 'step7.0')
-    assert.ok(Object.values(w6a.keyframes ?? {}).some((k) => k.firstPrompt), 'step7.0 có prompt first frame')
-    const w6 = await h.runner.approveStage(w6a)
+    // Step 7.0: Agent viết prompt first frame cho mọi shot trong một lượt gọi.
+    assert.equal(h.agent.keyframePromptCalls, 1, 'một lượt gọi batch cho mọi shot')
+    // Đường keyframe không gọi dịch riêng: Agent viết thẳng tiếng Anh ở
+    // 7.0, app chỉ gắn câu gọi khe (không đốt token lần hai).
+    assert.equal(h.agent.translateCalls, 0, 'không gọi translatePrompt ở đường keyframe')
+    for (const shot of w6a.shots) {
+      assert.ok(w6a.keyframes?.[shot.id]?.firstPrompt, `shot ${shot.id} có prompt first frame ở 7.0`)
+    }
+    // Prompt first frame suy từ hành động của shot (Step 3 không mô tả khung).
+    assert.match(w6a.keyframes?.S1?.firstPrompt ?? '', /Opening moment of the action:/)
+    assert.ok(
+      (w6a.keyframes?.S1?.firstPrompt ?? '').includes(w6a.shots[0].action ?? '—'),
+      'prompt S1 chứa hành động của shot S1',
+    )
+    // Shot CONTINUE (S2) nhận câu liên tục với khe dự đoán của batch Step 7.
+    assert.match(w6a.keyframes?.S2?.firstPrompt ?? '', /Continuity reference from Picture \d+/)
+    // Sửa prompt ở 7.0: bản đã sửa là nguyên văn gửi tạo ảnh.
+    const editedS1 = 'Edited first frame prompt for S1, golden morning light.'
+    const w6aEdited = h.runner.updateKeyframePrompt(w6a, 'S1', 'first', editedS1)
+    const w6 = await h.runner.approveStage(w6aEdited)
     assert.equal(w6.gateStep, 'step7')
     assert.ok(Object.keys(w6.keyframes ?? {}).length > 0, 'step7 có first frame')
-
-    const w7 = await h.runner.approveStage(w6)
+    assert.deepEqual(sentImagePrompts(h.mock, 'kf_S1_first'), [editedS1], 'prompt gửi = prompt đã sửa ở 7.0')
+    // Sửa prompt sau khi frame đã sinh: chỉ frame của shot đó bị xóa.
+    const w6b = h.runner.updateKeyframePrompt(w6, 'S1', 'first', 'Regenerated S1 prompt after frame existed.')
+    assert.equal(w6b.keyframes?.S1?.first, undefined, 'frame S1 bị xóa khi sửa prompt')
+    assert.ok(w6b.keyframes?.S2?.first, 'frame S2 giữ nguyên')
+    // Duyệt tiếp: Step 7 sinh lại đúng frame S1 bằng prompt mới rồi mới render.
+    const w7 = await h.runner.approveStage(w6b)
+    assert.ok(w7.keyframes?.S1?.first, 'S1 sinh lại frame theo prompt mới')
+    assert.deepEqual(
+      sentImagePrompts(h.mock, 'kf_S1_first'),
+      [editedS1, 'Regenerated S1 prompt after frame existed.'],
+      'lần sinh lại dùng prompt đã sửa',
+    )
     assert.equal(w7.gateStep, 'step8')
     assert.ok(Object.values(w7.shotStates).every((x) => x.selectedTakeId), 'step8 mọi shot có take')
 
@@ -371,6 +444,45 @@ test('e2e manual: dừng chờ duyệt sau từng step, duyệt đạt mới ch�
     assert.equal(auto.runStatus, 'done', `warnings: ${auto.warnings.join(' | ')}`)
     assert.equal(auto.stepTimings?.step10?.percent, 100, 'step10 timing 100%')
     assert.ok(auto.masterFile, 'chuyển auto chạy thẳng đến master')
+  } finally {
+    await h.cleanup()
+  }
+})
+
+test('e2e Step 7.0 dự phòng: Agent lỗi viết prompt thì app suy khung từ hành động, nhật ký ghi prompt từng ảnh', { timeout: 180000 }, async () => {
+  class FailingKeyframeAgent extends StubAgent {
+    override async writeKeyframePrompts(): Promise<never> {
+      throw new Error('agent down')
+    }
+  }
+  const h = await makeHarness({ agent: new FailingKeyframeAgent() })
+  try {
+    initLogger(join(h.root, 'userData'))
+    const state = makeState('prj-fallback', silentParams, 'Cô gái nhảy cùng mèo trong phòng khách buổi sáng')
+    const done = await h.runner.runProject(state)
+    assert.equal(done.runStatus, 'done', `warnings: ${done.warnings.join(' | ')}`)
+    for (const shot of done.shots) {
+      assert.ok(done.keyframes?.[shot.id]?.firstPrompt, `shot ${shot.id} có prompt dự phòng`)
+      assert.ok(done.keyframes?.[shot.id]?.first, `shot ${shot.id} có first frame`)
+      // Bản dự phòng suy khung từ hành động + hướng quay, không cần mô tả
+      // khung của Step 3 và không lọt chữ "undefined" vào prompt.
+      assert.match(done.keyframes![shot.id].firstPrompt!, /Opening moment of the action:/)
+      assert.ok(done.keyframes![shot.id].firstPrompt!.includes(shot.action ?? '—'), `prompt dự phòng ${shot.id} chứa hành động`)
+      assert.doesNotMatch(done.keyframes![shot.id].firstPrompt!, /undefined/)
+      assert.ok(
+        sentImagePrompts(h.mock, `kf_${shot.id}_first`).includes(done.keyframes![shot.id].firstPrompt!),
+        `prompt dự phòng của ${shot.id} khớp prompt đã gửi`,
+      )
+    }
+    // Shot FL2VA_LOCK (S1 của stub): last frame dự phòng suy từ trạng thái cuối hành động.
+    assert.match(done.keyframes?.S1?.lastPrompt ?? '', /End state of the action:/)
+    // Đường dự phòng cũng không gọi dịch riêng.
+    assert.equal(h.agent.translateCalls, 0, 'dự phòng không gọi translatePrompt')
+    const logText = await readFile(getLogPath(), 'utf8')
+    assert.match(logText, /\[keyframe-prompt-fallback\]/, 'nhật ký ghi rõ đường dự phòng')
+    assert.match(logText, /\[image-prompt\][^\n]*step7 S1 first/, 'nhật ký ghi prompt first frame kèm step+shot')
+    assert.match(logText, /\[image-prompt\][^\n]*step4 front/, 'nhật ký ghi prompt chân dung chính diện')
+    assert.match(logText, /\[image-prompt\][^\n]*step5 full_body/, 'nhật ký ghi prompt datasheet theo góc')
   } finally {
     await h.cleanup()
   }

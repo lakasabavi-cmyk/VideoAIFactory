@@ -79,6 +79,20 @@ test('validator bắt thiếu trường và frame vượt trần 8 giây', async
   assert.ok(issues.some((i) => i.field === 'framesUsed'))
 })
 
+test('validator: Step 3 không bắt mô tả khung mở đầu/kết thúc (Step 7.0 suy khung từ hành động)', async () => {
+  const { script, shots } = await stubPlan()
+  // Shot không mang mô tả khung nào vẫn hợp lệ — Step 3 chỉ ra hướng
+  // quay + hành động + prompt video, tránh đốt token hai lần.
+  assert.deepEqual(validateShotPlan(shots, script, params), [])
+  for (const s of shots) {
+    assert.ok(!('firstFrame' in s) && !('lastFrame' in s), `shot ${s.id} không mang mô tả khung`)
+  }
+  // Shot FL2VA_LOCK cũng không cần mô tả khung kết thúc ở Step 3.
+  const fl = shots.map((s) => ({ ...s }))
+  fl[0] = { ...fl[0], join: 'FL2VA_LOCK' }
+  assert.deepEqual(validateShotPlan(fl, script, params), [])
+})
+
 test('validator: không chấm ống kính/trục của Agent, chỉ khóa thao tác', async () => {
   const { script, shots } = await stubPlan()
   const bad = shots.map((s) => ({ ...s }))

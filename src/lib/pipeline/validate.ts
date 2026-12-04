@@ -26,6 +26,8 @@ export function validateShot(shot: Shot, params: ProjectParams): ValidationIssue
     add('framesUsed', `Shot dài ${(shot.framesUsed / 24).toFixed(2)} giây, vượt trần 8 giây mỗi shot.`)
 
   if (isBlank(shot.promptH3)) add('promptH3', 'Thiếu prompt H3 của shot.')
+  // Step 3 không mô tả khung mở đầu/kết thúc: Step 7.0 suy first/last
+  // frame từ trạng thái đầu/cuối của hành động + hướng quay của shot.
 
   if (params.audioMode === 'thoai' && shot.dialogue) {
     const words = shot.dialogue.line.trim().split(/\s+/).filter(Boolean).length

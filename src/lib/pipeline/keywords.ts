@@ -17,7 +17,7 @@ export function isPovShotText(text: string): boolean {
   return POV_WORDS.test(text)
 }
 
-export function shotShowsCharacter(shot: { promptH3?: string; firstFrame?: string; composition?: string; camera?: string; action?: string }): boolean {
-  const text = [shot.promptH3, shot.firstFrame, shot.composition, shot.camera, shot.action].filter(Boolean).join(' ')
+export function shotShowsCharacter(shot: { promptH3?: string; composition?: string; camera?: string; action?: string }): boolean {
+  const text = [shot.promptH3, shot.composition, shot.camera, shot.action].filter(Boolean).join(' ')
   return !isPovShotText(text)
 }

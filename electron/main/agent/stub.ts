@@ -166,16 +166,12 @@ export class StubAgent implements AgentProvider {
         ...base, ...front,
         id: 'S1', sceneBlock: 'canh-chinh-truoc', beatId: 'beat-1', framesUsed: frames[0], join: 'FL2VA_LOCK',
         action: script.beats[0].action,
-        firstFrame: `Toàn thân ở ${setting}, tư thế bình thản`,
-        lastFrame: 'Điều bất ngờ vừa xảy ra, mắt mở to',
         actionAxis: 'trục dọc bối cảnh, máy phía trước nhân vật, tiến về phía máy, nhìn thẳng về phía máy',
       },
       {
         ...base, ...front,
         id: 'S2', sceneBlock: 'canh-chinh-truoc', beatId: 'beat-2', framesUsed: frames[1], join: 'CONTINUE',
         action: script.beats[1].action,
-        firstFrame: 'Frame trích từ S1 (frame N−3)',
-        lastFrame: 'Đang cười, tay đã về nhịp tự nhiên',
         dialogue: script.beats[1].dialogue,
         actionAxis: 'trục dọc bối cảnh, máy phía trước nhân vật, tiến về phía máy, nhìn thẳng về phía máy',
       },
@@ -183,16 +179,12 @@ export class StubAgent implements AgentProvider {
         ...base, ...side,
         id: 'S3', sceneBlock: 'canh-chinh-ngang', beatId: 'beat-3', framesUsed: frames[2], join: 'NEW_ANGLE',
         action: script.beats[2].action,
-        firstFrame: 'Toàn thân nhìn ngang, bắt đầu hành động chính',
-        lastFrame: 'Hành động chính vừa khép một nhịp',
         actionAxis: 'trục ngang màn hình, máy phía trái trục, di chuyển trái sang phải, nhìn về phía trước',
       },
       {
         ...base, ...side,
         id: 'S4', sceneBlock: 'canh-chinh-ngang', beatId: 'beat-4', framesUsed: frames[3], join: 'CONTINUE',
         action: script.beats[3].action,
-        firstFrame: 'Frame trích từ S3 (frame N−3)',
-        lastFrame: 'Ngón cái giơ cao, cười tươi',
         dialogue: script.beats[3].dialogue,
         actionAxis: 'trục ngang màn hình, máy phía trái trục, di chuyển trái sang phải, nhìn về phía trước',
       },
@@ -200,8 +192,6 @@ export class StubAgent implements AgentProvider {
         ...base,
         id: 'S5', sceneBlock: 'canh-chinh-sau', beatId: 'beat-5', framesUsed: frames[4], join: 'NEW_ANGLE',
         action: script.beats[4].action,
-        firstFrame: 'Sau lưng toàn thân, tư thế mở đầu nhịp kết',
-        lastFrame: 'Tư thế gần frame mở đầu để nối loop',
         camera: 'sau lưng toàn thân chếch 3/4, máy ngang hông, theo sau giữ khoảng cách đều',
         lens: '35mm f/4',
         composition: 'nhân vật giữa khung thấp, đường dẫn về phía trước',
@@ -218,19 +208,15 @@ export class StubAgent implements AgentProvider {
   async convertScript(script: ScriptDoc, params: ProjectParams): Promise<Shot[]> {
     const shots = await this.breakdownShots(script, params)
     const withPrompts = await this.writePrompts(shots, script, params)
+    // Step 3 chỉ ra hướng quay + hành động + prompt video (không mô tả
+    // khung). Prompt tạo ảnh first frame viết ở Step 7.0
+    // (writeKeyframePrompts), suy từ hành động của shot.
     return withPrompts.map((s) => {
       const negative = 'extra people, readable text, distorted hands'
-      const firstFramePrompt = `Photorealistic first frame: ${s.firstFrame ?? s.action ?? ''}. ${s.camera ?? ''}. ${s.lighting ?? ''}. ${s.composition ?? ''}.`
-      const lastFramePrompt =
-        s.join === 'FL2VA_LOCK'
-          ? `Photorealistic last frame: ${s.lastFrame ?? s.action ?? ''}. ${s.camera ?? ''}. ${s.lighting ?? ''}. ${s.composition ?? ''}.`
-          : undefined
       return {
         ...s,
         durationSec: Math.round((s.framesUsed / 24) * 100) / 100,
         promptH3: s.promptH3 ? `${s.promptH3} Avoid: ${negative}.` : s.promptH3,
-        firstFramePrompt,
-        lastFramePrompt,
         negativeConstraints: negative,
       }
     })
@@ -336,9 +322,16 @@ export class StubAgent implements AgentProvider {
     return { match: true, reason: 'Agent mẫu: luôn khớp phong cách để test luồng.', accessories: [] }
   }
 
+  /** Đếm lượt gọi dịch (test khẳng định đường keyframe không gọi dịch). */
+  translateCalls = 0
+
   async translatePrompt(text: string): Promise<string> {
+    this.translateCalls++
     return text
   }
+
+  /** Đếm lượt gọi batch Step 7.0 (test khẳng định một lượt cho mọi shot). */
+  keyframePromptCalls = 0
 
   async writeKeyframePrompts(
     shots: Shot[],
@@ -346,12 +339,33 @@ export class StubAgent implements AgentProvider {
     params: ProjectParams,
     brief: CharacterBrief | null,
   ): Promise<Record<string, { first: string; last?: string }>> {
-    const { keyframePrompt } = await import('../workflows')
+    this.keyframePromptCalls++
+    // Agent mẫu: suy khung từ hành động + hướng quay (first = trạng thái
+    // bắt đầu hành động, last FL2VA = trạng thái cuối); app gắn câu gọi
+    // khe tham chiếu ở Step 7.0.
+    const body = (s: Shot, kind: 'first' | 'last'): string => {
+      const moment =
+        kind === 'first'
+          ? `Opening moment of the action: ${s.action ?? ''}`
+          : `End state of the action: ${s.action ?? ''}`
+      const parts = [
+        `Cinematic film still. ${moment}.`,
+        s.camera ? `${s.camera}.` : '',
+        s.lens ? `${s.lens}.` : '',
+        s.lighting ? `${s.lighting}.` : '',
+        s.composition ? `${s.composition}.` : '',
+        params.setting ? `Setting: ${params.setting}.` : '',
+        brief?.wardrobe?.length
+          ? `The character wears/carries ${brief.wardrobe.join(', ')}.`
+          : '',
+      ]
+      return parts.filter(Boolean).join(' ')
+    }
     const out: Record<string, { first: string; last?: string }> = {}
     for (const s of shots) {
       out[s.id] = {
-        first: keyframePrompt(s, params, brief, 'first'),
-        ...(s.join === 'FL2VA_LOCK' ? { last: keyframePrompt(s, params, brief, 'last') } : {}),
+        first: body(s, 'first'),
+        ...(s.join === 'FL2VA_LOCK' ? { last: body(s, 'last') } : {}),
       }
     }
     return out

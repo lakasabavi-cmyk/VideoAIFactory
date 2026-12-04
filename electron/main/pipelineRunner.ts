@@ -31,10 +31,12 @@ import {
 } from '../../src/lib/pipeline/characters'
 import { buildScriptSummary } from '../../src/lib/pipeline/scriptSlice'
 import { agentToolLabelForStep } from '../../src/lib/pipeline/stepModels'
+import { ensureCleanIdentityGuard } from '../../src/lib/pipeline/frontPrompt'
 import type {
   AgentUsageTotals,
   CharacterBrief,
   DatasheetImage,
+  KeyframeSlotInfo,
   ProjectState,
   QcReport,
   Shot,
@@ -81,7 +83,6 @@ import {
   type StitchSegment,
 } from './ffmpeg'
 import { log } from './logger'
-import { translateToEn } from './translate'
 import { projectDir, saveProject } from './projectStore'
 import { buildRefmodFromTemplate, buildRefmodGraph, refmodComboOptions, refmodInLoaderCombo, refmodNameForCharacter, resolveRefmodFile } from './refmod'
 import type { VideoAppSettings } from './settings'
@@ -477,7 +478,8 @@ export class PipelineRunner {
       }))
     const buildShots = async (): Promise<Shot[]> => {
       // Một lượt gọi chuyển thể duy nhất (MODEL_PROFILE + lát cắt kịch bản):
-      // ra shot kèm prompt H3, prompt khung hình và ràng buộc phủ định.
+      // ra shot kèm hướng quay, hành động, prompt H3 và ràng buộc phủ
+      // định (không mô tả khung — Step 7.0 suy khung từ hành động).
       // Số shot tự do theo góc máy; ràng buộc duy nhất là tổng thời lượng
       // lệch dưới 2 giây — lệch từ 2 giây trở lên thì nhờ Agent chỉnh
       // thời lượng từng shot một lần (không đổi số shot/prompt).
@@ -889,11 +891,21 @@ export class PipelineRunner {
       seed: number
       referenceFiles: string[]
       filenamePrefix: string
+      /** Nhãn nhật ký: step + shot/góc của job ảnh này. */
+      logTag?: string
     }
   ): Promise<{ buffer: Buffer; busySec: number }> {
     const objectInfo = await this.getObjectInfoCached()
     const { image } = this.loadGraphs()
     const prepared = prepareImageGraph(image, objectInfo, job)
+    // Nhật ký ghi nguyên văn prompt gửi ComfyUI cho từng job ảnh để đối
+    // chiếu prompt ↔ ảnh sau này (Hung kiểm chứng được bằng mắt).
+    log('info', '[image-prompt]', {
+      tag: job.logTag ?? job.filenamePrefix,
+      seed: job.seed,
+      references: job.referenceFiles.length,
+      prompt: job.prompt,
+    })
     const { entry, busySec } = await this.runGpuJob(prepared.conversion.api)
     const files = collectOutputFiles(entry, prepared.saveImageExecId)
     if (files.length === 0) throw new Error('ComfyUI không trả ảnh nào cho job sinh ảnh')
@@ -911,6 +923,14 @@ export class PipelineRunner {
   ): Promise<ProjectState> {
     let cur = state
     cur = await this.healthGate(cur, 'between_shots')
+    // Prompt của góc này tính một lần: bản ghi datasheet lưu nguyên văn
+    // prompt đã gửi, UI Step 5 hiện đúng prompt đó cạnh ảnh.
+    const anglePrompt =
+      angle === 'front'
+        ? frontIdentityPrompt(brief)
+        : datasheetPrompt(brief, angle, this.deps.settings().agent.datasetPrompts, {
+            styleBoost: opts?.styleBoost,
+          })
     let best: { buffer: Buffer; score: number; seed: number; pass: boolean } | null = null
     let qcErrored = false
     let attempts = 0
@@ -920,22 +940,17 @@ export class PipelineRunner {
       const seed = randomSeed()
       try {
         const { buffer, busySec } = await this.generateImage(cur, {
-          // Chân dung chính diện: prompt do Agent viết (Agent hiểu ngữ cảnh),
-          // kèm hàng rào nhận diện sạch (không mũ/phụ kiện — wardrobe của
-          // kịch bản chỉ mặc ở first frame). Các góc dataset còn lại: mẫu
-          // cố định của app theo loại chủ thể.
-          prompt:
-            angle === 'front'
-              ? frontIdentityPrompt(brief)
-              : datasheetPrompt(brief, angle, this.deps.settings().agent.datasetPrompts, {
-                  styleBoost: opts?.styleBoost,
-                }),
+          // Chân dung chính diện: prompt cuối cùng ở Step 4.1 (đã gồm dòng
+          // khóa nhận diện sạch — wardrobe chỉ mặc ở first frame). Các góc
+          // dataset còn lại: mẫu cố định của app theo loại chủ thể.
+          prompt: anglePrompt,
           aspectRatio: angle === 'full_body' ? cur.params.aspectRatio : '3:4',
           // Datasheet chỉ cần 5MP (Hung chốt 03/12/2026); first frame giữ 16MP vì mặt có thể nhỏ.
           megapixels: 5,
           seed,
           referenceFiles: refs,
           filenamePrefix: `video_factory/${cur.projectId}/datasheet_${angle}`,
+          logTag: angle === 'front' ? 'step4 front' : `step5 ${angle}${opts?.styleBoost ? ' styleBoost' : ''}`,
         })
         cur = { ...cur, gpuBusySecThisSession: cur.gpuBusySecThisSession + busySec }
         const tmpFile = this.dir(cur, 'datasheet', `${angle}_try${attempt}.png`)
@@ -962,6 +977,7 @@ export class PipelineRunner {
       score: best.score,
       attempts,
       seed: best.seed,
+      prompt: anglePrompt,
       qcPass: qcErrored ? undefined : best.pass,
     }
     if (!best.pass && !qcErrored) {
@@ -971,6 +987,19 @@ export class PipelineRunner {
     cur = { ...cur, datasheet }
     this.emit(cur)
     return cur
+  }
+
+  /**
+   * Khóa prompt chân dung về bản cuối cùng sẽ gửi tạo ảnh: brief luôn
+   * mang prompt đã gồm dòng khóa nhận diện sạch đúng một lần, nên ô
+   * sửa ở Step 4.1 hiện nguyên văn prompt gửi đi.
+   */
+  private withFinalFrontPrompt(state: ProjectState): ProjectState {
+    const brief = state.characterBrief
+    if (!brief) return state
+    const final = frontIdentityPrompt(brief)
+    if (final === brief.frontPrompt) return state
+    return { ...state, characterBrief: { ...brief, frontPrompt: final } }
   }
 
   /** Chuẩn bị brief + ảnh tham chiếu người dùng tải lên cho datasheet. */
@@ -983,7 +1012,7 @@ export class PipelineRunner {
         ? findCharacter(cur.characterMatch.characterId)
         : undefined
       if (record?.brief) {
-        cur = { ...cur, characterBrief: record.brief }
+        cur = this.withFinalFrontPrompt({ ...cur, characterBrief: record.brief })
         this.emit(cur)
       } else {
         cur = this.progress(cur, 'Thiết kế nhân vật')
@@ -994,7 +1023,7 @@ export class PipelineRunner {
             }
           : cur.params
         const brief = await this.deps.agent.designCharacter(params, cur.script!)
-        cur = { ...cur, characterBrief: brief }
+        cur = this.withFinalFrontPrompt({ ...cur, characterBrief: brief })
         cur = this.accumulateUsage(cur)
         this.emit(cur)
       }
@@ -1024,6 +1053,12 @@ export class PipelineRunner {
     state = this.beginStep(state, 'step4.1', this.agentToolLabel('step4-design-character'))
     let cur = this.progress({ ...state, stage: 'front' }, 'Step 4.1 · Prompt tạo ảnh nhân vật')
     cur = await this.prepareCharacter(cur)
+    // Brief có sẵn từ state cũ (chạy lại Step 4): khóa lại về bản cuối.
+    const normalized = this.withFinalFrontPrompt(cur)
+    if (normalized !== cur) {
+      cur = normalized
+      this.emit(cur)
+    }
     return cur
   }
 
@@ -1506,44 +1541,83 @@ export class PipelineRunner {
   }
 
   // -------------------------------------------------------------------------
-  // Step 3/6: sinh ảnh first/last frame bằng H3 Image
+  // Step 7: sinh ảnh first/last frame bằng H3 Image
   // -------------------------------------------------------------------------
-  /** Ảnh tham chiếu dataset cho sinh frame: front + full_body nếu có nhân vật, ngược lại ảnh trống giữ conditioning. Shot POV không nạp chân dung nhân vật: máy là mắt nhân vật, nạp chân dung vào chỉ kéo người vào khung. */
-  private async frameReferenceNames(
+  /**
+   * Khe ảnh tham chiếu của một shot, tính thuần từ state (không upload):
+   * thứ tự khe khớp đúng thứ tự frameReferenceNames nạp ảnh lúc sinh —
+   * chân dung chính diện, toàn thân, sản phẩm/bối cảnh tải lên, liên tục.
+   * Shot POV không nạp chân dung: máy là mắt nhân vật.
+   * predictContinuity: ở Step 7.0 first frame shot trước chưa sinh,
+   * nhưng batch Step 7 sinh theo thứ tự nên khe liên tục dự đoán được.
+   */
+  private frameSlotInfo(
     cur: ProjectState,
-    includeCharacter = true,
-    forShot?: Shot
-  ): Promise<{ names: string[]; frontJpegB64: string | null; productSlots: number[]; sceneSlots: number[]; continuitySlot: number | null }> {
-    const front = includeCharacter ? (cur.datasheet ?? []).find((d) => d.angle === 'front') : undefined
-    const fullBody = includeCharacter ? (cur.datasheet ?? []).find((d) => d.angle === 'full_body') : undefined
-    const names: string[] = []
-    for (const rec of [front, fullBody].filter(Boolean) as DatasheetImage[]) {
-      const up = await uploadImage(
-        this.comfyUrl(),
-        `${cur.projectId}_ref_${rec.angle}.png`,
-        fs.readFileSync(this.abs(cur, rec.file))
-      )
-      names.push(up.name)
-    }
-    // Ảnh sản phẩm/bối cảnh người dùng tải lên cũng vào tham chiếu sinh frame.
+    forShot: Shot,
+    predictContinuity: boolean,
+  ): KeyframeSlotInfo {
+    const pov = isPovShotText(`${forShot.promptH3} ${forShot.composition} ${forShot.camera}`)
+    const characterSlots: number[] = []
     const productSlots: number[] = []
     const sceneSlots: number[] = []
+    let count = 0
+    if (!pov) {
+      for (const angle of ['front', 'full_body'] as const) {
+        const rec = (cur.datasheet ?? []).find((d) => d.angle === angle)
+        if (rec && fs.existsSync(this.abs(cur, rec.file))) {
+          count++
+          characterSlots.push(count)
+        }
+      }
+    }
+    for (const ref of (cur.params.referenceImages ?? []).filter((r) => r.role !== 'character')) {
+      if (!fs.existsSync(this.abs(cur, ref.file))) continue
+      count++
+      if (ref.role === 'product') productSlots.push(count)
+      else sceneSlots.push(count)
+    }
+    if (count === 0) count = 1 // ảnh trống giữ conditioning ở khe 1
+    let continuitySlot: number | null = null
+    if (forShot.join === 'CONTINUE') {
+      const order = cur.shots.map((s) => s.id)
+      const prevId = order[order.indexOf(forShot.id) - 1]
+      const prevFirst = prevId ? cur.keyframes?.[prevId]?.first : undefined
+      const prevReady = prevFirst ? fs.existsSync(this.abs(cur, prevFirst)) : false
+      if (prevId && (predictContinuity || prevReady)) continuitySlot = count + 1
+    }
+    return { pov, characterSlots, productSlots, sceneSlots, continuitySlot }
+  }
+
+  /** Nạp ảnh tham chiếu sinh frame lên ComfyUI theo đúng thứ tự khe của frameSlotInfo. */
+  private async frameReferenceNames(
+    cur: ProjectState,
+    forShot: Shot
+  ): Promise<{ names: string[]; slots: KeyframeSlotInfo }> {
+    const slots = this.frameSlotInfo(cur, forShot, false)
+    const names: string[] = []
+    if (!slots.pov) {
+      for (const angle of ['front', 'full_body'] as const) {
+        const rec = (cur.datasheet ?? []).find((d) => d.angle === angle)
+        if (!rec || !fs.existsSync(this.abs(cur, rec.file))) continue
+        const up = await uploadImage(
+          this.comfyUrl(),
+          `${cur.projectId}_ref_${rec.angle}.png`,
+          fs.readFileSync(this.abs(cur, rec.file))
+        )
+        names.push(up.name)
+      }
+    }
     for (const ref of (cur.params.referenceImages ?? []).filter((r) => r.role !== 'character')) {
       const src = this.abs(cur, ref.file)
       if (!fs.existsSync(src)) continue
       const up = await uploadImage(this.comfyUrl(), `${cur.projectId}_ref_${ref.role}_${path.basename(ref.file)}`, fs.readFileSync(src))
       names.push(up.name)
-      if (ref.role === 'product') productSlots.push(names.length)
-      else sceneSlots.push(names.length)
     }
     if (names.length === 0) {
       const blank = await uploadImage(this.comfyUrl(), 'blank-reference.png', makeBlankPng())
       names.push(blank.name)
     }
-    // Liên tục (shot CONTINUE): first frame của shot trước làm tham chiếu
-    // phụ ở Step 7 — giữ bối cảnh/ánh sáng/vị trí, không cắt frame từ take.
-    let continuitySlot: number | null = null
-    if (forShot?.join === 'CONTINUE') {
+    if (slots.continuitySlot) {
       const order = cur.shots.map((s) => s.id)
       const prevId = order[order.indexOf(forShot.id) - 1]
       const prevFirst = prevId ? cur.keyframes?.[prevId]?.first : undefined
@@ -1554,90 +1628,129 @@ export class PipelineRunner {
           fs.readFileSync(this.abs(cur, prevFirst))
         )
         names.push(up.name)
-        continuitySlot = names.length
       }
     }
-    return { names, frontJpegB64: null, productSlots, sceneSlots, continuitySlot }
+    return { names, slots }
   }
 
-  /**
-   * Shot nào cần first/last frame sinh ở Step 7: FL2VA_LOCK cần cả hai;
-   * CONTINUE không cần (khung nối cắt từ take trước trong Step 8); mọi
-   * shot còn lại (mở đầu, NEW_ANGLE, shot thường) cần first frame ngay
-   * ở Step 7 — không để Step 8 phải sinh ảnh giữa chừng.
-   */
+  /** Shot nào cần first/last frame sinh ở Step 7: mọi shot có first frame, FL2VA_LOCK thêm last frame. */
   private keyframeKindsForShot(shot: Shot): ('first' | 'last')[] {
     return keyframeKindsForShot(shot)
   }
 
-  /** Sinh một ảnh first/last frame cho shot bằng H3 Image (dùng ở Step 3 và Step 6 cảnh mới). */
-  /** 7.0: ghép prompt first/last frame cho mọi shot, trả về cột phải để sửa trước khi sinh ảnh. */
-  private async stageKeyframePrompts(state: ProjectState): Promise<ProjectState> {
-    state = this.beginStep(state, 'step7.0', this.agentToolLabel('step7-keyframe-prompts'))
-    let cur: ProjectState = { ...state, stage: 'keyframes' }
-    cur = this.progress(cur, 'Step 7.0 · Prompt first frame')
-    for (const shot of cur.shots) {
-      const kinds = this.keyframeKindsForShot(shot)
-      for (const kind of kinds) {
-        const existing = cur.keyframes?.[shot.id]?.[kind === 'first' ? 'firstPrompt' : 'lastPrompt']
-        if (existing) continue
-        const { framePrompt } = await this.buildKeyframePrompt(cur, shot, kind)
-        const keyframes = { ...(cur.keyframes ?? {}) }
-        keyframes[shot.id] = { ...keyframes[shot.id], [kind === 'first' ? 'firstPrompt' : 'lastPrompt']: framePrompt }
-        cur = { ...cur, keyframes }
-        this.emit(cur)
-      }
+  /** Phần nội dung prompt dự phòng khi Agent không viết được: suy khung từ hành động + hướng quay của shot (first = trạng thái bắt đầu, last = trạng thái cuối hành động). */
+  private deterministicKeyframeBase(shot: Shot, kind: 'first' | 'last'): string {
+    const sentence = (t?: string) => {
+      const v = (t ?? '').trim()
+      return v ? (v.endsWith('.') ? v : `${v}.`) : ''
     }
-    cur = this.accumulateUsage(cur)
-    return cur
+    const action = (shot.action ?? '').trim()
+    const moment = action
+      ? kind === 'first'
+        ? `Opening moment of the action: ${action}`
+        : `End state of the action: ${action}`
+      : ''
+    return [sentence(moment), sentence(shot.camera), sentence(shot.lens), sentence(shot.lighting), sentence(shot.composition)]
+      .filter(Boolean)
+      .join(' ')
   }
 
-  private async buildKeyframePrompt(
+  /**
+   * Ghép prompt cuối cùng gửi tạo ảnh: phần nội dung (Agent viết thẳng
+   * tiếng Anh ở Step 7.0, hoặc bản dự phòng suy từ hành động) + câu vận
+   * hành của app (gọi khe nhân vật/POV/sản phẩm/bối cảnh/liên tục, đuôi
+   * chất lượng). Không dịch lại bằng Agent — dịch là đốt token lần hai.
+   * Prompt trả về là nguyên văn lưu ở keyframes và gửi ComfyUI.
+   */
+  private async composeKeyframePrompt(
     cur: ProjectState,
     shot: Shot,
     kind: 'first' | 'last',
-  ): Promise<{ framePrompt: string; refNames: string[] }> {
+    baseText: string,
+    slots: KeyframeSlotInfo,
+  ): Promise<string> {
     const brief = cur.needsCharacter?.value ? (cur.characterBrief ?? null) : null
-    // Prompt first/last frame ghép từ mô tả shot của Agent ở Step 3 + thông
-    // số quay của shot + câu gọi khe tham chiếu (nhân vật/sản phẩm/POV).
-    // Không gọi Agent thêm: mô tả shot đã là nội dung Agent viết.
-    const povShot = isPovShotText(`${shot.promptH3} ${shot.firstFrame} ${shot.composition} ${shot.camera}`)
-    const { names: refNames, frontJpegB64, productSlots, sceneSlots, continuitySlot } = await this.frameReferenceNames(cur, !povShot, shot)
-    const frameDesc = ((kind === 'first' ? shot.firstFrame : shot.lastFrame || shot.firstFrame) ?? '').trim()
-    // Prompt khung hình Agent viết ở Step 3 (convertScript) làm nền; app chỉ
-    // kèm câu khe tham chiếu/POV/sản phẩm — phần vận hành của app.
-    const agentFramePrompt = (kind === 'first' ? shot.firstFramePrompt : shot.lastFramePrompt)?.trim()
     const parts: string[] = []
-    if (brief && !povShot) parts.push('Photograph featuring the character from Picture 1, clearly visible in the scene.')
-    if (povShot) parts.push("First-person POV photograph: the camera is the character's own eyes, only hands may enter the frame, no face or full person visible.")
-    if (agentFramePrompt) {
-      parts.push(agentFramePrompt.endsWith('.') ? agentFramePrompt : `${agentFramePrompt}.`)
-    } else {
-      parts.push(frameDesc.endsWith('.') ? frameDesc : `${frameDesc}.`)
-      if (shot.camera) parts.push(shot.camera.endsWith('.') ? shot.camera : `${shot.camera}.`)
-      if (shot.lens) parts.push(shot.lens.endsWith('.') ? shot.lens : `${shot.lens}.`)
-      if (shot.lighting) parts.push(shot.lighting.endsWith('.') ? shot.lighting : `${shot.lighting}.`)
-      if (shot.composition) parts.push(shot.composition.endsWith('.') ? shot.composition : `${shot.composition}.`)
+    if (brief && !slots.pov && slots.characterSlots.length > 0) {
+      parts.push('Photograph featuring the character from Picture 1, clearly visible in the scene.')
     }
-    for (const slot of productSlots) {
+    if (slots.pov) {
+      parts.push("First-person POV photograph: the camera is the character's own eyes, only hands may enter the frame, no face or full person visible.")
+    }
+    const base = baseText.trim()
+    parts.push(base.endsWith('.') ? base : `${base}.`)
+    for (const slot of slots.productSlots) {
       parts.push(
         `The product is the product from Picture ${slot}, identical shape and label, label text unchanged, standing naturally in the scene at correct scale and perspective, lit by the same light with matching shadows and reflections, fully integrated into the photograph, never pasted or floating.`,
       )
     }
-    for (const slot of sceneSlots) {
+    for (const slot of slots.sceneSlots) {
       parts.push(`Setting reference from Picture ${slot}.`)
     }
-    if (continuitySlot) {
+    if (slots.continuitySlot) {
       parts.push(
-        `Continuity reference from Picture ${continuitySlot}: the previous shot's opening frame. Keep the same setting, lighting and character placement continuity; the pose and action are the new moment described above, not a copy of Picture ${continuitySlot}.`
+        `Continuity reference from Picture ${slots.continuitySlot}: the previous shot's opening frame. Keep the same setting, lighting and character placement continuity; the pose and action are the new moment described above, not a copy of Picture ${slots.continuitySlot}.`
       )
     }
     parts.push('Photorealistic, hyper-realistic, 8k resolution.')
     parts.push('Clean photograph with no text, no captions, no overlay lettering anywhere in the image.')
-    // Prompt ảnh phải là tiếng Anh: chữ tiếng Việt + nhãn mục khiến H3 vẽ
-    // chữ rác lên ảnh. Dịch qua Agent, lỗi thì giữ nguyên văn.
-    const framePrompt = await translateToEn(parts.join(' '), (t) => this.deps.agent.translatePrompt(t))
-    return { framePrompt, refNames }
+    return parts.join(' ')
+  }
+
+  /**
+   * 7.0: Agent viết prompt tạo ảnh first/last frame cho MỌI shot trong
+   * một lượt gọi batch (kèm khe tham chiếu từng shot; khung suy từ hành
+   * động + hướng quay của shot, viết thẳng tiếng Anh); app gắn câu vận
+   * hành, lưu nguyên văn prompt cuối vào keyframes để người dùng sửa
+   * trước khi sinh ảnh. Agent lỗi/thiếu shot nào thì shot đó dùng bản
+   * dự phòng suy từ hành động, ghi nhật ký, không chặn.
+   */
+  private async stageKeyframePrompts(state: ProjectState): Promise<ProjectState> {
+    state = this.beginStep(state, 'step7.0', this.agentToolLabel('step7-keyframe-prompts'))
+    let cur: ProjectState = { ...state, stage: 'keyframes' }
+    cur = this.progress(cur, 'Step 7.0 · Prompt first frame')
+    const needs: { shot: Shot; kind: 'first' | 'last' }[] = []
+    for (const shot of cur.shots) {
+      for (const kind of this.keyframeKindsForShot(shot)) {
+        const kf = cur.keyframes?.[shot.id]
+        const frameFile = kf?.[kind]
+        const frameExists = !!frameFile && fs.existsSync(this.abs(cur, frameFile))
+        const stored = kf?.[kind === 'first' ? 'firstPrompt' : 'lastPrompt']
+        if (!frameExists && !stored) needs.push({ shot, kind })
+      }
+    }
+    if (needs.length === 0) {
+      cur = this.accumulateUsage(cur)
+      return cur
+    }
+    const neededShots = [...new Map(needs.map((n) => [n.shot.id, n.shot])).values()]
+    const slotsByShot: Record<string, KeyframeSlotInfo> = {}
+    for (const shot of neededShots) slotsByShot[shot.id] = this.frameSlotInfo(cur, shot, true)
+    const brief = cur.needsCharacter?.value ? (cur.characterBrief ?? null) : null
+    let agentOut: Record<string, { first: string; last?: string }> | null = null
+    if (cur.script) {
+      try {
+        agentOut = await this.deps.agent.writeKeyframePrompts(neededShots, cur.script, cur.params, brief, slotsByShot)
+      } catch (e) {
+        log('warn', `[keyframe-prompt-fallback] Agent viết prompt Step 7.0 lỗi (${e instanceof Error ? e.message : String(e)}) — dùng bản dự phòng ghép từ hướng quay cho mọi shot`)
+      }
+    }
+    for (const { shot, kind } of needs) {
+      let base = agentOut?.[shot.id]?.[kind]?.trim()
+      if (!base) {
+        if (agentOut) {
+          log('warn', `[keyframe-prompt-fallback] Agent thiếu prompt ${kind} frame cho shot ${shot.id} — dùng bản dự phòng ghép từ hướng quay`)
+        }
+        base = this.deterministicKeyframeBase(shot, kind)
+      }
+      const framePrompt = await this.composeKeyframePrompt(cur, shot, kind, base, slotsByShot[shot.id])
+      const keyframes = { ...(cur.keyframes ?? {}) }
+      keyframes[shot.id] = { ...keyframes[shot.id], [kind === 'first' ? 'firstPrompt' : 'lastPrompt']: framePrompt }
+      cur = { ...cur, keyframes }
+      this.emit(cur)
+    }
+    cur = this.accumulateUsage(cur)
+    return cur
   }
 
   private async generateKeyframe(
@@ -1647,10 +1760,15 @@ export class PipelineRunner {
   ): Promise<ProjectState> {
     let cur = state
     if (cur.keyframes?.[shot.id]?.[kind] && fs.existsSync(this.abs(cur, cur.keyframes[shot.id][kind]!))) return cur
+    // Prompt đã lưu ở Step 7.0 là nguyên văn gửi đi. Thiếu prompt (frame
+    // bị xóa tay) thì ghép bản dự phòng từ hướng quay và ghi nhật ký.
     const stored = cur.keyframes?.[shot.id]?.[kind === 'first' ? 'firstPrompt' : 'lastPrompt']
-    const built = stored ? null : await this.buildKeyframePrompt(cur, shot, kind)
-    const framePrompt = stored ?? built!.framePrompt
-    const refNames = built ? built.refNames : (await this.frameReferenceNames(cur, !isPovShotText(`${shot.promptH3} ${shot.firstFrame} ${shot.composition} ${shot.camera}`), shot)).names
+    const { names: refNames, slots } = await this.frameReferenceNames(cur, shot)
+    let framePrompt = stored
+    if (!framePrompt) {
+      log('warn', `[keyframe-prompt-fallback] Shot ${shot.id} ${kind} frame chưa có prompt Step 7.0 — ghép bản dự phòng từ hướng quay`)
+      framePrompt = await this.composeKeyframePrompt(cur, shot, kind, this.deterministicKeyframeBase(shot, kind), slots)
+    }
     {
       const keyframes = { ...(cur.keyframes ?? {}) }
       keyframes[shot.id] = {
@@ -1672,6 +1790,7 @@ export class PipelineRunner {
           seed: randomSeed(),
           referenceFiles: refNames,
           filenamePrefix: `video_factory/${cur.projectId}/kf_${shot.id}_${kind}`,
+          logTag: `step7 ${shot.id} ${kind}`,
         })
         cur = { ...cur, gpuBusySecThisSession: cur.gpuBusySecThisSession + busySec }
         best = { buffer, score: 0, pass: true }
@@ -1820,7 +1939,7 @@ export class PipelineRunner {
         lastFrameName: lastUpName,
         // Shot POV không áp RefMod: identity tokens chỉ kéo mặt/người vào
         // khung tay-không; workflow tự gỡ Loader + Apply khi không có file.
-        refmodFile: !isPovShotText(`${workingShot.promptH3} ${workingShot.firstFrame} ${workingShot.composition} ${workingShot.camera}`) && cur.refmodStep?.mode === 'created' ? cur.refmod?.file : undefined,
+        refmodFile: !isPovShotText(`${workingShot.promptH3} ${workingShot.composition} ${workingShot.camera}`) && cur.refmodStep?.mode === 'created' ? cur.refmod?.file : undefined,
         framesUsed: shot.framesUsed,
         seed,
         aspectRatio: cur.params.aspectRatio,
@@ -2230,31 +2349,50 @@ export class PipelineRunner {
     return true
   }
 
-  /** Người dùng sửa prompt shot ở Step 3: lưu vào state, xóa keyframe/take của shot đó. */
-  updateShot(state: ProjectState, shotId: string, patch: { promptH3?: string; firstFrame?: string; lastFrame?: string }): ProjectState {
-    const shots = state.shots.map((sh) => (sh.id === shotId ? { ...sh, ...patch } : sh))
-    const keyframes = { ...(state.keyframes ?? {}) }
+  /** State hiện hành của runner cho project này (tránh ghi đè bằng bản đĩa cũ). */
+  private currentOf(state: ProjectState): ProjectState {
+    return this.current?.projectId === state.projectId ? this.current : state
+  }
+
+  /** Người dùng sửa shot ở Step 3: lưu vào state, xóa keyframe/take của shot đó (Step 7.0 viết lại prompt). */
+  updateShot(state: ProjectState, shotId: string, patch: { promptH3?: string }): ProjectState {
+    const cur = this.currentOf(state)
+    const shots = cur.shots.map((sh) => (sh.id === shotId ? { ...sh, ...patch } : sh))
+    const keyframes = { ...(cur.keyframes ?? {}) }
     delete keyframes[shotId]
-    const shotStates = { ...state.shotStates }
+    const shotStates = { ...cur.shotStates }
     if (shotStates[shotId]) shotStates[shotId] = { ...shotStates[shotId], status: 'pending', takes: [], selectedTakeId: undefined }
-    const next: ProjectState = { ...state, shots, keyframes, shotStates }
+    const next: ProjectState = { ...cur, shots, keyframes, shotStates }
     this.emit(next)
     return next
   }
 
-  /** Người dùng sửa prompt tạo ảnh nhân vật ở Step 4.1. */
+  /**
+   * Người dùng sửa prompt tạo ảnh nhân vật ở Step 4.1/4: lưu bản cuối
+   * cùng sẽ gửi — dòng khóa nhận diện sạch được giữ đúng một lần và
+   * hiện ngay trong ô sửa sau khi lưu, không mất ngầm, không nhân đôi.
+   * Xóa trắng ô sửa thì quay về prompt mặc định theo brief.
+   */
   updateFrontPrompt(state: ProjectState, text: string): ProjectState {
-    if (!state.characterBrief) return state
-    const next: ProjectState = { ...state, characterBrief: { ...state.characterBrief, frontPrompt: text } }
+    const cur = this.currentOf(state)
+    if (!cur.characterBrief) return cur
+    const base = text.trim()
+      ? text
+      : frontIdentityPrompt({ ...cur.characterBrief, frontPrompt: undefined })
+    const next: ProjectState = {
+      ...cur,
+      characterBrief: { ...cur.characterBrief, frontPrompt: ensureCleanIdentityGuard(base) },
+    }
     this.emit(next)
     return next
   }
 
-  /** Người dùng sửa prompt first/last frame ở Step 7.0. */
+  /** Người dùng sửa prompt first/last frame ở Step 7.0: prompt đã lưu là nguyên văn sẽ gửi; xóa frame của đúng shot đó. */
   updateKeyframePrompt(state: ProjectState, shotId: string, kind: 'first' | 'last', text: string): ProjectState {
-    const keyframes = { ...(state.keyframes ?? {}) }
+    const cur = this.currentOf(state)
+    const keyframes = { ...(cur.keyframes ?? {}) }
     keyframes[shotId] = { ...keyframes[shotId], [kind === 'first' ? 'firstPrompt' : 'lastPrompt']: text, [kind]: undefined }
-    const next: ProjectState = { ...state, keyframes }
+    const next: ProjectState = { ...cur, keyframes }
     this.emit(next)
     return next
   }

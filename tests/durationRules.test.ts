@@ -11,7 +11,7 @@ const params = { durationSec: 16, audioMode: 'cam' } as ProjectParams
 const script = {} as ScriptDoc
 
 function shot(id: string, framesUsed: number): Shot {
-  return { id, framesUsed, promptH3: 'prompt', join: 'NEW_ANGLE' } as Shot
+  return { id, framesUsed, promptH3: 'prompt', join: 'NEW_ANGLE', action: 'Nhân vật đứng yên nhìn máy rồi bắt đầu bước.' } as Shot
 }
 
 test('duration: nhiều shot cộng lại trong 2 giây thì đạt', () => {

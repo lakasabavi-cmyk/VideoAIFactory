@@ -54,7 +54,7 @@ export interface VideoApi {
   pickModelFile(kind: 'refmod' | 'lora'): Promise<{ fileName: string; fullPath: string } | null>
   pickDatasheetFolder(): Promise<{ folder: string; files: string[] } | null>
   setCharacter(projectId: string, characterId: string | null): Promise<ProjectState | null>
-  updateShot(projectId: string, shotId: string, patch: { promptH3?: string; firstFrame?: string; lastFrame?: string }): Promise<ProjectState | null>
+  updateShot(projectId: string, shotId: string, patch: { promptH3?: string }): Promise<ProjectState | null>
   updateFrontPrompt(projectId: string, text: string): Promise<ProjectState | null>
   updateKeyframePrompt(projectId: string, shotId: string, kind: 'first' | 'last', text: string): Promise<ProjectState | null>
   setMode(projectId: string, mode: 'manual' | 'auto'): Promise<ProjectState | null>

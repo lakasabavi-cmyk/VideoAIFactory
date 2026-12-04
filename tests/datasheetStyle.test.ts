@@ -17,6 +17,8 @@ import {
   keyframePrompt,
   refmodEligibleAngles,
 } from '../electron/main/workflows'
+import { CLEAN_IDENTITY_GUARD, ensureCleanIdentityGuard } from '../src/lib/pipeline/frontPrompt'
+import { gateTaskId, shouldShowFrontPromptEditor, stepTaskStatus } from '../src/lib/pipeline/state'
 import { hardFilterCharacters, type CharacterRecord } from '../src/lib/pipeline/characters'
 import type { CharacterBrief, ProjectParams, ProjectState } from '../src/lib/pipeline/types'
 import { DEFAULT_HEALTH_RULES } from '../src/lib/pipeline/types'
@@ -79,6 +81,47 @@ test('Step 4: prompt nhận diện loại trừ wardrobe, wardrobe bắt riêng'
   assert.match(identity, /no hats, no props, no accessories/)
   assert.doesNotMatch(identity, /wears\/carries/)
   assert.doesNotMatch(identity, /Wardrobe for this shot/)
+})
+
+test('prompt chính diện hiển thị = prompt gửi: dòng khóa gắn đúng một lần, sửa không nhân đôi', () => {
+  const base = 'Editorial portrait of a young woman, soft window light.'
+  const once = ensureCleanIdentityGuard(base)
+  assert.ok(once.endsWith(CLEAN_IDENTITY_GUARD))
+  // Lưu lại bản đã hiển thị (đã có dòng khóa) không nhân đôi dòng khóa.
+  assert.equal(ensureCleanIdentityGuard(once), once)
+  assert.equal(once.split(CLEAN_IDENTITY_GUARD).length - 1, 1)
+  // Brief đã chuẩn hóa: frontIdentityPrompt trả đúng nguyên văn đã lưu.
+  const brief: CharacterBrief = { ...cartoonCat, frontPrompt: once }
+  assert.equal(frontIdentityPrompt(brief), once)
+  // Prompt mặc định theo brief cũng chỉ có một dòng khóa.
+  const fallback = frontIdentityPrompt({ ...cartoonCat, frontPrompt: undefined })
+  assert.equal(fallback.split(CLEAN_IDENTITY_GUARD).length - 1, 1)
+})
+
+test('cổng con 4.1/7.0 thuộc task cha: cột task và ô sửa 4.1 hiện đúng lúc', () => {
+  assert.equal(gateTaskId('step4.1'), 'step4')
+  assert.equal(gateTaskId('step7.0'), 'step7')
+  assert.equal(gateTaskId('step3'), 'step3')
+  assert.equal(gateTaskId(undefined), null)
+  const waiting41 = {
+    runStatus: 'waiting', gateStep: 'step4.1', stage: 'front',
+    characterBrief: cartoonCat, datasheet: [],
+  } as unknown as ProjectState
+  assert.equal(stepTaskStatus(waiting41, 'step4'), 'current')
+  assert.equal(stepTaskStatus(waiting41, 'step3'), 'done')
+  assert.equal(stepTaskStatus(waiting41, 'step5'), 'pending')
+  assert.equal(shouldShowFrontPromptEditor(waiting41), true)
+  // Đang chạy (chưa tới cổng) mà đã có brief: ô sửa vẫn hiện.
+  const running = { ...waiting41, runStatus: 'running', gateStep: undefined } as unknown as ProjectState
+  assert.equal(shouldShowFrontPromptEditor(running), true)
+  // Chân dung đã sinh: mục Step 4 lo phần sửa + tạo lại.
+  const hasFront = {
+    ...waiting41,
+    datasheet: [{ angle: 'front', file: 'datasheet/front.png', score: 9, attempts: 1, seed: 1 }],
+  } as unknown as ProjectState
+  assert.equal(shouldShowFrontPromptEditor(hasFront), false)
+  // Chưa có brief: không hiện.
+  assert.equal(shouldShowFrontPromptEditor({ ...waiting41, characterBrief: undefined } as unknown as ProjectState), false)
 })
 
 test('datasheetPrompt: nhân vật trần vẫn có câu cấm phụ kiện', () => {
@@ -172,13 +215,25 @@ test('prompt nhận diện không chứa wardrobe; first frame mặc wardrobe th
   const firstFrame = keyframePrompt(
     {
       id: 'S1', framesUsed: 96, durationSec: 4, join: 'CONTINUE',
-      firstFrame: 'cat in a garden waving', camera: 'medium shot',
+      action: 'cat in a garden waving its paw', camera: 'medium shot',
     },
     { setting: 'a sunny garden' } as never,
     cartoonCat,
     'first',
   )
+  // Khung suy từ hành động của shot (Step 3 không mô tả khung riêng).
+  assert.match(firstFrame, /Opening moment of the action: cat in a garden waving its paw/)
   assert.match(firstFrame, /Wardrobe for this shot: the character wears\/carries red mushroom hat\./)
+  const lastFrame = keyframePrompt(
+    {
+      id: 'S1', framesUsed: 96, durationSec: 4, join: 'FL2VA_LOCK',
+      action: 'cat in a garden waving its paw', camera: 'medium shot',
+    },
+    { setting: 'a sunny garden' } as never,
+    cartoonCat,
+    'last',
+  )
+  assert.match(lastFrame, /End state of the action: cat in a garden waving its paw/)
 })
 
 class FlakyStyleAgent extends StubAgent {

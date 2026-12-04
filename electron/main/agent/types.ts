@@ -2,6 +2,7 @@ import type { VisionScore } from '../../../src/lib/pipeline/qc'
 import type {
   CharacterBrief,
   IdeaSuggestion,
+  KeyframeSlotInfo,
   ProjectParams,
   ScriptDoc,
   Shot,
@@ -26,8 +27,10 @@ export interface AgentProvider {
   analyzeIdea(ideaText: string, params: ProjectParams): Promise<{ analysis: string; risks: string[] }>
   writeScript(ideaText: string, analysis: string, params: ProjectParams): Promise<ScriptDoc>
   /**
-   * Step chuyển thể (một lượt gọi): kịch bản → shot kèm prompt H3, prompt
-   * first/last frame và ràng buộc phủ định, theo MODEL_PROFILE cố định.
+   * Step chuyển thể (một lượt gọi): kịch bản → shot kèm hướng quay, mô
+   * tả khung mở đầu dạng chỉ đạo, prompt H3 và ràng buộc phủ định,
+   * theo MODEL_PROFILE cố định. KHÔNG viết prompt tạo ảnh first frame
+   * ở bước này — việc đó thuộc Step 7.0.
    */
   convertScript(script: ScriptDoc, params: ProjectParams): Promise<Shot[]>
   /**
@@ -75,15 +78,19 @@ export interface AgentProvider {
     styleDescriptor: string,
   ): Promise<{ match: boolean; reason: string; accessories: string[] }>
   /**
-   * Agent viết prompt tạo ảnh first/last frame cho các shot (Agent hiểu ngữ cảnh
-   * kịch bản). Trả về map shotId -> {first, last?}. Prompt dataset KHÔNG qua đây:
-   * dataset dùng mẫu cố định của app (người/sinh vật riêng).
+   * Step 7.0: Agent viết phần nội dung prompt tạo ảnh first/last frame
+   * cho MỌI shot trong một lượt gọi batch. Trả map shotId -> {first,
+   * last?}. App gắn thêm câu gọi khe tham chiếu (Picture/sản phẩm/liên
+   * tục) và dịch — Agent không tự viết số khe. slotsByShot cho Agent
+   * biết khe nào là nhân vật/sản phẩm/bối cảnh/liên tục của từng shot.
+   * Prompt dataset KHÔNG qua đây: dataset dùng mẫu cố định của app.
    */
   writeKeyframePrompts(
     shots: Shot[],
     script: ScriptDoc,
     params: ProjectParams,
     brief: CharacterBrief | null,
+    slotsByShot?: Record<string, KeyframeSlotInfo>,
   ): Promise<Record<string, { first: string; last?: string }>>
   /** Dịch một prompt tiếng Việt sang tiếng Anh giàu chi tiết vật lý cho H3. */
   translatePrompt(text: string): Promise<string>
