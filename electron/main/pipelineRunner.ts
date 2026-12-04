@@ -20,7 +20,15 @@ import {
   stopNow,
 } from '../../src/lib/pipeline/state'
 import { validateShotPlan } from '../../src/lib/pipeline/validate'
+import {
+  characterHasAnyAssets,
+  characterHasFullAssets,
+  hardFilterCharacters,
+  type CharacterRecord,
+} from '../../src/lib/pipeline/characters'
+import { buildScriptSummary } from '../../src/lib/pipeline/scriptSlice'
 import type {
+  AgentUsageTotals,
   CharacterBrief,
   DatasheetImage,
   ProjectState,
@@ -29,6 +37,15 @@ import type {
   TakeRecord,
 } from '../../src/lib/pipeline/types'
 import type { AgentProvider } from './agent/types'
+import type { AgentUsageTracker } from './agentUsage'
+import {
+  findCharacter,
+  loadRegistry,
+  newCharacterId,
+  noteCharacterUsed,
+  registerCharacterAssets,
+  upsertCharacter,
+} from './characterStore'
 import {
   collectOutputFiles,
   downloadFile,
@@ -89,6 +106,8 @@ export interface RunnerDeps {
   pollMs?: number
   promptPollMs?: number
   sleep?: (ms: number) => Promise<void>
+  /** Đo token Agent: runner rút số liệu vào state sau mỗi stage gọi Agent. */
+  usage?: AgentUsageTracker
 }
 
 class HaltError extends Error {
@@ -337,6 +356,32 @@ export class PipelineRunner {
     return next
   }
 
+  /** Cộng token Agent vừa dùng vào state (nhật ký đã ghi từng lượt gọi). */
+  private accumulateUsage(state: ProjectState): ProjectState {
+    if (!this.deps.usage) return state
+    const drained = this.deps.usage.drain()
+    if (drained.length === 0) return state
+    const totals: AgentUsageTotals = state.agentUsage ?? {
+      calls: 0,
+      cacheHits: 0,
+      promptTokens: 0,
+      outputTokens: 0,
+      thoughtsTokens: 0,
+      cachedTokens: 0,
+    }
+    for (const u of drained) {
+      totals.calls += 1
+      if (u.cacheHit) totals.cacheHits += 1
+      totals.promptTokens += u.promptTokens
+      totals.outputTokens += u.outputTokens
+      totals.thoughtsTokens += u.thoughtsTokens
+      totals.cachedTokens += u.cachedTokens
+    }
+    const next = { ...state, agentUsage: totals }
+    this.emit(next)
+    return next
+  }
+
   // -------------------------------------------------------------------------
   // Giai đoạn 1: kịch bản -> shot plan -> prompt -> batch
   // -------------------------------------------------------------------------
@@ -372,6 +417,10 @@ export class PipelineRunner {
       })),
     }
     cur = this.progress({ ...cur, script, stage: 'shots' }, 'Step 2 xong · chờ duyệt kịch bản')
+    // Tóm tắt ≤200 token sinh một lần: các step sau dùng bản rút gọn này
+    // thay vì gửi lại toàn văn kịch bản.
+    cur = { ...cur, scriptSummary: buildScriptSummary(script) }
+    cur = this.accumulateUsage(cur)
     this.emit(cur)
     return cur
   }
@@ -396,9 +445,11 @@ export class PipelineRunner {
             : s.dialogue,
       }))
     const buildShots = async (): Promise<Shot[]> => {
-      let list = normalizeShots(await this.deps.agent.breakdownShots(script, cur.params))
+      // Một lượt gọi chuyển thể duy nhất (MODEL_PROFILE + lát cắt kịch bản):
+      // ra shot kèm prompt H3, prompt khung hình và ràng buộc phủ định.
+      let list = normalizeShots(await this.deps.agent.convertScript(script, cur.params))
       list = fixTotalFrames(list, Math.round(cur.params.durationSec * 24))
-      return this.deps.agent.writePrompts(list, script, cur.params)
+      return list.map((s) => ({ ...s, durationSec: Math.round((s.framesUsed / 24) * 100) / 100 }))
     }
     let shots = await buildShots()
     let issues = validateShotPlan(shots, script, cur.params)
@@ -488,6 +539,281 @@ export class PipelineRunner {
       }
       this.emit(cur)
     }
+    // Khớp nhân vật trong kho registry: chỉ khi video cần nhân vật nhất quán
+    // và người dùng không tự cấp RefMod/ảnh nhân vật.
+    if (cur.needsCharacter?.value) {
+      cur = await this.matchCharacter(cur)
+    }
+    cur = this.accumulateUsage(cur)
+    this.emit(cur)
+    return cur
+  }
+
+  // -------------------------------------------------------------------------
+  // Kho nhân vật (registry): khớp trước, chỉ tạo mới khi chưa có char phù hợp
+  // -------------------------------------------------------------------------
+
+  /**
+   * Trích yêu cầu nhân vật từ kịch bản, lọc cứng giới tính + lứa tuổi trong
+   * kho, Agent xếp hạng phong thái. Lỗi khớp không chặn dây chuyền — lùi về
+   * đường tạo nhân vật mới như cũ.
+   */
+  private async matchCharacter(state: ProjectState): Promise<ProjectState> {
+    let cur = state
+    if (cur.characterMatch) return cur
+    if (cur.params.existingRefmod) return cur
+    if ((cur.params.referenceImages ?? []).some((r) => r.role === 'character')) return cur
+    if (!cur.script) return cur
+    try {
+      const requirement = await this.deps.agent.characterRequirement(cur.script, cur.params)
+      if (!requirement) return cur
+      const registry = loadRegistry()
+      const candidates = hardFilterCharacters(registry, requirement)
+      const candidateInfo = candidates.map((c) => ({
+        id: c.id,
+        name: c.name,
+        hasFullAssets: characterHasFullAssets(c),
+        hasAnyAssets: characterHasAnyAssets(c),
+      }))
+      if (candidates.length === 0) {
+        cur = {
+          ...cur,
+          characterMatch: {
+            requirement,
+            reason:
+              'Kho nhân vật chưa có char cùng giới tính và lứa tuổi — sẽ tạo nhân vật mới ở Step 4–6 và đăng ký vào kho.',
+            candidates: [],
+          },
+        }
+      } else {
+        const ranked = await this.deps.agent.rankCharacters(requirement, candidates, cur.params)
+        const picked = candidates.find((c) => c.id === ranked.characterId) ?? candidates[0]
+        cur = {
+          ...cur,
+          characterMatch: {
+            requirement,
+            characterId: picked.id,
+            characterName: picked.name,
+            reason: ranked.reason,
+            candidates: candidateInfo,
+          },
+        }
+        log('info', `Khớp nhân vật kho: ${picked.name} (${picked.id}) — ${ranked.reason}`)
+      }
+      this.emit(cur)
+      return cur
+    } catch (e) {
+      log('warn', `Khớp nhân vật kho lỗi, lùi về tạo nhân vật mới: ${String(e).slice(0, 200)}`)
+      return cur
+    }
+  }
+
+  /**
+   * Nạp tài sản của nhân vật đã khớp vào project: chép datasheet có sẵn,
+   * gắn RefMod có sẵn. Đủ 7 ảnh + RefMod → đánh dấu Step 4–6 xong, bỏ qua
+   * tạo mới. Có một phần → phần thiếu vẫn chạy Step 4–6 như thường.
+   */
+  private async applyCharacterMatch(state: ProjectState): Promise<ProjectState> {
+    let cur = state
+    const match = cur.characterMatch
+    if (!match?.characterId) return cur
+    const record = findCharacter(match.characterId)
+    if (!record) {
+      cur = {
+        ...cur,
+        warnings: [...cur.warnings, `Nhân vật kho ${match.characterId} không còn trong kho — tạo nhân vật mới.`],
+        characterMatch: { ...match, characterId: undefined, characterName: undefined },
+      }
+      this.emit(cur)
+      return cur
+    }
+    if (match.assetsApplied) return cur
+    // Brief: ưu tiên brief đã lưu trong kho; chưa có thì Step 4.1 sẽ thiết kế
+    // theo đúng nhân vật này (prepareCharacter dùng gợi ý từ kho).
+    if (record.brief && !cur.characterBrief) {
+      cur = { ...cur, characterBrief: record.brief }
+    }
+    if (match.forceRecreate) {
+      // Người dùng chạy lại Step 4–6: tạo lại tài sản, không nạp từ kho.
+      cur = this.progress(cur, `Tạo lại tài sản cho nhân vật ${record.name}`)
+      this.emit(cur)
+      return cur
+    }
+    // Chép datasheet có sẵn (thứ tự mảng = thứ tự góc DATASHEET_ANGLES).
+    const datasheet: DatasheetImage[] = [...(cur.datasheet ?? [])]
+    let copied = 0
+    for (const [i, angle] of DATASHEET_ANGLES.entries()) {
+      const src = record.datasheet[i]
+      if (!src || !fs.existsSync(src)) continue
+      if (datasheet.some((d) => d.angle === angle && fs.existsSync(this.abs(cur, d.file)))) continue
+      const file = this.dir(cur, 'datasheet', `${angle}.png`)
+      fs.copyFileSync(src, file)
+      datasheet.push({ angle, file: this.rel(cur, file), score: 10, attempts: 0, seed: 0 })
+      copied++
+    }
+    const hasAllAngles = DATASHEET_ANGLES.every((angle) =>
+      datasheet.some((d) => d.angle === angle && fs.existsSync(this.abs(cur, d.file))),
+    )
+    let refmodApplied = false
+    if (record.refmod) {
+      cur = { ...cur, refmod: { file: record.refmod } }
+      refmodApplied = true
+    }
+    const assetsApplied: 'full' | 'partial' | undefined =
+      hasAllAngles && refmodApplied ? 'full' : copied > 0 || refmodApplied ? 'partial' : undefined
+    cur = {
+      ...cur,
+      datasheet,
+      characterMatch: { ...match, assetsApplied },
+    }
+    if (assetsApplied === 'full') {
+      // Đủ tài sản: Step 4–6 coi như xong, không chạy GPU tạo lại.
+      for (const step of ['step4.1', 'step4', 'step5', 'step6'] as const) {
+        cur = this.beginStep(cur, step, 'Kho nhân vật')
+        cur = this.endStep(cur, step)
+      }
+      cur = {
+        ...cur,
+        refmodStep: { mode: 'created', message: `Dùng datasheet + LoRA có sẵn của nhân vật ${record.name}` },
+      }
+      cur = this.progress(cur, `Nhân vật ${record.name} có sẵn trong kho — bỏ qua Step 4–6`)
+      if (!cur.characterMatch?.usageCounted) {
+        noteCharacterUsed(record.id)
+        cur = { ...cur, characterMatch: { ...cur.characterMatch!, usageCounted: true } }
+      }
+    } else if (assetsApplied === 'partial') {
+      cur = this.progress(cur, `Nhân vật ${record.name}: đã nạp tài sản có sẵn, phần thiếu tạo tiếp ở Step 4–6`)
+    } else {
+      cur = this.progress(cur, `Nhân vật ${record.name} chưa có tài sản — tạo ở Step 4–6 rồi đăng ký vào kho`)
+    }
+    this.emit(cur)
+    return cur
+  }
+
+  /**
+   * Sau khi Step 4–6 tạo xong tài sản: đăng ký vào kho (char đã khớp thì bổ
+   * sung tài sản; chưa khớp thì tạo bản ghi mới) để lần sau tái sử dụng.
+   */
+  private async registerCharacterAfterCreation(state: ProjectState): Promise<ProjectState> {
+    let cur = state
+    if (!cur.needsCharacter?.value) return cur
+    if (cur.refmodStep?.mode !== 'created') return cur
+    if (cur.characterMatch?.assetsApplied === 'full') return cur
+    const datasheetFiles = DATASHEET_ANGLES.map((angle) => {
+      const d = (cur.datasheet ?? []).find((x) => x.angle === angle)
+      return d ? this.abs(cur, d.file) : ''
+    })
+    if (datasheetFiles.some((f) => !f || !fs.existsSync(f))) return cur
+    try {
+      let characterId = cur.characterMatch?.characterId
+      if (!characterId) {
+        const req = cur.characterMatch?.requirement
+        const briefText = `${cur.characterBrief?.description ?? ''} ${cur.characterBrief?.outfit ?? ''}`.toLowerCase()
+        const name = req?.suggestedName?.trim() || cur.params.character?.trim() || 'Nhân vật mới'
+        const record: CharacterRecord = {
+          id: newCharacterId(name),
+          name,
+          gender:
+            req?.gender ??
+            (/(woman|girl|female|lady)/.test(briefText) ? 'female' : /(man|boy|male|gentleman)/.test(briefText) ? 'male' : 'creature'),
+          age_range: req ? `${req.ageMin}-${req.ageMax}` : '18-40',
+          role: req?.role ?? 'main character',
+          persona: req?.persona ?? '',
+          appearance_tags: req?.appearanceTags ?? [],
+          datasheet: [],
+          refmod: '',
+          lora: '',
+          voice: '',
+          status: 'active',
+          usage: { projects: 0, last_used: '' },
+          brief: cur.characterBrief,
+        }
+        upsertCharacter(record)
+        characterId = record.id
+        cur = {
+          ...cur,
+          characterMatch: {
+            requirement: req ?? {
+              gender: record.gender,
+              ageMin: 18,
+              ageMax: 40,
+              role: record.role,
+              persona: record.persona,
+              kind: record.gender === 'creature' ? 'creature' : 'human',
+              suggestedName: name,
+              appearanceTags: record.appearance_tags,
+            },
+            characterId,
+            characterName: name,
+            reason: 'Nhân vật mới tạo ở Step 4–6 và đã đăng ký vào kho.',
+            candidates: cur.characterMatch?.candidates ?? [],
+          },
+        }
+      }
+      const saved = registerCharacterAssets(characterId, {
+        datasheetFiles,
+        refmod: cur.refmod?.file ?? '',
+        brief: cur.characterBrief,
+      })
+      if (saved) {
+        cur = {
+          ...cur,
+          characterMatch: {
+            ...cur.characterMatch!,
+            characterName: saved.name,
+            assetsApplied: 'full',
+            forceRecreate: undefined,
+          },
+        }
+        if (!cur.characterMatch?.usageCounted) {
+          noteCharacterUsed(characterId)
+          cur = { ...cur, characterMatch: { ...cur.characterMatch!, usageCounted: true } }
+        }
+        log('info', `Đã đăng ký tài sản nhân vật ${saved.name} (${saved.id}) vào kho`)
+      }
+      this.emit(cur)
+      return cur
+    } catch (e) {
+      log('warn', `Đăng ký nhân vật vào kho lỗi: ${String(e).slice(0, 200)}`)
+      return cur
+    }
+  }
+
+  /**
+   * Người dùng ghi đè nhân vật ở cổng Step 3: chọn char khác trong kho hoặc
+   * chọn tạo nhân vật mới (characterId = null). Tài sản cũ bị gỡ để nạp lại
+   * theo lựa chọn mới sau khi duyệt cổng.
+   */
+  setCharacter(state: ProjectState, characterId: string | null): ProjectState {
+    let cur = state
+    const match = cur.characterMatch
+    const requirement = match?.requirement ?? {
+      gender: 'female' as const,
+      ageMin: 18,
+      ageMax: 40,
+      role: 'main character',
+      persona: '',
+      kind: 'human' as const,
+    }
+    const record = characterId ? findCharacter(characterId) : undefined
+    cur = {
+      ...cur,
+      datasheet: [],
+      refmod: undefined,
+      refmodStep: undefined,
+      characterBrief: record?.brief,
+      characterMatch: {
+        requirement,
+        characterId: record?.id,
+        characterName: record?.name,
+        reason: record
+          ? 'Người dùng chọn nhân vật này ở cổng Step 3.'
+          : 'Người dùng chọn tạo nhân vật mới ở cổng Step 3.',
+        candidates: match?.candidates ?? [],
+        overridden: true,
+      },
+    }
+    this.emit(cur)
     return cur
   }
 
@@ -586,10 +912,27 @@ export class PipelineRunner {
   private async prepareCharacter(state: ProjectState): Promise<ProjectState> {
     let cur = state
     if (!cur.characterBrief) {
-      cur = this.progress(cur, 'Thiết kế nhân vật')
-      const brief = await this.deps.agent.designCharacter(cur.params, cur.script!)
-      cur = { ...cur, characterBrief: brief }
-      this.emit(cur)
+      // Nhân vật đã khớp kho: brief đã lưu thì dùng luôn (0 token); chưa có
+      // thì thiết kế theo đúng nhân vật đó, không bịa người mới.
+      const record = cur.characterMatch?.characterId
+        ? findCharacter(cur.characterMatch.characterId)
+        : undefined
+      if (record?.brief) {
+        cur = { ...cur, characterBrief: record.brief }
+        this.emit(cur)
+      } else {
+        cur = this.progress(cur, 'Thiết kế nhân vật')
+        const params = record
+          ? {
+              ...cur.params,
+              character: `${record.name}: ${record.appearance_tags.join(', ')}; persona: ${record.persona}`,
+            }
+          : cur.params
+        const brief = await this.deps.agent.designCharacter(params, cur.script!)
+        cur = { ...cur, characterBrief: brief }
+        cur = this.accumulateUsage(cur)
+        this.emit(cur)
+      }
     }
     const characterRefs = (cur.params.referenceImages ?? []).filter((r) => r.role === 'character')
     const datasheet: DatasheetImage[] = [...(cur.datasheet ?? [])]
@@ -847,6 +1190,27 @@ export class PipelineRunner {
       this.emit(cur)
       return cur
     }
+    // RefMod nạp từ kho nhân vật: dùng luôn, chỉ kiểm tra combo.
+    if (cur.characterMatch?.characterId && cur.refmod?.file && cur.refmod.identityScore === undefined) {
+      const file = cur.refmod.file
+      const objectInfo = await this.getObjectInfoCached(true)
+      const warnings = refmodInLoaderCombo(objectInfo, file)
+        ? []
+        : [`Chưa thấy LoRA "${file}" trong danh sách RefMod của ComfyUI — vẫn gán vào workflow, ComfyUI sẽ báo lỗi rõ nếu file chưa vào models/refmods`]
+      const loraName = file.replace(/\.safetensors$/i, '')
+      cur = {
+        ...cur,
+        refmodStep: {
+          mode: 'created',
+          loraName,
+          message: `Dùng LoRA có sẵn của nhân vật ${cur.characterMatch.characterName ?? cur.characterMatch.characterId}`,
+        },
+        warnings: [...cur.warnings, ...warnings],
+        stage: 'render',
+      }
+      this.emit(cur)
+      return cur
+    }
     if (cur.refmod?.file && cur.refmod.identityScore !== undefined) {
       if (!cur.refmodStep) {
         const loraName = cur.refmod.file.replace(/\.safetensors$/i, '')
@@ -932,6 +1296,7 @@ export class PipelineRunner {
         this.emit(cur)
       }
     }
+    cur = this.accumulateUsage(cur)
     return cur
   }
 
@@ -947,14 +1312,21 @@ export class PipelineRunner {
     const povShot = isPovShotText(`${shot.promptH3} ${shot.firstFrame} ${shot.composition} ${shot.camera}`)
     const { names: refNames, frontJpegB64, productSlots, sceneSlots } = await this.frameReferenceNames(cur, !povShot)
     const frameDesc = ((kind === 'first' ? shot.firstFrame : shot.lastFrame || shot.firstFrame) ?? '').trim()
+    // Prompt khung hình Agent viết ở Step 3 (convertScript) làm nền; app chỉ
+    // kèm câu khe tham chiếu/POV/sản phẩm — phần vận hành của app.
+    const agentFramePrompt = (kind === 'first' ? shot.firstFramePrompt : shot.lastFramePrompt)?.trim()
     const parts: string[] = []
     if (brief && !povShot) parts.push('Photograph featuring the character from Picture 1, clearly visible in the scene.')
     if (povShot) parts.push("First-person POV photograph: the camera is the character's own eyes, only hands may enter the frame, no face or full person visible.")
-    parts.push(frameDesc.endsWith('.') ? frameDesc : `${frameDesc}.`)
-    if (shot.camera) parts.push(shot.camera.endsWith('.') ? shot.camera : `${shot.camera}.`)
-    if (shot.lens) parts.push(shot.lens.endsWith('.') ? shot.lens : `${shot.lens}.`)
-    if (shot.lighting) parts.push(shot.lighting.endsWith('.') ? shot.lighting : `${shot.lighting}.`)
-    if (shot.composition) parts.push(shot.composition.endsWith('.') ? shot.composition : `${shot.composition}.`)
+    if (agentFramePrompt) {
+      parts.push(agentFramePrompt.endsWith('.') ? agentFramePrompt : `${agentFramePrompt}.`)
+    } else {
+      parts.push(frameDesc.endsWith('.') ? frameDesc : `${frameDesc}.`)
+      if (shot.camera) parts.push(shot.camera.endsWith('.') ? shot.camera : `${shot.camera}.`)
+      if (shot.lens) parts.push(shot.lens.endsWith('.') ? shot.lens : `${shot.lens}.`)
+      if (shot.lighting) parts.push(shot.lighting.endsWith('.') ? shot.lighting : `${shot.lighting}.`)
+      if (shot.composition) parts.push(shot.composition.endsWith('.') ? shot.composition : `${shot.composition}.`)
+    }
     for (const slot of productSlots) {
       parts.push(
         `The product is the product from Picture ${slot}, identical shape and label, label text unchanged, standing naturally in the scene at correct scale and perspective, lit by the same light with matching shadows and reflections, fully integrated into the photograph, never pasted or floating.`,
@@ -1617,10 +1989,14 @@ export class PipelineRunner {
       if (order.indexOf(base) >= idx || base === 'step10') delete timings[k]
     }
     let next: ProjectState = { ...state, approvedSteps: approved, gateStep: undefined, stepTimings: timings }
+    // Chạy lại = muốn nội dung mới: đổi muối đệm để Agent không trả kết quả cũ.
+    this.deps.agent.bumpCacheSalt?.()
     if (idx <= 0) {
       next = {
         ...next,
         script: undefined,
+        scriptSummary: undefined,
+        characterMatch: undefined,
         shots: [],
         batches: [],
         shotStates: {},
@@ -1644,12 +2020,27 @@ export class PipelineRunner {
         refmod: undefined,
         needsCharacter: undefined,
         characterBrief: undefined,
+        characterMatch: undefined,
         dedupePlan: undefined,
         masterFile: undefined,
         stage: 'shots',
       }
     } else if (idx === 2) {
-      next = { ...next, datasheet: [], datasheetCheck: undefined, keyframes: {}, refmodStep: undefined, refmod: undefined, dedupePlan: undefined, masterFile: undefined, stage: 'front' }
+      // Chạy lại Step 4: giữ nhân vật đã khớp, tạo lại tài sản cho chính char đó.
+      next = {
+        ...next,
+        datasheet: [],
+        datasheetCheck: undefined,
+        keyframes: {},
+        refmodStep: undefined,
+        refmod: undefined,
+        dedupePlan: undefined,
+        masterFile: undefined,
+        characterMatch: next.characterMatch
+          ? { ...next.characterMatch, assetsApplied: undefined, usageCounted: undefined, forceRecreate: true }
+          : undefined,
+        stage: 'front',
+      }
     } else if (idx === 3) {
       next = {
         ...next,
@@ -1659,10 +2050,22 @@ export class PipelineRunner {
         refmodStep: undefined,
         refmod: undefined,
         dedupePlan: undefined,
+        characterMatch: next.characterMatch
+          ? { ...next.characterMatch, assetsApplied: undefined, forceRecreate: true }
+          : undefined,
         stage: 'datasheet',
       }
     } else if (idx === 4) {
-      next = { ...next, refmodStep: undefined, refmod: undefined, dedupePlan: undefined, stage: 'refmod' }
+      next = {
+        ...next,
+        refmodStep: undefined,
+        refmod: undefined,
+        dedupePlan: undefined,
+        characterMatch: next.characterMatch
+          ? { ...next.characterMatch, assetsApplied: undefined, forceRecreate: true }
+          : undefined,
+        stage: 'refmod',
+      }
     } else if (idx === 5) {
       next = { ...next, keyframes: {}, dedupePlan: undefined, stage: 'keyframes' }
     } else if (idx === 6) {
@@ -1716,18 +2119,26 @@ export class PipelineRunner {
       this.checkpoint(cur)
       if (this.gate(cur, 'step3')) return this.current!
       if (cur.needsCharacter?.value) {
-        cur = await this.stageFrontPrompt(cur)
+        // Nhân vật khớp kho: nạp tài sản có sẵn trước; đủ 7 ảnh + RefMod thì
+        // bỏ qua Step 4–6, thiếu phần nào tạo tiếp phần đó.
+        cur = await this.applyCharacterMatch(cur)
         this.checkpoint(cur)
-        if (this.gate(cur, 'step4.1')) return this.current!
-        cur = await this.stageFrontPortrait(cur)
-        this.checkpoint(cur)
-        if (this.gate(cur, 'step4')) return this.current!
-        cur = await this.stageDatasheetAngles(cur)
-        this.checkpoint(cur)
-        if (this.gate(cur, 'step5')) return this.current!
-        cur = await this.stageRefmod(cur)
-        this.checkpoint(cur)
-        if (this.gate(cur, 'step6')) return this.current!
+        if (cur.characterMatch?.assetsApplied !== 'full') {
+          cur = await this.stageFrontPrompt(cur)
+          this.checkpoint(cur)
+          if (this.gate(cur, 'step4.1')) return this.current!
+          cur = await this.stageFrontPortrait(cur)
+          this.checkpoint(cur)
+          if (this.gate(cur, 'step4')) return this.current!
+          cur = await this.stageDatasheetAngles(cur)
+          this.checkpoint(cur)
+          if (this.gate(cur, 'step5')) return this.current!
+          cur = await this.stageRefmod(cur)
+          this.checkpoint(cur)
+          // Tạo xong tài sản: đăng ký vào kho để lần sau tái sử dụng.
+          cur = await this.registerCharacterAfterCreation(cur)
+          if (this.gate(cur, 'step6')) return this.current!
+        }
       }
       cur = await this.stageKeyframePrompts(cur)
       this.checkpoint(cur)

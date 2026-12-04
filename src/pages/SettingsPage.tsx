@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react'
 import { api, type SettingsDto } from '../lib/api'
 import { setLang, t } from '../lib/i18n'
 import { btnPrimary, inputCls, labelCls } from '../lib/ui'
-import { AGENT_PROMPT_STEPS, DATASET_ANGLES, DATASET_ANGLE_LABELS, DEFAULT_AGENT_PROMPTS, DEFAULT_DATASET_PROMPTS, type AgentPrompts } from '../lib/pipeline/agentPrompts'
+import { AGENT_PROMPT_STEPS, DATASET_ANGLES, DATASET_ANGLE_LABELS, DEFAULT_AGENT_PROMPTS, DEFAULT_DATASET_PROMPTS, DEFAULT_MODEL_PROFILE, type AgentPrompts } from '../lib/pipeline/agentPrompts'
+import type { CharacterRecord } from '../lib/pipeline/characters'
 
 const MODEL_PRESETS = ['gemini-3.8-flash', 'gemini-3.5-flash-lite']
 const META_MODEL_PRESETS = ['muse-spark-1.3', 'muse-wonder-1.0']
@@ -21,8 +22,10 @@ export function SettingsPage() {
   const [showKey, setShowKey] = useState(false)
   const [testing, setTesting] = useState(false)
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null)
+  const [characters, setCharacters] = useState<CharacterRecord[]>([])
   useEffect(() => {
     api.getSettings().then(setS)
+    api.listCharacters().then(setCharacters).catch(() => setCharacters([]))
   }, [])
   if (!s) return <div className="p-6">...</div>
 
@@ -214,6 +217,93 @@ export function SettingsPage() {
             )
           })}
         </div>
+      </section>
+
+      <section className="rounded-xl border border-slate-800 bg-slate-900 p-4">
+        <h2 className="mb-1 text-sm font-semibold">{t('Hồ sơ model video (MODEL_PROFILE)')}</h2>
+        <p className="mb-3 text-xs leading-relaxed text-slate-400">
+          {t('Khối mô tả cố định về model video, gửi nguyên văn ở đầu mọi prompt chuyển thể Step 3. Giữ nguyên văn giúp Agent cache phần tĩnh và viết prompt đúng giới hạn của model.')}
+        </p>
+        <div className="flex items-center justify-between">
+          <span className={labelCls}>{t('Nội dung hồ sơ')}</span>
+          {(s.agent.modelProfile ?? DEFAULT_MODEL_PROFILE) !== DEFAULT_MODEL_PROFILE && (
+            <button
+              className="text-[11px] text-indigo-300 hover:text-indigo-200"
+              onClick={() => setAgent({ modelProfile: DEFAULT_MODEL_PROFILE })}
+            >
+              {t('Đặt lại mặc định')}
+            </button>
+          )}
+        </div>
+        <textarea
+          className={`${inputCls} mt-1 min-h-48 font-mono text-xs`}
+          value={s.agent.modelProfile ?? DEFAULT_MODEL_PROFILE}
+          onChange={(e) => setAgent({ modelProfile: e.target.value })}
+        />
+      </section>
+
+      <section className="rounded-xl border border-slate-800 bg-slate-900 p-4">
+        <h2 className="mb-1 text-sm font-semibold">{t('Kho trend (Trend Collector)')}</h2>
+        <p className="mb-3 text-xs leading-relaxed text-slate-400">
+          {t('Step 1 đọc lát cắt trend từ kho thay vì để Agent tự tìm trên mạng: app lấy ứng viên từ kho, Agent chỉ phân tích khoảng trống và góc làm mới. Để trống để Step 1 tự tìm như cũ.')}
+        </p>
+        <label className="block space-y-1">
+          <span className={labelCls}>{t('Đường dẫn kho trend')}</span>
+          <input
+            className={inputCls}
+            value={s.trendSlicePath ?? ''}
+            onChange={(e) => setS({ ...s, trendSlicePath: e.target.value })}
+            placeholder="C:\\trend-collector hoặc C:\\trend-collector\\slice.json"
+          />
+          <span className="block text-xs text-slate-500">{t('Thư mục Trend Collector (app tự chạy lệnh slice) hoặc file slice.json đã xuất.')}</span>
+        </label>
+        <label className="mt-3 block space-y-1">
+          <span className={labelCls}>{t('Số trend đưa vào phân tích')}</span>
+          <input
+            className={inputCls}
+            type="number"
+            min={1}
+            max={50}
+            value={s.trendSliceLimit ?? 15}
+            onChange={(e) => setS({ ...s, trendSliceLimit: num(e.target.value) || 15 })}
+          />
+        </label>
+      </section>
+
+      <section className="rounded-xl border border-slate-800 bg-slate-900 p-4">
+        <h2 className="mb-1 text-sm font-semibold">{t('Kho nhân vật')}</h2>
+        <p className="mb-3 text-xs leading-relaxed text-slate-400">
+          {t('Nhân vật đã đăng ký của kênh. Step 3 khớp kịch bản với kho theo giới tính + lứa tuổi + phong thái; khớp và đủ tài sản thì bỏ qua Step 4–6. Nhân vật mới tạo xong tự đăng ký vào kho.')}
+        </p>
+        {characters.length === 0 ? (
+          <p className="text-xs text-slate-500">{t('Chưa có nhân vật nào trong kho.')}</p>
+        ) : (
+          <ul className="space-y-2">
+            {characters.map((c) => (
+              <li key={c.id} className="rounded-lg border border-slate-800 bg-slate-950/60 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-semibold">{c.name}</span>
+                  <span className="text-[11px] text-slate-400">
+                    {c.datasheet.length >= 7 && c.refmod
+                      ? t('Đủ tài sản')
+                      : c.datasheet.length > 0 || c.refmod
+                        ? t('Có một phần tài sản')
+                        : t('Chưa có tài sản')}
+                  </span>
+                </div>
+                <p className="mt-1 text-xs leading-relaxed text-slate-400">
+                  {c.gender} · {c.age_range} · {c.role}
+                  {c.persona ? ` · ${c.persona}` : ''}
+                </p>
+                <p className="mt-1 text-[11px] text-slate-500">
+                  {t('Đã dùng trong')} {c.usage.projects} {t('video')}
+                  {c.usage.last_used ? ` · ${t('lần cuối')} ${c.usage.last_used.slice(0, 10)}` : ''}
+                  {c.refmod ? ` · RefMod: ${c.refmod}` : ''}
+                </p>
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
 
       <section className="rounded-xl border border-slate-800 bg-slate-900 p-4">

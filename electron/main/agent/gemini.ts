@@ -1,7 +1,27 @@
-import { DEFAULT_AGENT_PROMPTS, fillPrompt, type AgentPrompts } from '../../../src/lib/pipeline/agentPrompts'
+import {
+  CONVERSION_OUTPUT_SCHEMA,
+  CONVERSION_RULES,
+  DEFAULT_AGENT_PROMPTS,
+  DEFAULT_MODEL_PROFILE,
+  fillPrompt,
+  type AgentPrompts,
+} from '../../../src/lib/pipeline/agentPrompts'
+import {
+  formatCandidatesForRanking,
+  type CharacterRecord,
+  type CharacterRequirement,
+} from '../../../src/lib/pipeline/characters'
+import { MAX_FRAMES_PER_SHOT } from '../../../src/lib/pipeline/estimate'
 import { cleanIdea, ideaIssues } from '../../../src/lib/pipeline/ideas'
 import { isPovShotText } from '../../../src/lib/pipeline/keywords'
 import { parseVisionScore, type VisionScore } from '../../../src/lib/pipeline/qc'
+import { scriptSliceForCharacter, scriptSliceForConversion } from '../../../src/lib/pipeline/scriptSlice'
+import {
+  formatTrendSliceForPrompt,
+  TREND_GROUP_POLICY,
+  trendHasEvidence,
+  type TrendSlice,
+} from '../../../src/lib/pipeline/trendSlice'
 import type {
   CharacterBrief,
   IdeaSuggestion,
@@ -10,10 +30,21 @@ import type {
   Shot,
 } from '../../../src/lib/pipeline/types'
 import { readFileSync } from 'fs'
+import {
+  agentCacheKey,
+  bumpAgentCacheSalt,
+  getCachedAgentResult,
+  putCachedAgentResult,
+  staticProfileVersion,
+} from '../agentCache'
+import type { AgentUsageTracker } from '../agentUsage'
 import { log } from '../logger'
-import type { AgentConfig, AgentProvider } from './types'
+import type { AgentConfig, AgentProvider, ThinkingLevel } from './types'
 
 export const FALLBACK_MODEL = 'gemini-3.5-flash-lite'
+
+/** Trần token ra: phải chứa cả token thinking (Gemini tính thinking vào trần này) nên để rộng. */
+export const MAX_OUTPUT_TOKENS = 32768
 
 /** Prompt chấm take: shot POV chấm tay + hành động + vật thể, không đòi mặt nhân vật (máy là mắt nhân vật, ảnh tham chiếu là first frame của shot). */
 export function buildScoreTakePrompt(shot: Shot): string {
@@ -34,9 +65,27 @@ export function buildScoreTakePrompt(shot: Shot): string {
   ].join('\n')
 }
 
+export interface AgentCallUsage {
+  promptTokens: number
+  outputTokens: number
+  thoughtsTokens: number
+  cachedTokens: number
+  model: string
+}
+
 export interface GeminiResult {
   text: string
   grounded: boolean
+  usage?: AgentCallUsage
+}
+
+export interface AgentCallOptions {
+  /** Mức suy nghĩ: kịch bản/chuyển thể = medium, việc máy móc = low. */
+  thinking?: ThinkingLevel
+  /** Nhãn step cho nhật ký token. */
+  step?: string
+  /** Cho phép lấy kết quả từ đệm (mặc định bật; gợi ý ý tưởng tắt để luôn ra ý mới). */
+  cacheable?: boolean
 }
 
 function extractJson<T>(text: string): T {
@@ -47,27 +96,94 @@ function extractJson<T>(text: string): T {
 }
 
 /**
- * Provider Gemini thật: gọi generateContent. suggestIdeas thử tool
- * google_search (grounding); lỗi/quota/không hỗ trợ thì lùi về gọi
- * không grounding và ghi grounded=false để UI báo "chưa kiểm chứng".
+ * Provider Gemini thật: gọi generateContent. suggestIdeas có lát cắt kho
+ * trend thì phân tích trên lát cắt (không tìm kiếm); không có thì thử tool
+ * google_search (grounding), lỗi/quota/không hỗ trợ thì lùi về gọi không
+ * grounding và ghi grounded=false để UI báo "chưa kiểm chứng".
  * Model chính lỗi 404/503 thì gọi lại bằng model dự phòng.
+ * Token thinking tính tiền như token ra: mức thinking đặt theo step và
+ * thoughtsTokenCount ghi vào nhật ký từng lượt gọi.
  */
 export class GeminiAgent implements AgentProvider {
   id = 'gemini'
   label = 'Gemini'
 
+  private thinkingUnsupported = false
+
   constructor(
     protected cfg: AgentConfig,
-    private opts: { sleep?: (ms: number) => Promise<void> } = {},
+    private opts: { sleep?: (ms: number) => Promise<void>; usage?: AgentUsageTracker } = {},
   ) {}
 
   protected promptFor(key: keyof AgentPrompts): string {
     return this.cfg.prompts?.[key]?.trim() || DEFAULT_AGENT_PROMPTS[key]
   }
 
-  protected async call(prompt: string, useGrounding: boolean): Promise<GeminiResult> {
+  /** MODEL_PROFILE hiện hành (Hung sửa trong Cài đặt; trống = bản mặc định). */
+  protected modelProfile(): string {
+    return this.cfg.modelProfile?.trim() || DEFAULT_MODEL_PROFILE
+  }
+
+  /** Phiên bản lớp tĩnh (profile + rules + schema) — một thành phần của khóa đệm. */
+  protected profileVersion(): string {
+    return staticProfileVersion([this.modelProfile(), CONVERSION_RULES, CONVERSION_OUTPUT_SCHEMA])
+  }
+
+  bumpCacheSalt(): void {
+    bumpAgentCacheSalt()
+  }
+
+  protected recordUsage(step: string, model: string, usage: AgentCallUsage | undefined, cacheHit: boolean): void {
+    this.opts.usage?.record({
+      provider: this.id,
+      model,
+      step,
+      promptTokens: usage?.promptTokens ?? 0,
+      outputTokens: usage?.outputTokens ?? 0,
+      thoughtsTokens: usage?.thoughtsTokens ?? 0,
+      cachedTokens: usage?.cachedTokens ?? 0,
+      cacheHit,
+    })
+  }
+
+  /** Tra đệm kết quả cho một prompt (null = chưa có). Ghi usage khi trúng đệm. */
+  protected cacheLookup(prompt: string, step: string, model: string): GeminiResult | null {
+    const key = agentCacheKey({
+      providerId: this.id,
+      model,
+      profileVersion: this.profileVersion(),
+      prompt,
+    })
+    const hit = getCachedAgentResult(key)
+    if (!hit) return null
+    log('info', `Agent ${step}: dùng kết quả đệm (0 token)`)
+    this.recordUsage(step, model, undefined, true)
+    return { text: hit.text, grounded: hit.grounded }
+  }
+
+  protected cacheStore(prompt: string, model: string, result: GeminiResult): void {
+    const key = agentCacheKey({
+      providerId: this.id,
+      model,
+      profileVersion: this.profileVersion(),
+      prompt,
+    })
+    putCachedAgentResult(key, { text: result.text, grounded: result.grounded })
+  }
+
+  protected async call(
+    prompt: string,
+    useGrounding: boolean,
+    callOpts: AgentCallOptions = {},
+  ): Promise<GeminiResult> {
     if (!this.cfg.apiKey) throw new Error('Chưa nhập API key của Agent trong Cài đặt.')
     const primary = this.cfg.model || 'gemini-3.8-flash'
+    const step = callOpts.step ?? 'agent'
+    const cacheable = callOpts.cacheable !== false
+    if (cacheable) {
+      const hit = this.cacheLookup(prompt, step, primary)
+      if (hit) return hit
+    }
     // Model chính hay quá tải 503 lúc cao điểm: luân phiên model chính/dự phòng
     // với chờ tăng dần thay vì bỏ cuộc sau một vòng.
     const attempts = [primary, FALLBACK_MODEL, primary]
@@ -79,6 +195,12 @@ export class GeminiAgent implements AgentProvider {
         const url = `${this.cfg.apiUrl.replace(/\/$/, '')}/models/${model}:generateContent`
         const body: Record<string, unknown> = {
           contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: {
+            maxOutputTokens: MAX_OUTPUT_TOKENS,
+            ...(this.thinkingUnsupported
+              ? {}
+              : { thinkingConfig: { thinkingLevel: (callOpts.thinking ?? 'medium').toUpperCase() } }),
+          },
         }
         if (useGrounding) body.tools = [{ google_search: {} }]
         const res = await fetch(url, {
@@ -92,6 +214,12 @@ export class GeminiAgent implements AgentProvider {
         })
         if (!res.ok) {
           const txt = await res.text().catch(() => '')
+          // Model cũ không nhận thinkingLevel: tắt cấu hình thinking rồi thử lại cùng model.
+          if (res.status === 400 && /thinking/i.test(txt) && !this.thinkingUnsupported) {
+            this.thinkingUnsupported = true
+            log('warn', `Model ${model} không nhận thinkingLevel — tắt cấu hình thinking và thử lại`)
+            return this.call(prompt, useGrounding, callOpts)
+          }
           throw new Error(`Gemini HTTP ${res.status}: ${txt.slice(0, 300)}`)
         }
         const data = (await res.json()) as {
@@ -99,11 +227,27 @@ export class GeminiAgent implements AgentProvider {
             content?: { parts?: { text?: string }[] }
             groundingMetadata?: unknown
           }[]
+          usageMetadata?: {
+            promptTokenCount?: number
+            candidatesTokenCount?: number
+            thoughtsTokenCount?: number
+            cachedContentTokenCount?: number
+          }
         }
         const cand = data.candidates?.[0]
         const text = (cand?.content?.parts ?? []).map((p) => p.text ?? '').join('')
         if (!text) throw new Error('Gemini trả về rỗng.')
-        return { text, grounded: Boolean(cand?.groundingMetadata) }
+        const usage: AgentCallUsage = {
+          promptTokens: data.usageMetadata?.promptTokenCount ?? 0,
+          outputTokens: data.usageMetadata?.candidatesTokenCount ?? 0,
+          thoughtsTokens: data.usageMetadata?.thoughtsTokenCount ?? 0,
+          cachedTokens: data.usageMetadata?.cachedContentTokenCount ?? 0,
+          model,
+        }
+        this.recordUsage(step, model, usage, false)
+        const result: GeminiResult = { text, grounded: Boolean(cand?.groundingMetadata), usage }
+        if (cacheable) this.cacheStore(prompt, primary, result)
+        return result
       } catch (e) {
         lastErr = e instanceof Error ? e : new Error(String(e))
         const msg = lastErr.message
@@ -119,41 +263,48 @@ export class GeminiAgent implements AgentProvider {
   }
 
   private paramsText(params: ProjectParams): string {
-    return [
-      `Kiểu video: ${params.videoKind}`,
-      `Thời lượng: ${params.durationSec} giây`,
-      `Nội dung: ${params.content}`,
-      `Thể loại: ${params.genres.join(', ')}`,
-      `Tỉ lệ khung: ${params.aspectRatio}`,
-      `Âm thanh: ${params.audioMode === 'thoai' ? 'có thoại tiếng Việt' : 'câm'}`,
-      params.character ? `Nhân vật: ${params.character}` : '',
-      params.setting ? `Bối cảnh: ${params.setting}` : '',
-      (params.referenceImages ?? []).some((r) => r.role === 'character')
-        ? 'Người dùng cung cấp ảnh nhân vật/KOC thật: kịch bản và prompt phải dùng đúng nhân vật này, không bịa nhân vật khác.'
-        : '',
-      (params.referenceImages ?? []).some((r) => r.role === 'product')
-        ? 'Người dùng cung cấp ảnh sản phẩm: sản phẩm phải xuất hiện nguyên vẹn, đúng hình dáng/màu sắc trong các shot.'
-        : '',
-      (params.referenceImages ?? []).some((r) => r.role === 'setting')
-        ? 'Người dùng cung cấp ảnh bối cảnh: dùng bối cảnh này làm nền chính.'
-        : '',
-      params.existingRefmod ? `Dùng LoRA RefMod có sẵn "${params.existingRefmod}" cho nhân vật.` : '',
+    const parts = [
+      `kind=${params.videoKind}`,
+      `duration=${params.durationSec}s`,
+      `aspect=${params.aspectRatio}`,
+      `audio=${params.audioMode === 'thoai' ? 'Vietnamese dialogue' : 'silent'}`,
+      `genres=${params.genres.join(',')}`,
+      `content: ${params.content}`,
     ]
-      .filter(Boolean)
-      .join('\n')
+    if (params.character) parts.push(`character: ${params.character}`)
+    if (params.setting) parts.push(`setting: ${params.setting}`)
+    const refs = params.referenceImages ?? []
+    if (refs.some((r) => r.role === 'character'))
+      parts.push('User provided a real character/KOC photo: use exactly this character, invent no other.')
+    if (refs.some((r) => r.role === 'product'))
+      parts.push('User provided a product photo: the product must appear intact, same shape and colors, in the shots.')
+    if (refs.some((r) => r.role === 'setting'))
+      parts.push('User provided a setting photo: use it as the main setting.')
+    if (params.existingRefmod) parts.push(`Use existing RefMod LoRA "${params.existingRefmod}" for the character.`)
+    return parts.join(' | ')
   }
 
-  async suggestIdeas(params: ProjectParams): Promise<IdeaSuggestion[]> {
+  async suggestIdeas(params: ProjectParams, trends?: TrendSlice | null): Promise<IdeaSuggestion[]> {
     const hasProductRef = (params.referenceImages ?? []).some((r) => r.role === 'product')
-    const prompt = [
-      fillPrompt(this.promptFor('suggestIdeas'), {
-        theLoai: params.genres.join(', ') || 'ngắn',
-        chuDe: hasProductRef ? 'quảng cáo sản phẩm trong ảnh tham chiếu' : `về ${params.content}`,
-        noiDung: params.content,
-        thoiLuong: params.durationSec,
-      }),
-      'Trả về DUY NHẤT JSON: {"product":"giới thiệu ngắn gọn sản phẩm/chủ đề","ideas":[{"trend":"tên trend","idea":"nội dung ý tưởng","message":"thông điệp"}]}',
-    ].join('\n\n')
+    const fillVars = {
+      theLoai: params.genres.join(', ') || 'ngắn',
+      chuDe: hasProductRef ? 'advertising the product in the reference image' : `about ${params.content}`,
+      noiDung: params.content,
+      thoiLuong: params.durationSec,
+    }
+    const fromWarehouse = Boolean(trends && trends.trends.length > 0)
+    const prompt = fromWarehouse
+      ? [
+          fillPrompt(this.promptFor('analyzeTrends'), fillVars),
+          `Trend warehouse slice (collected daily and scored by Python — these metrics are the evidence; do not invent trends outside this list):\n${formatTrendSliceForPrompt(trends!)}`,
+          `Group policy: ${TREND_GROUP_POLICY[1]}; ${TREND_GROUP_POLICY[2]}; ${TREND_GROUP_POLICY[3]}.`,
+          this.paramsText(params),
+          'Return ONLY JSON: {"product":"short product/topic intro","ideas":[{"trend":"exact trend topic from the slice","gap":"content gap assessment in Vietnamese","angle":"new angle in Vietnamese, not a copy of an existing video","idea":"idea content","message":"message"}]}',
+        ].join('\n\n')
+      : [
+          fillPrompt(this.promptFor('suggestIdeas'), fillVars),
+          'Return ONLY JSON: {"product":"short product/topic intro","ideas":[{"trend":"trend name","idea":"idea content","message":"message"}]}',
+        ].join('\n\n')
     // Có ảnh tham chiếu thì gửi kèm ảnh để Agent nhìn thấy sản phẩm/nhân vật như trên web.
     const refPaths = (params.referenceImages ?? []).map((r) => r.file)
     let result: GeminiResult
@@ -163,30 +314,53 @@ export class GeminiAgent implements AgentProvider {
         dataBase64: readFileSync(path).toString('base64'),
       }))
       result = { text: await this.callMedia(prompt, media), grounded: false }
+    } else if (fromWarehouse) {
+      // Kho trend là nguồn bằng chứng: Gemini chỉ phân tích, không tìm kiếm.
+      result = await this.call(prompt, false, { thinking: 'medium', step: 'step1-trends', cacheable: false })
     } else {
       try {
-        result = await this.call(prompt, true)
+        result = await this.call(prompt, true, { thinking: 'medium', step: 'step1-ideas', cacheable: false })
       } catch (e) {
         log('warn', `Grounding không dùng được, lùi về không grounding: ${String(e).slice(0, 200)}`)
-        result = await this.call(prompt, false)
+        result = await this.call(prompt, false, { thinking: 'medium', step: 'step1-ideas', cacheable: false })
       }
     }
-    log('info', `Agent gợi ý ý tưởng (grounded=${result.grounded}): ${result.text.slice(0, 600)}`)
+    log('info', `Agent gợi ý ý tưởng (nguồn=${fromWarehouse ? 'kho trend' : 'tìm kiếm'}, grounded=${result.grounded}): ${result.text.slice(0, 600)}`)
+    const matchTrend = (name: string) => {
+      if (!fromWarehouse) return undefined
+      const needle = name.trim().toLowerCase()
+      return (
+        trends!.trends.find((t) => t.topic.toLowerCase() === needle) ??
+        trends!.trends.find((t) => t.topic.toLowerCase().includes(needle) || needle.includes(t.topic.toLowerCase()))
+      )
+    }
     const parseIdeas = (text: string): IdeaSuggestion[] => {
       const raw = extractJson<unknown>(text)
       if (Array.isArray(raw)) return (raw as IdeaSuggestion[]).map(cleanIdea)
-      const obj = raw as { product?: string; ideas?: { trend?: string; idea?: string; message?: string }[] }
-      return (obj.ideas ?? []).map((it, i) =>
-        cleanIdea({
+      const obj = raw as {
+        product?: string
+        ideas?: { trend?: string; idea?: string; message?: string; gap?: string; angle?: string }[]
+      }
+      return (obj.ideas ?? []).map((it, i) => {
+        const trend = matchTrend(it.trend ?? '')
+        return cleanIdea({
           id: `idea-${i + 1}`,
           title: it.trend ?? '',
           hook: it.message ?? '',
           summary: it.idea ?? '',
-          whyTrend: it.trend ?? '',
+          whyTrend: trend
+            ? `${trend.groupLabel} · điểm ${trend.baseScore.toFixed(2)} · vận tốc ${trend.velocity.toFixed(2)}${it.gap ? ` — ${it.gap}` : ''}`
+            : (it.trend ?? ''),
           productNote: obj.product,
-          grounded: false,
-        }),
-      )
+          // Ý tưởng bám trend có URL bằng chứng trong kho = có nguồn; trend
+          // Agent tự nêu ngoài kho thì chưa kiểm chứng.
+          grounded: trend ? trendHasEvidence(trend) : false,
+          trendGroup: trend?.group,
+          sourceTrend: trend?.topic,
+          gapNote: it.gap,
+          angle: it.angle,
+        })
+      })
     }
     let ideas = parseIdeas(result.text)
     const issues = ideaIssues(ideas)
@@ -194,28 +368,28 @@ export class GeminiAgent implements AgentProvider {
       log('warn', `Ý tưởng chưa đủ cấu trúc (${issues.join(' ')}), gọi lại một vòng.`)
       const fixPrompt = [
         prompt,
-        `Bản trước thiếu cấu trúc: ${issues.join(' ')}`,
-        `Bản trước: ${JSON.stringify(ideas)}`,
-        'Viết lại toàn bộ mảng JSON cho đủ cấu trúc.',
+        `Previous version lacks structure: ${issues.join(' ')}`,
+        `Previous: ${JSON.stringify(ideas)}`,
+        'Rewrite the full JSON with complete structure.',
       ].join('\n\n')
-      const retry = await this.call(fixPrompt, false)
+      const retry = await this.call(fixPrompt, false, { thinking: 'medium', step: 'step1-ideas', cacheable: false })
       log('info', `Agent viết lại ý tưởng: ${retry.text.slice(0, 600)}`)
       ideas = parseIdeas(retry.text)
       const retryIssues = ideaIssues(ideas)
       if (retryIssues.length > 0) log('warn', `Ý tưởng viết lại vẫn thiếu cấu trúc: ${retryIssues.join(' ')}`)
-      return ideas.map((i) => ({ ...i, grounded: result.grounded }))
     }
+    if (fromWarehouse) return ideas
     return ideas.map((i) => ({ ...i, grounded: result.grounded }))
   }
 
   async analyzeIdea(ideaText: string, params: ProjectParams) {
     const prompt = [
       this.promptFor('analyzeIdea'),
-      `Ý tưởng: ${ideaText}`,
+      `Idea: ${ideaText}`,
       this.paramsText(params),
-      'Trả về DUY NHẤT JSON: {"analysis":"...","risks":["..."]}',
+      'Return ONLY JSON: {"analysis":"...","risks":["..."]}',
     ].join('\n\n')
-    const r = await this.call(prompt, false)
+    const r = await this.call(prompt, false, { thinking: 'medium', step: 'step2-analyze' })
     return extractJson<{ analysis: string; risks: string[] }>(r.text)
   }
 
@@ -227,63 +401,128 @@ export class GeminiAgent implements AgentProvider {
         yTuong: ideaText,
         phanTich: analysis,
       }),
-      `Ý tưởng đã duyệt: ${ideaText}`,
-      `Phân tích: ${analysis}`,
+      `Approved idea: ${ideaText}`,
+      `Analysis: ${analysis}`,
       this.paramsText(params),
       params.audioMode === 'thoai'
-        ? 'Video có thoại: nhịp nào có thoại thì ghi dialogue {speaker, line}, mỗi câu vừa một cảnh quay.'
-        : 'Video câm: không thoại nhân vật, phần audio tả nhạc và hiệu ứng âm thanh.',
-      'Kèm chấm khả thi tạo bằng AI video 8 tiêu chí (một nhân vật chính; toàn thân rõ; máy đơn giản; mỗi shot một việc khó; động tác dạy bằng chữ được; tay/đạo cụ ít rủi ro; trang phục/bối cảnh không quá phức tạp; nhịp vừa shot dưới 5 giây), mỗi tiêu chí 0-2 điểm.',
-      'Trả về DUY NHẤT JSON: {"title":"tên dự án","style":"phong cách","soundDesign":"âm thanh tổng thể","logline":"câu chuyện tóm tắt","beats":[{"id":"beat-1","title":"...","durationSec":4,"camera":"góc máy & chuyển động","visual":"hình ảnh chi tiết","audio":"âm thanh & lời bình","action":"diễn biến","dialogue":{"speaker":"...","line":"..."}}],"feasibility":{"verdict":"lam_duoc|don_gian_hoa|can_motion_transfer|bo","score":0,"notes":["..."]}}',
+        ? 'Dialogue video: beats with speech get dialogue {speaker, line} in Vietnamese, one line fits one shot.'
+        : 'Silent video: no character dialogue; audio describes music and sound effects.',
+      'Also score AI-video feasibility on 8 criteria (one main character; clear full body; simple camera; one hard thing per shot; motion teachable in words; low hand/prop risk; simple outfit/setting; rhythm fits shots under 5s), 0-2 points each.',
+      'Return ONLY JSON: {"title":"project name","style":"style","soundDesign":"overall sound","logline":"story summary","beats":[{"id":"beat-1","title":"...","durationSec":4,"camera":"angle & movement","visual":"detailed visuals","audio":"sound & voice-over","action":"storyline","dialogue":{"speaker":"...","line":"..."}}],"feasibility":{"verdict":"lam_duoc|don_gian_hoa|can_motion_transfer|bo","score":0,"notes":["..."]}}',
     ].join('\n\n')
-    const r = await this.call(prompt, false)
+    const r = await this.call(prompt, false, { thinking: 'medium', step: 'step2-script' })
     return extractJson<ScriptDoc>(r.text)
   }
 
-  async breakdownShots(script: ScriptDoc, params: ProjectParams): Promise<Shot[]> {
-    const prompt = [
+  /**
+   * Step chuyển thể một lượt gọi: MODEL_PROFILE (tiền tố tĩnh, nguyên văn)
+   * + Task (hai câu của Hung) + Rules + định dạng đầu ra + lát cắt kịch bản.
+   * Đầu ra mỗi shot: Scene ID, Duration (giây + frame 17n+5), Prompt,
+   * First/Last frame prompt, Negative constraints.
+   */
+  async convertScript(script: ScriptDoc, params: ProjectParams): Promise<Shot[]> {
+    const task = [
       this.promptFor('breakdownShots'),
-      `Kịch bản: ${JSON.stringify(script)}`,
-      this.paramsText(params),
-      'Trả về DUY NHẤT một mảng JSON các cảnh quay: [{"id":"S1","framesUsed":96,"join":"CONTINUE|NEW_ANGLE|FL2VA_LOCK","camera":"góc máy và chuyển động máy","lens":"ống kính","lighting":"ánh sáng","composition":"bố cục","actionAxis":"trục hành động","firstFrame":"mô tả khung hình đầu","lastFrame":"mô tả khung hình cuối","dialogue":{"speaker":"...","line":"..."}}] — framesUsed là số frame ở 24fps, mỗi shot dưới 120 frame, tổng framesUsed khớp thời lượng mục tiêu.',
-    ].join('\n\n')
-    const r = await this.call(prompt, false)
-    return extractJson<Shot[]>(r.text)
-  }
-
-  async writePrompts(shots: Shot[], script: ScriptDoc, params: ProjectParams): Promise<Shot[]> {
-    // Prompt video do Agent viết (app không phải AI, không tự sáng tạo nội dung).
-    // Thiếu prompt shot nào thì gọi lại một lần; vẫn thiếu thì báo lỗi rõ ràng,
-    // app không tự dựng prompt thay Agent.
-    const prompt = [
       this.promptFor('writePrompts'),
-      `Kịch bản: ${script.title} — ${script.logline}`,
+    ].join(' ')
+    const prompt = [
+      this.modelProfile(),
+      `Task: Convert script into video prompts.\n${task}`,
+      CONVERSION_RULES,
+      CONVERSION_OUTPUT_SCHEMA,
       this.paramsText(params),
-      `Các shot quay: ${JSON.stringify(shots)}`,
-      'Trả về DUY NHẤT JSON: {"<shotId>":"prompt H3 tiếng Anh"}',
+      `Script: ${JSON.stringify(scriptSliceForConversion(script))}`,
     ].join('\n\n')
+
+    interface RawShot {
+      id?: string
+      beatId?: string
+      durationSec?: number
+      framesUsed?: number
+      join?: Shot['join']
+      sceneBlock?: string
+      camera?: string
+      lens?: string
+      lighting?: string
+      composition?: string
+      actionAxis?: string
+      action?: string
+      prompt?: string
+      promptH3?: string
+      firstFramePrompt?: string
+      lastFramePrompt?: string
+      firstFrame?: string
+      lastFrame?: string
+      negativeConstraints?: string
+      dialogue?: { speaker: string; line: string }
+    }
+    const normalize = (raw: RawShot[]): Shot[] =>
+      raw.map((s, i) => {
+        const fromDuration = s.durationSec ? Math.round(s.durationSec * 24) : 0
+        const framesUsed = Math.min(
+          MAX_FRAMES_PER_SHOT,
+          Math.max(12, Math.round(s.framesUsed || fromDuration || 72)),
+        )
+        const negative = (s.negativeConstraints ?? '').trim()
+        const basePrompt = (s.prompt ?? s.promptH3 ?? '').trim()
+        const promptH3 = basePrompt
+          ? negative && !/avoid:/i.test(basePrompt)
+            ? `${basePrompt} Avoid: ${negative}.`
+            : basePrompt
+          : basePrompt
+        const firstFramePrompt = (s.firstFramePrompt ?? s.firstFrame ?? '').trim() || undefined
+        const lastFramePrompt = (s.lastFramePrompt ?? s.lastFrame ?? '').trim() || undefined
+        return {
+          id: s.id && s.id !== 'undefined' ? s.id : `S${i + 1}`,
+          beatId: s.beatId,
+          framesUsed,
+          durationSec: Math.round((framesUsed / 24) * 100) / 100,
+          join: s.join === 'CONTINUE' || s.join === 'FL2VA_LOCK' ? s.join : 'NEW_ANGLE',
+          sceneBlock: s.sceneBlock,
+          action: s.action,
+          camera: s.camera,
+          lens: s.lens,
+          lighting: s.lighting,
+          composition: s.composition,
+          actionAxis: s.actionAxis,
+          dialogue: s.dialogue,
+          promptH3: promptH3 || undefined,
+          firstFramePrompt,
+          lastFramePrompt,
+          firstFrame: firstFramePrompt,
+          lastFrame: lastFramePrompt,
+          negativeConstraints: negative || undefined,
+        }
+      })
+
+    // Prompt video là nội dung sáng tạo của Agent: thiếu prompt shot nào thì
+    // gọi lại một lần; vẫn thiếu thì báo lỗi rõ ràng, app không tự dựng thay.
     let lastErr: Error | null = null
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        const r = await this.call(prompt, false)
-        const map = extractJson<Record<string, string>>(r.text)
-        const missing = shots.filter((s) => !map[s.id]?.trim())
-        if (missing.length === 0)
-          return shots.map((s) => ({ ...s, promptH3: map[s.id] }))
-        lastErr = new Error(`Agent thiếu prompt cho shot: ${missing.map((s) => s.id).join(', ')}`)
+        const r = await this.call(prompt, false, { thinking: 'medium', step: 'step3-convert' })
+        const shots = normalize(extractJson<RawShot[]>(r.text))
+        if (shots.length === 0) throw new Error('Agent không trả shot nào.')
+        const missing = shots.filter((s) => !s.promptH3?.trim() || !s.firstFramePrompt?.trim())
+        if (missing.length === 0) return shots
+        lastErr = new Error(
+          `Agent thiếu prompt/khung đầu cho shot: ${missing.map((s) => s.id).join(', ')}`,
+        )
       } catch (e) {
         lastErr = e instanceof Error ? e : new Error(String(e))
       }
     }
-    throw new Error(`Agent chưa viết được prompt video H3 (${lastErr?.message ?? ''}). Thử lại sau ít phút.`)
+    throw new Error(`Agent chưa chuyển thể được kịch bản thành shot + prompt (${lastErr?.message ?? ''}). Thử lại sau ít phút.`)
   }
 
   /** Gọi Gemini đa phương thức (text + ảnh/audio inline base64). */
   protected async callMedia(
     prompt: string,
-    media: { mime: string; dataBase64: string }[]
+    media: { mime: string; dataBase64: string }[],
+    callOpts: AgentCallOptions = {},
   ): Promise<string> {
     if (!this.cfg.apiKey) throw new Error('Chưa nhập API key của Agent trong Cài đặt.')
+    const step = callOpts.step ?? 'agent-media'
     const models = [this.cfg.model || 'gemini-3.8-flash', FALLBACK_MODEL]
     let lastErr: Error | null = null
     for (const model of models) {
@@ -294,18 +533,44 @@ export class GeminiAgent implements AgentProvider {
         const res = await fetch(url, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'x-goog-api-key': this.cfg.apiKey },
-          body: JSON.stringify({ contents: [{ parts }] }),
+          body: JSON.stringify({
+            contents: [{ parts }],
+            generationConfig: {
+              maxOutputTokens: MAX_OUTPUT_TOKENS,
+              ...(this.thinkingUnsupported
+                ? {}
+                : { thinkingConfig: { thinkingLevel: (callOpts.thinking ?? 'low').toUpperCase() } }),
+            },
+          }),
           signal: AbortSignal.timeout(120_000),
         })
         if (!res.ok) {
           const txt = await res.text().catch(() => '')
+          if (res.status === 400 && /thinking/i.test(txt) && !this.thinkingUnsupported) {
+            this.thinkingUnsupported = true
+            log('warn', `Model ${model} không nhận thinkingLevel (media) — tắt cấu hình thinking và thử lại`)
+            return this.callMedia(prompt, media, callOpts)
+          }
           throw new Error(`Gemini HTTP ${res.status}: ${txt.slice(0, 300)}`)
         }
         const data = (await res.json()) as {
           candidates?: { content?: { parts?: { text?: string }[] } }[]
+          usageMetadata?: {
+            promptTokenCount?: number
+            candidatesTokenCount?: number
+            thoughtsTokenCount?: number
+            cachedContentTokenCount?: number
+          }
         }
         const text = (data.candidates?.[0]?.content?.parts ?? []).map((p) => p.text ?? '').join('')
         if (!text) throw new Error('Gemini trả về rỗng.')
+        this.recordUsage(step, model, {
+          promptTokens: data.usageMetadata?.promptTokenCount ?? 0,
+          outputTokens: data.usageMetadata?.candidatesTokenCount ?? 0,
+          thoughtsTokens: data.usageMetadata?.thoughtsTokenCount ?? 0,
+          cachedTokens: data.usageMetadata?.cachedContentTokenCount ?? 0,
+          model,
+        }, false)
         return text
       } catch (e) {
         lastErr = e instanceof Error ? e : new Error(String(e))
@@ -320,34 +585,97 @@ export class GeminiAgent implements AgentProvider {
   private async visionScore(prompt: string, media: { mime: string; dataBase64: string }[]): Promise<VisionScore> {
     const text = await this.callMedia(
       `${prompt}\nTrả về DUY NHẤT JSON: {"score":0,"pass":true,"reasons":["..."]} — score 0..10, pass khi score>=7 và không lỗi nghiêm trọng, reasons nêu lỗi cụ thể bằng tiếng Việt.`,
-      media
+      media,
+      { thinking: 'low', step: 'vision-score' },
     )
     return parseVisionScore(extractJson<unknown>(text))
   }
 
   async needsConsistentCharacter(script: ScriptDoc, params: ProjectParams) {
     const prompt = [
-      'Đọc kịch bản video sau và trả lời: video có NGƯỜI hoặc SINH VẬT (thú cưng, nhân vật hoạt hình...) xuất hiện lặp lại qua nhiều shot, cần giữ nguyên nhận diện nhất quán hay không?',
-      'Chỉ trả true khi có một nhân vật/sinh vật chính cụ thể phải giống nhau ở mọi shot. Phong cảnh, đồ vật, xe cộ, thiên nhiên thuần túy thì false.',
-      params.character ? `Người dùng đã khai nhân vật chính: ${params.character}` : '',
-      `Kịch bản: ${JSON.stringify(script)}`,
-      'Trả về DUY NHẤT JSON: {"value":true,"reason":"một câu ngắn"}',
+      'Read the video script and answer: does a PERSON or CREATURE (pet, animated character...) recur across shots needing consistent identity?',
+      'Return true only when one specific main character/creature must look the same in every shot. Pure scenery, objects, vehicles, nature: false.',
+      params.character ? `User declared main character: ${params.character}` : '',
+      `Script: ${JSON.stringify(scriptSliceForCharacter(script))}`,
+      'Return ONLY JSON: {"value":true,"reason":"one short sentence in Vietnamese"}',
     ]
       .filter(Boolean)
       .join('\n\n')
-    const r = await this.call(prompt, false)
+    const r = await this.call(prompt, false, { thinking: 'low', step: 'step3-character-check' })
     const parsed = extractJson<{ value: boolean; reason: string }>(r.text)
     return { value: Boolean(parsed.value) || Boolean(params.character?.trim()), reason: parsed.reason ?? '' }
+  }
+
+  async characterRequirement(script: ScriptDoc, params: ProjectParams): Promise<CharacterRequirement | null> {
+    const prompt = [
+      this.promptFor('characterRequirement'),
+      params.character ? `User declared main character: ${params.character}` : '',
+      `Script: ${JSON.stringify(scriptSliceForCharacter(script))}`,
+      'Return ONLY JSON: {"hasCharacter":true,"gender":"female|male|creature","ageMin":20,"ageMax":30,"role":"short role in English","persona":"short persona in English","suggestedName":"Vietnamese name if a new character must be created","appearanceTags":["short english appearance tags"]}',
+    ]
+      .filter(Boolean)
+      .join('\n\n')
+    const r = await this.call(prompt, false, { thinking: 'low', step: 'step3-character-requirement' })
+    const parsed = extractJson<{
+      hasCharacter?: boolean
+      gender?: string
+      ageMin?: number
+      ageMax?: number
+      role?: string
+      persona?: string
+      suggestedName?: string
+      appearanceTags?: string[]
+    }>(r.text)
+    if (parsed.hasCharacter === false) return null
+    const gender = parsed.gender === 'male' || parsed.gender === 'creature' ? parsed.gender : 'female'
+    const ageMin = Math.max(0, Math.min(120, Math.round(parsed.ageMin ?? 20)))
+    const ageMax = Math.max(ageMin, Math.min(120, Math.round(parsed.ageMax ?? ageMin + 10)))
+    return {
+      gender,
+      ageMin,
+      ageMax,
+      role: String(parsed.role ?? ''),
+      persona: String(parsed.persona ?? ''),
+      kind: gender === 'creature' ? 'creature' : 'human',
+      suggestedName: parsed.suggestedName ? String(parsed.suggestedName) : undefined,
+      appearanceTags: Array.isArray(parsed.appearanceTags) ? parsed.appearanceTags.map(String) : undefined,
+    }
+  }
+
+  async rankCharacters(
+    requirement: CharacterRequirement,
+    candidates: CharacterRecord[],
+    params: ProjectParams,
+  ): Promise<{ characterId: string; reason: string }> {
+    if (candidates.length === 0) throw new Error('Không có ứng viên nhân vật để xếp hạng.')
+    if (candidates.length === 1) {
+      return { characterId: candidates[0].id, reason: 'Chỉ một nhân vật trong kho khớp giới tính và lứa tuổi.' }
+    }
+    const prompt = [
+      this.promptFor('rankCharacters'),
+      `Requirement: gender=${requirement.gender}, age ${requirement.ageMin}-${requirement.ageMax}, role=${requirement.role}, persona=${requirement.persona}`,
+      `Video: ${this.paramsText(params)}`,
+      `Candidates:\n${formatCandidatesForRanking(candidates)}`,
+      'Return ONLY JSON: {"characterId":"best candidate id","reason":"one short sentence in Vietnamese"}',
+    ].join('\n\n')
+    const r = await this.call(prompt, false, { thinking: 'low', step: 'step3-character-rank' })
+    const parsed = extractJson<{ characterId?: string; reason?: string }>(r.text)
+    const picked = candidates.find((c) => c.id === parsed.characterId)
+    if (!picked) {
+      log('warn', `Agent xếp hạng trả id lạ (${parsed.characterId}) — lấy ứng viên đầu danh sách`)
+      return { characterId: candidates[0].id, reason: 'Agent trả lựa chọn không hợp lệ, app lấy ứng viên đầu danh sách.' }
+    }
+    return { characterId: picked.id, reason: parsed.reason ?? '' }
   }
 
   async designCharacter(params: ProjectParams, script: ScriptDoc): Promise<CharacterBrief> {
     const prompt = [
       this.promptFor('designCharacter'),
-      `Kịch bản: ${JSON.stringify({ title: script.title, style: script.style, logline: script.logline, beats: script.beats.map((b) => ({ title: b.title, visual: b.visual ?? b.action })) })}`,
+      `Script: ${JSON.stringify({ title: script.title, style: script.style, logline: script.logline, beats: script.beats.map((b) => ({ title: b.title, visual: b.visual ?? b.action })) })}`,
       this.paramsText(params),
-      'Trả về DUY NHẤT JSON: {"kind":"human|creature","description":"mô tả ngoại hình nhân vật tiếng Anh","outfit":"trang phục chuẩn tiếng Anh dùng xuyên suốt (sinh vật không mặc đồ thì để trống)","moleSide":"none|left|right","frontPrompt":"prompt tiếng Anh tạo ảnh close-up chính diện nhân vật chính"}',
+      'Return ONLY JSON: {"kind":"human|creature","description":"English character appearance","outfit":"English standard outfit used throughout (empty if creature wears none)","moleSide":"none|left|right","frontPrompt":"English prompt for a front close-up image of the main character"}',
     ].join('\n\n')
-    const r = await this.call(prompt, false)
+    const r = await this.call(prompt, false, { thinking: 'medium', step: 'step4-design-character' })
     const brief = extractJson<CharacterBrief>(r.text)
     return {
       description: String(brief.description ?? ''),
@@ -360,8 +688,9 @@ export class GeminiAgent implements AgentProvider {
 
   async translatePrompt(text: string): Promise<string> {
     const { text: out } = await this.call(
-      `Dịch đoạn mô tả ảnh sau sang tiếng Anh để làm prompt tạo ảnh, giữ nguyên mọi chi tiết về góc máy, ống kính, ánh sáng, bố cục và vật thể, viết thành văn xuôi liền mạch không nhãn mục, không thêm bớt nội dung. Chỉ trả về bản dịch:\n\n${text}`,
+      `Translate this image description to English as an image prompt. Keep every detail of camera, lens, lighting, composition and objects. Flowing prose, no labels, nothing added or removed. Return only the translation:\n\n${text}`,
       false,
+      { thinking: 'low', step: 'translate' },
     )
     return out.trim()
   }
@@ -376,14 +705,14 @@ export class GeminiAgent implements AgentProvider {
     const prompt = [
       this.promptFor('writeKeyframePrompts'),
       hasAttachments
-        ? 'có ảnh đính kèm: mỗi prompt phải có ghi chú sử dụng ảnh đính kèm làm tham chiếu'
+        ? 'Attachments exist: each prompt must note using the attached images as reference'
         : '',
       brief
         ? 'Nhân vật đã có ảnh close-up chính diện làm Picture 1: prompt gọi nhân vật là "the character from Picture 1"'
         : '',
-      `Kịch bản: ${script.title} — ${script.logline}`,
+      `Script: ${script.title} — ${script.logline}`,
       this.paramsText(params),
-      `Các shot: ${JSON.stringify(
+      `Shots: ${JSON.stringify(
         shots.map((s) => ({
           id: s.id,
           join: s.join,
@@ -396,13 +725,13 @@ export class GeminiAgent implements AgentProvider {
           lastFrame: s.lastFrame,
         })),
       )}`,
-      'Trả về DUY NHẤT JSON: {"S1":{"first":"prompt first frame","last":"prompt last frame nếu FL2VA_LOCK"}}',
+      'Return ONLY JSON: {"S1":{"first":"first frame prompt","last":"last frame prompt if FL2VA_LOCK"}}',
     ]
       .filter(Boolean)
       .join('\n\n')
     const parse = (text: string) =>
       extractJson<Record<string, { first: string; last?: string }>>(text)
-    let out = parse((await this.call(prompt, false)).text)
+    let out = parse((await this.call(prompt, false, { thinking: 'low', step: 'step7-keyframe-prompts' })).text)
     // Khóa thao tác: có ảnh đính kèm thì prompt phải có ghi chú sử dụng ảnh đính kèm.
     const mentionsRef = (s?: string) =>
       /attached|reference image|picture 1|ảnh đính kèm|ảnh tham chiếu/i.test(s ?? '')
@@ -414,8 +743,9 @@ export class GeminiAgent implements AgentProvider {
       )
     if (hasAttachments && missingNote()) {
       const retry = await this.call(
-        `${prompt}\n\nBản trước thiếu ghi chú sử dụng ảnh đính kèm ở một số prompt. Viết lại toàn bộ JSON, mỗi prompt phải ghi rõ sử dụng ảnh đính kèm làm tham chiếu.`,
+        `${prompt}\n\nThe previous version lacked attachment-reference notes in some prompts. Rewrite the full JSON; every prompt must state it uses the attached images as reference.`,
         false,
+        { thinking: 'low', step: 'step7-keyframe-prompts' },
       )
       out = parse(retry.text)
       if (missingNote()) {
@@ -433,12 +763,4 @@ export class GeminiAgent implements AgentProvider {
     }
     return out
   }
-
-
-
-
-
-
-
-
 }

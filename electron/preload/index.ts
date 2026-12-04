@@ -35,6 +35,10 @@ const api = {
     ipcRenderer.invoke('project:regenerate-datasheet-angle', projectId, angle),
   redoStage: (projectId: string, step: string): Promise<ProjectState | null> =>
     ipcRenderer.invoke('project:redo-stage', projectId, step),
+  listCharacters: (): Promise<import('../../src/lib/pipeline/characters').CharacterRecord[]> =>
+    ipcRenderer.invoke('characters:list'),
+  setCharacter: (projectId: string, characterId: string | null): Promise<ProjectState | null> =>
+    ipcRenderer.invoke('project:set-character', projectId, characterId),
   updateShot: (projectId: string, shotId: string, patch: { promptH3?: string; firstFrame?: string; lastFrame?: string }): Promise<ProjectState | null> =>
     ipcRenderer.invoke('project:update-shot', projectId, shotId, patch),
   updateFrontPrompt: (projectId: string, text: string): Promise<ProjectState | null> =>

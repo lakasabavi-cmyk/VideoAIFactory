@@ -9,98 +9,88 @@
 - Ước lượng: 5 shot, 23.4 phút render, 1 batch
 
 ## Ý tưởng Agent gợi ý (chưa kiểm chứng ngày — stub)
-- **Gió trêu người đạp xe** — Một cô gái đạp xe thong thả (Cô gái đạp xe ven hồ buổi sáng), gió hất mũ, cô đứng lên bàn đạp thả trôi, ngoái cười giơ ngón cái và đánh võng khép vòng. (Hook: Gió hất vành mũ ngay 2 giây đầu, cô ấy chộp lại rồi phá cười)
-- **Cuộc đua với chiếc lá** — Cô gái (Cô gái đạp xe ven hồ buổi sáng) đuổi theo một chiếc lá bị gió cuốn, bắt kịp ở khúc cua và cài lá lên vành mũ. (Hook: Chiếc lá bay vượt qua xe, cô ấy tăng tốc đuổi theo)
-- **Chào buổi sáng ven hồ** — Cô gái (Cô gái đạp xe ven hồ buổi sáng) đạp xe đón bình minh, dừng lại ngắm mặt hồ và quay lại cười với máy quay. (Hook: Cô ấy vẫy tay chào máy quay khi mặt trời vừa lên)
+- **Khoảnh khắc bất ngờ** — Cô gái đạp xe ven hồ buổi sáng. Một chi tiết bất ngờ làm mọi thứ lệch khỏi dự định, nhân vật xoay xở rồi kết bằng nụ cười. (Hook: Điều bất ngờ xảy ra ngay 2 giây đầu, nhân vật phản ứng phá cười)
+- **Thử thách nhỏ** — Cô gái đạp xe ven hồ buổi sáng. Nhân vật thử làm theo cách khó hơn thường ngày, suýt hỏng ở giữa rồi gỡ được ở giây cuối. (Hook: Nhân vật tự đặt một thử thách nhỏ và bắt đầu ngay)
+- **Góc nhìn khác** — Cô gái đạp xe ven hồ buổi sáng. Câu chuyện mở từ một góc nhìn lạ, dần hé lộ toàn cảnh và khép lại bằng khoảnh khắc ấm áp. (Hook: Máy quay mở ở góc ít ai để ý, rồi hé lộ toàn cảnh)
 
-Ý tưởng đã duyệt: **Gió trêu người đạp xe**
+Ý tưởng đã duyệt: **Khoảnh khắc bất ngờ**
 
 ## Phân tích ý tưởng
-Ý tưởng "Một cô gái đạp xe thong thả (Cô gái đạp xe ven hồ buổi sáng), gió hất mũ, cô đứng lên bàn đạp thả trôi, ngoái cười giơ ngón cái và đánh võng khép vòng." hợp kiểu short, thời lượng 16s: hook rõ ở đầu, một nhân vật chính, bối cảnh đơn giản, động tác dạy bằng chữ được.
-- Rủi ro: Tay gần mặt khi chộp mũ dễ biến dạng ngón tay — giữ shot ngắn và thêm take dự phòng.
+Ý tưởng "Cô gái đạp xe ven hồ buổi sáng. Một chi tiết bất ngờ làm mọi thứ lệch khỏi dự định, nhân vật xoay xở rồi kết bằng nụ cười." hợp kiểu short, thời lượng 16s: hook rõ ở đầu, một nhân vật chính, bối cảnh đơn giản, động tác dạy bằng chữ được.
+- Rủi ro: Động tác tay gần mặt dễ biến dạng ngón tay — giữ shot ngắn và thêm take dự phòng.
 
-## Kịch bản: Gió trêu người đạp xe
-Một cô gái đạp xe thong thả (Cô gái đạp xe ven hồ buổi sáng), gió hất mũ, cô đứng lên bàn đạp thả trôi, ngoái cười giơ ngón cái và đánh võng khép vòng.
+## Kịch bản: Cô gái đạp xe ven hồ buổi sáng. Một chi tiết bất ngờ làm mọi
+Cô gái đạp xe ven hồ buổi sáng. Một chi tiết bất ngờ làm mọi thứ lệch khỏi dự định, nhân vật xoay xở rồi kết bằng nụ cười.
 Khả thi: lam_duoc, điểm 15/16
-1. **Mở đầu, gió hất mũ** — Cô gái đạp xe thong thả, tay phải vung như tay chạy bộ; gió bắt đầu hất vành mũ, mắt mở to.
-2. **Chộp mũ, phá cười** — Tay phải chộp vành mũ ấn xuống, cô phá ra cười, tay chảy về nhịp vung.
-   Thoại: "Ui, gió làm gì mũ tớ thế!"
-3. **Đứng lên thả trôi** — Cô đứng lên bàn đạp giữ ngang, xe thả trôi, tay lướt trong gió, nhắm mắt một thoáng rồi ngồi lại.
-4. **Ngoái cười, giơ ngón cái** — Đạp lại đều, ngoái nhìn máy quay cười và giơ ngón cái.
-   Thoại: "Đẹp không? Đi tiếp nhé!"
-5. **Đánh võng, khép vòng** — Đánh võng chữ S hai tay trên ghi-đông, ngoái lại một lần, về giữa đường như mở đầu.
+1. **Mở đầu** — Cô gái trẻ, mũ lưỡi trai bước vào khung, điều bất ngờ đầu tiên xảy ra, ánh mắt mở to.
+2. **Phản ứng** — Cô gái trẻ, mũ lưỡi trai phản ứng nhanh, tay đưa lên theo phản xạ rồi phá ra cười.
+   Thoại: "Ơ, chuyện gì thế này!"
+3. **Diễn biến chính** — Cô gái trẻ, mũ lưỡi trai tiếp tục hành động chính của ý tưởng với nhịp rõ ràng, cơ thể thả lỏng.
+4. **Khoảnh khắc sáng** — Cô gái trẻ, mũ lưỡi trai ngoái nhìn máy quay, cười tươi và giơ ngón cái.
+   Thoại: "Đẹp không? Xem tiếp nhé!"
+5. **Kết vòng** — Cô gái trẻ, mũ lưỡi trai khép lại hành động, trở về tư thế gần mở đầu để nối loop.
 
 ## Shot plan + prompt H3
 ### S1 · 96 frame · FL2VA_LOCK · nhịp beat-1
-- Framing & Angles: trước mặt, máy ngang hông hơi thấp (toan_than)
-- Camera Movements: bám theo lùi đều trước xe, giữ khoảng cách không đổi
-- Composition & Lens: 50mm f/2.8 — nhân vật giữa khung, mắt ở 1/3 trên, hồ và hàng cây làm nền sâu
-- Lighting & Color: Sáng sớm mềm, mặt trời thấp phía đông, tông ấm nhẹ
-- Blocking: ở trung cảnh giữa khung trên xe, mặt hồ ở hậu cảnh
-- Trục hành động: trục dọc đường ven hồ; máy phía trước xe; di chuyển tiến về phía máy; mắt nhìn thẳng về phía máy
-- First frame: Toàn thân trên xe, tay phải đang vung, mặt bình thản
-- Last frame: Vành mũ vừa bật lên, mắt mở to
+- Góc máy: toàn thân trước mặt 3/4, máy ngang hông hơi thấp, bám theo lùi đều giữ khoảng cách không đổi
+- Ống kính: 50mm f/2.8 · Bố cục: nhân vật giữa khung, mắt ở 1/3 trên, bối cảnh sâu phía sau
+- Ánh sáng: Sáng tự nhiên mềm, tông ấm nhẹ, giữ liên tục trong cùng khối cảnh
+- Trục hành động: trục dọc bối cảnh, máy phía trước nhân vật, tiến về phía máy, nhìn thẳng về phía máy
+- First frame: Toàn thân ở Đường ven hồ buổi sáng, tư thế bình thản
+- Last frame: Điều bất ngờ vừa xảy ra, mắt mở to
 
 ```text
-integrated_multimodal_description: [Shot 1] Photorealistic cinematic shot, full body shot, head to shoes in frame, trước mặt, máy ngang hông hơi thấp. Camera: bám theo lùi đều trước xe, giữ khoảng cách không đổi. Lens 50mm at f/2.8; composition: nhân vật giữa khung, mắt ở 1/3 trên, hồ và hàng cây làm nền sâu. Lighting and color: Sáng sớm mềm, mặt trời thấp phía đông, tông ấm nhẹ. Blocking: <Subject 1> ở trung cảnh giữa khung trên xe, mặt hồ ở hậu cảnh. Action axis: trục dọc đường ven hồ; camera on phía trước xe; subject moves tiến về phía máy; eyeline nhìn thẳng về phía máy. Action: Cô gái đạp xe thong thả, tay phải vung như tay chạy bộ; gió bắt đầu hất vành mũ, mắt mở to. First frame: Toàn thân trên xe, tay phải đang vung, mặt bình thản Last frame: Vành mũ vừa bật lên, mắt mở to Smooth steady motion, no sudden gestures, no scene change inside the shot, no camera shake, no distortion.
+integrated_multimodal_description: [Shot 1] Photorealistic cinematic shot. Camera: toàn thân trước mặt 3/4, máy ngang hông hơi thấp, bám theo lùi đều giữ khoảng cách không đổi. Lens: 50mm f/2.8. Lighting: Sáng tự nhiên mềm, tông ấm nhẹ, giữ liên tục trong cùng khối cảnh. Composition: nhân vật giữa khung, mắt ở 1/3 trên, bối cảnh sâu phía sau. Action axis: trục dọc bối cảnh, máy phía trước nhân vật, tiến về phía máy, nhìn thẳng về phía máy. Action: <Subject 1> Cô gái trẻ, mũ lưỡi trai bước vào khung, điều bất ngờ đầu tiên xảy ra, ánh mắt mở to. First frame: Toàn thân ở Đường ven hồ buổi sáng, tư thế bình thản Last frame: Điều bất ngờ vừa xảy ra, mắt mở to Smooth steady motion, no sudden gestures, no scene change inside the shot, no camera shake, no distortion. Avoid: extra people, readable text, distorted hands.
 ```
 
 ### S2 · 48 frame · CONTINUE · nhịp beat-2
-- Framing & Angles: trước mặt, máy ngang hông hơi thấp (toan_than)
-- Camera Movements: bám theo lùi đều trước xe, giữ khoảng cách không đổi
-- Composition & Lens: 50mm f/2.8 — nhân vật giữa khung, mắt ở 1/3 trên, hồ và hàng cây làm nền sâu
-- Lighting & Color: Sáng sớm mềm, mặt trời thấp phía đông, tông ấm nhẹ
-- Blocking: ở trung cảnh giữa khung trên xe, tay phải đưa lên vành mũ
-- Trục hành động: trục dọc đường ven hồ; máy phía trước xe; di chuyển tiến về phía máy; mắt nhìn thẳng về phía máy
+- Góc máy: toàn thân trước mặt 3/4, máy ngang hông hơi thấp, bám theo lùi đều giữ khoảng cách không đổi
+- Ống kính: 50mm f/2.8 · Bố cục: nhân vật giữa khung, mắt ở 1/3 trên, bối cảnh sâu phía sau
+- Ánh sáng: Sáng tự nhiên mềm, tông ấm nhẹ, giữ liên tục trong cùng khối cảnh
+- Trục hành động: trục dọc bối cảnh, máy phía trước nhân vật, tiến về phía máy, nhìn thẳng về phía máy
 - First frame: Frame trích từ S1 (frame N−3)
-- Last frame: Đang cười, tay đã về nhịp vung
-- Thoại: "Ui, gió làm gì mũ tớ thế!"
+- Last frame: Đang cười, tay đã về nhịp tự nhiên
+- Thoại: "Ơ, chuyện gì thế này!"
 
 ```text
-integrated_multimodal_description: [Shot 1] Photorealistic cinematic shot, full body shot, head to shoes in frame, trước mặt, máy ngang hông hơi thấp. Camera: bám theo lùi đều trước xe, giữ khoảng cách không đổi. Lens 50mm at f/2.8; composition: nhân vật giữa khung, mắt ở 1/3 trên, hồ và hàng cây làm nền sâu. Lighting and color: Sáng sớm mềm, mặt trời thấp phía đông, tông ấm nhẹ. Blocking: <Subject 1> ở trung cảnh giữa khung trên xe, tay phải đưa lên vành mũ. Action axis: trục dọc đường ven hồ; camera on phía trước xe; subject moves tiến về phía máy; eyeline nhìn thẳng về phía máy. Action: Tay phải chộp vành mũ ấn xuống, cô phá ra cười, tay chảy về nhịp vung. First frame: Frame trích từ S1 (frame N−3) Last frame: Đang cười, tay đã về nhịp vung Subject 1 says in Vietnamese, clearly lip-synced: "Ui, gió làm gì mũ tớ thế!" Smooth steady motion, no sudden gestures, no scene change inside the shot, no camera shake, no distortion.
+integrated_multimodal_description: [Shot 1] Photorealistic cinematic shot. Camera: toàn thân trước mặt 3/4, máy ngang hông hơi thấp, bám theo lùi đều giữ khoảng cách không đổi. Lens: 50mm f/2.8. Lighting: Sáng tự nhiên mềm, tông ấm nhẹ, giữ liên tục trong cùng khối cảnh. Composition: nhân vật giữa khung, mắt ở 1/3 trên, bối cảnh sâu phía sau. Action axis: trục dọc bối cảnh, máy phía trước nhân vật, tiến về phía máy, nhìn thẳng về phía máy. Action: <Subject 1> Cô gái trẻ, mũ lưỡi trai phản ứng nhanh, tay đưa lên theo phản xạ rồi phá ra cười. First frame: Frame trích từ S1 (frame N−3) Last frame: Đang cười, tay đã về nhịp tự nhiên Subject 1 says in Vietnamese, clearly lip-synced: "Ơ, chuyện gì thế này!" Smooth steady motion, no sudden gestures, no scene change inside the shot, no camera shake, no distortion. Avoid: extra people, readable text, distorted hands.
 ```
 
 ### S3 · 96 frame · NEW_ANGLE · nhịp beat-3
-- Framing & Angles: ngang sườn 3/4, máy ngang hông (toan_than)
-- Camera Movements: dolly ngang song song cùng tốc độ xe
-- Composition & Lens: 50mm f/2.8 — nhân vật lệch trái khung, khoảng trống phía trước hướng xe đi
-- Lighting & Color: Sáng sớm mềm, mặt trời thấp phía đông, tông ấm nhẹ
-- Blocking: ở trung cảnh, xe ngang khung, đường và hồ chạy ngang hậu cảnh
-- Trục hành động: trục ngang màn hình dọc đường; máy phía hồ nhìn vào bờ; di chuyển trái sang phải; mắt nhìn về phía trước hướng xe đi
-- First frame: Toàn thân nhìn ngang, đang ngồi đạp
-- Last frame: Vừa ngồi lại, chân bắt đầu đạp
+- Góc máy: toàn thân ngang sườn 3/4, máy ngang hông, dolly ngang song song cùng tốc độ nhân vật
+- Ống kính: 50mm f/2.8 · Bố cục: nhân vật lệch trái khung, khoảng trống phía trước hướng di chuyển
+- Ánh sáng: Sáng tự nhiên mềm, tông ấm nhẹ, giữ liên tục trong cùng khối cảnh
+- Trục hành động: trục ngang màn hình, máy phía trái trục, di chuyển trái sang phải, nhìn về phía trước
+- First frame: Toàn thân nhìn ngang, bắt đầu hành động chính
+- Last frame: Hành động chính vừa khép một nhịp
 
 ```text
-integrated_multimodal_description: [Shot 1] Photorealistic cinematic shot, full body shot, head to shoes in frame, ngang sườn 3/4, máy ngang hông. Camera: dolly ngang song song cùng tốc độ xe. Lens 50mm at f/2.8; composition: nhân vật lệch trái khung, khoảng trống phía trước hướng xe đi. Lighting and color: Sáng sớm mềm, mặt trời thấp phía đông, tông ấm nhẹ. Blocking: <Subject 1> ở trung cảnh, xe ngang khung, đường và hồ chạy ngang hậu cảnh. Action axis: trục ngang màn hình dọc đường; camera on phía hồ nhìn vào bờ; subject moves trái sang phải; eyeline nhìn về phía trước hướng xe đi. Action: Cô đứng lên bàn đạp giữ ngang, xe thả trôi, tay lướt trong gió, nhắm mắt một thoáng rồi ngồi lại. First frame: Toàn thân nhìn ngang, đang ngồi đạp Last frame: Vừa ngồi lại, chân bắt đầu đạp Smooth steady motion, no sudden gestures, no scene change inside the shot, no camera shake, no distortion.
+integrated_multimodal_description: [Shot 1] Photorealistic cinematic shot. Camera: toàn thân ngang sườn 3/4, máy ngang hông, dolly ngang song song cùng tốc độ nhân vật. Lens: 50mm f/2.8. Lighting: Sáng tự nhiên mềm, tông ấm nhẹ, giữ liên tục trong cùng khối cảnh. Composition: nhân vật lệch trái khung, khoảng trống phía trước hướng di chuyển. Action axis: trục ngang màn hình, máy phía trái trục, di chuyển trái sang phải, nhìn về phía trước. Action: <Subject 1> Cô gái trẻ, mũ lưỡi trai tiếp tục hành động chính của ý tưởng với nhịp rõ ràng, cơ thể thả lỏng. First frame: Toàn thân nhìn ngang, bắt đầu hành động chính Last frame: Hành động chính vừa khép một nhịp Smooth steady motion, no sudden gestures, no scene change inside the shot, no camera shake, no distortion. Avoid: extra people, readable text, distorted hands.
 ```
 
 ### S4 · 48 frame · CONTINUE · nhịp beat-4
-- Framing & Angles: ngang sườn 3/4, máy ngang hông (toan_than)
-- Camera Movements: dolly ngang song song cùng tốc độ xe
-- Composition & Lens: 50mm f/2.8 — nhân vật lệch trái khung, mắt nhìn về máy khi ngoái lại
-- Lighting & Color: Sáng sớm mềm, mặt trời thấp phía đông, tông ấm nhẹ
-- Blocking: ở trung cảnh, đầu ngoái về phía máy
-- Trục hành động: trục ngang màn hình dọc đường; máy phía hồ nhìn vào bờ; di chuyển trái sang phải; mắt ngoái nhìn về phía máy
+- Góc máy: toàn thân ngang sườn 3/4, máy ngang hông, dolly ngang song song cùng tốc độ nhân vật
+- Ống kính: 50mm f/2.8 · Bố cục: nhân vật lệch trái khung, khoảng trống phía trước hướng di chuyển
+- Ánh sáng: Sáng tự nhiên mềm, tông ấm nhẹ, giữ liên tục trong cùng khối cảnh
+- Trục hành động: trục ngang màn hình, máy phía trái trục, di chuyển trái sang phải, nhìn về phía trước
 - First frame: Frame trích từ S3 (frame N−3)
 - Last frame: Ngón cái giơ cao, cười tươi
-- Thoại: "Đẹp không? Đi tiếp nhé!"
+- Thoại: "Đẹp không? Xem tiếp nhé!"
 
 ```text
-integrated_multimodal_description: [Shot 1] Photorealistic cinematic shot, full body shot, head to shoes in frame, ngang sườn 3/4, máy ngang hông. Camera: dolly ngang song song cùng tốc độ xe. Lens 50mm at f/2.8; composition: nhân vật lệch trái khung, mắt nhìn về máy khi ngoái lại. Lighting and color: Sáng sớm mềm, mặt trời thấp phía đông, tông ấm nhẹ. Blocking: <Subject 1> ở trung cảnh, đầu ngoái về phía máy. Action axis: trục ngang màn hình dọc đường; camera on phía hồ nhìn vào bờ; subject moves trái sang phải; eyeline ngoái nhìn về phía máy. Action: Đạp lại đều, ngoái nhìn máy quay cười và giơ ngón cái. First frame: Frame trích từ S3 (frame N−3) Last frame: Ngón cái giơ cao, cười tươi Subject 1 says in Vietnamese, clearly lip-synced: "Đẹp không? Đi tiếp nhé!" Smooth steady motion, no sudden gestures, no scene change inside the shot, no camera shake, no distortion.
+integrated_multimodal_description: [Shot 1] Photorealistic cinematic shot. Camera: toàn thân ngang sườn 3/4, máy ngang hông, dolly ngang song song cùng tốc độ nhân vật. Lens: 50mm f/2.8. Lighting: Sáng tự nhiên mềm, tông ấm nhẹ, giữ liên tục trong cùng khối cảnh. Composition: nhân vật lệch trái khung, khoảng trống phía trước hướng di chuyển. Action axis: trục ngang màn hình, máy phía trái trục, di chuyển trái sang phải, nhìn về phía trước. Action: <Subject 1> Cô gái trẻ, mũ lưỡi trai ngoái nhìn máy quay, cười tươi và giơ ngón cái. First frame: Frame trích từ S3 (frame N−3) Last frame: Ngón cái giơ cao, cười tươi Subject 1 says in Vietnamese, clearly lip-synced: "Đẹp không? Xem tiếp nhé!" Smooth steady motion, no sudden gestures, no scene change inside the shot, no camera shake, no distortion. Avoid: extra people, readable text, distorted hands.
 ```
 
 ### S5 · 96 frame · NEW_ANGLE · nhịp beat-5
-- Framing & Angles: sau lưng chếch 3/4, máy ngang hông (toan_than)
-- Camera Movements: theo sau, giữ khoảng cách đều
-- Composition & Lens: 35mm f/4 — nhân vật giữa khung thấp, đường dẫn hình chữ S về phía trước
-- Lighting & Color: Sáng sớm mềm, mặt trời thấp phía đông, tông ấm nhẹ
-- Blocking: ở trung cảnh giữa khung, đường uốn chữ S ở tiền cảnh và hậu cảnh
-- Trục hành động: trục dọc đường; máy phía sau xe; di chuyển rời xa máy; mắt nhìn về phía trước, ngoái lại một lần
-- First frame: Sau lưng toàn thân, xe đi thẳng
-- Last frame: Xe thẳng giữa đường, tư thế gần frame mở đầu để nối loop
+- Góc máy: sau lưng toàn thân chếch 3/4, máy ngang hông, theo sau giữ khoảng cách đều
+- Ống kính: 35mm f/4 · Bố cục: nhân vật giữa khung thấp, đường dẫn về phía trước
+- Ánh sáng: Sáng tự nhiên mềm, tông ấm nhẹ, giữ liên tục trong cùng khối cảnh
+- Trục hành động: trục dọc bối cảnh, máy phía sau nhân vật, rời xa máy, nhìn về phía trước ngoái lại một lần
+- First frame: Sau lưng toàn thân, tư thế mở đầu nhịp kết
+- Last frame: Tư thế gần frame mở đầu để nối loop
 
 ```text
-integrated_multimodal_description: [Shot 1] Photorealistic cinematic shot, full body shot, head to shoes in frame, sau lưng chếch 3/4, máy ngang hông. Camera: theo sau, giữ khoảng cách đều. Lens 35mm at f/4; composition: nhân vật giữa khung thấp, đường dẫn hình chữ S về phía trước. Lighting and color: Sáng sớm mềm, mặt trời thấp phía đông, tông ấm nhẹ. Blocking: <Subject 1> ở trung cảnh giữa khung, đường uốn chữ S ở tiền cảnh và hậu cảnh. Action axis: trục dọc đường; camera on phía sau xe; subject moves rời xa máy; eyeline nhìn về phía trước, ngoái lại một lần. Action: Đánh võng chữ S hai tay trên ghi-đông, ngoái lại một lần, về giữa đường như mở đầu. First frame: Sau lưng toàn thân, xe đi thẳng Last frame: Xe thẳng giữa đường, tư thế gần frame mở đầu để nối loop Smooth steady motion, no sudden gestures, no scene change inside the shot, no camera shake, no distortion.
+integrated_multimodal_description: [Shot 1] Photorealistic cinematic shot. Camera: sau lưng toàn thân chếch 3/4, máy ngang hông, theo sau giữ khoảng cách đều. Lens: 35mm f/4. Lighting: Sáng tự nhiên mềm, tông ấm nhẹ, giữ liên tục trong cùng khối cảnh. Composition: nhân vật giữa khung thấp, đường dẫn về phía trước. Action axis: trục dọc bối cảnh, máy phía sau nhân vật, rời xa máy, nhìn về phía trước ngoái lại một lần. Action: <Subject 1> Cô gái trẻ, mũ lưỡi trai khép lại hành động, trở về tư thế gần mở đầu để nối loop. First frame: Sau lưng toàn thân, tư thế mở đầu nhịp kết Last frame: Tư thế gần frame mở đầu để nối loop Smooth steady motion, no sudden gestures, no scene change inside the shot, no camera shake, no distortion. Avoid: extra people, readable text, distorted hands.
 ```
 
 ## Chia batch tự động

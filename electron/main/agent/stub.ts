@@ -7,6 +7,11 @@ import type {
   ScriptDoc,
   Shot,
 } from '../../../src/lib/pipeline/types'
+import type {
+  CharacterRecord,
+  CharacterRequirement,
+} from '../../../src/lib/pipeline/characters'
+import type { TrendSlice } from '../../../src/lib/pipeline/trendSlice'
 import type { AgentProvider } from './types'
 
 const STUB_PASS: VisionScore = { score: 8.5, pass: true, reasons: ['Agent mẫu: chấm đạt cố định để test luồng.'] }
@@ -21,11 +26,28 @@ export class StubAgent implements AgentProvider {
   id = 'stub'
   label = 'Agent mẫu (stub, không gọi mạng)'
 
-  async suggestIdeas(params: ProjectParams): Promise<IdeaSuggestion[]> {
+  async suggestIdeas(params: ProjectParams, trends?: TrendSlice | null): Promise<IdeaSuggestion[]> {
     const topic = params.content.trim() || 'một khoảnh khắc đời thường đáng nhớ'
     const genreText = params.genres.join(', ') || 'đời thường'
     const character = params.character || 'Nhân vật chính'
     const setting = params.setting || 'Bối cảnh quen thuộc'
+    // Có kho trend: ý tưởng bám trend điểm cao nhất, kèm nhóm + khoảng trống mẫu.
+    if (trends && trends.trends.length > 0) {
+      return trends.trends.slice(0, 3).map((t, i) => ({
+        id: `idea-${i + 1}`,
+        title: t.topic,
+        hook: `Góc mới quanh "${t.topic}" cho ${topic}`,
+        summary: `${topic}. Lấy chủ đề đang nóng "${t.topic}" (${t.groupLabel}) làm điểm tựa, kể bằng góc nhìn riêng của kênh thay vì nhái video gốc.`,
+        whyTrend: `${t.groupLabel} · điểm ${t.baseScore.toFixed(2)} · vận tốc ${t.velocity.toFixed(2)}`,
+        characterHint: character,
+        settingHint: setting,
+        grounded: t.evidenceUrls.length > 0,
+        trendGroup: t.group,
+        sourceTrend: t.topic,
+        gapNote: 'Agent mẫu: khoảng trống mẫu để test luồng kho trend.',
+        angle: 'Agent mẫu: góc làm mới mẫu.',
+      }))
+    }
     return [
       {
         id: 'idea-1',
@@ -191,6 +213,58 @@ export class StubAgent implements AgentProvider {
 
   async writePrompts(shots: Shot[], _script: ScriptDoc, params: ProjectParams): Promise<Shot[]> {
     return shots.map((s) => ({ ...s, promptH3: s.promptH3 ?? buildH3Prompt(s, params) }))
+  }
+
+  async convertScript(script: ScriptDoc, params: ProjectParams): Promise<Shot[]> {
+    const shots = await this.breakdownShots(script, params)
+    const withPrompts = await this.writePrompts(shots, script, params)
+    return withPrompts.map((s) => {
+      const negative = 'extra people, readable text, distorted hands'
+      const firstFramePrompt = `Photorealistic first frame: ${s.firstFrame ?? s.action ?? ''}. ${s.camera ?? ''}. ${s.lighting ?? ''}. ${s.composition ?? ''}.`
+      const lastFramePrompt =
+        s.join === 'FL2VA_LOCK'
+          ? `Photorealistic last frame: ${s.lastFrame ?? s.action ?? ''}. ${s.camera ?? ''}. ${s.lighting ?? ''}. ${s.composition ?? ''}.`
+          : undefined
+      return {
+        ...s,
+        durationSec: Math.round((s.framesUsed / 24) * 100) / 100,
+        promptH3: s.promptH3 ? `${s.promptH3} Avoid: ${negative}.` : s.promptH3,
+        firstFramePrompt,
+        lastFramePrompt,
+        negativeConstraints: negative,
+      }
+    })
+  }
+
+  async characterRequirement(script: ScriptDoc, params: ProjectParams): Promise<CharacterRequirement | null> {
+    const needs = await this.needsConsistentCharacter(script, params)
+    if (!needs.value) return null
+    const text = `${params.character ?? ''} ${script.title} ${script.logline} ${script.beats.map((b) => `${b.title} ${b.action}`).join(' ')}`.toLowerCase()
+    const isCreature = /(con mèo|con chó|chú mèo|chú chó|pet|mèo|chó)/.test(text) && !/(cô gái|chàng trai|người|nhân vật|cô bé|cậu bé)/.test(text)
+    const isMale = /(chàng trai|người đàn ông|cậu bé|anh chàng|nam)/.test(text)
+    return {
+      gender: isCreature ? 'creature' : isMale ? 'male' : 'female',
+      ageMin: 20,
+      ageMax: 30,
+      role: 'main character',
+      persona: 'friendly, energetic',
+      kind: isCreature ? 'creature' : 'human',
+      suggestedName: 'Nhân vật mẫu',
+      appearanceTags: ['asian', 'natural look'],
+    }
+  }
+
+  async rankCharacters(
+    _requirement: CharacterRequirement,
+    candidates: CharacterRecord[],
+    _params: ProjectParams,
+  ): Promise<{ characterId: string; reason: string }> {
+    // Agent mẫu: ưu tiên char đã có đủ tài sản, sau đó ít dùng nhất.
+    const sorted = [...candidates].sort((a, b) => {
+      const assetScore = (c: CharacterRecord) => (c.datasheet.length >= 7 && c.refmod ? 0 : 1)
+      return assetScore(a) - assetScore(b) || a.usage.projects - b.usage.projects
+    })
+    return { characterId: sorted[0].id, reason: 'Agent mẫu: chọn nhân vật có tài sản sẵn và ít dùng nhất.' }
   }
 
   async needsConsistentCharacter(script: ScriptDoc, params: ProjectParams) {

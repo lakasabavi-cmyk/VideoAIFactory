@@ -1,6 +1,6 @@
 import { log } from '../logger'
-import { GeminiAgent, type GeminiResult } from './gemini'
-import type { AgentConfig } from './types'
+import { GeminiAgent, type AgentCallOptions, type GeminiResult } from './gemini'
+import type { AgentConfig, ThinkingLevel } from './types'
 
 export const ANTHROPIC_FALLBACK_MODEL = 'claude-haiku-5.5'
 
@@ -13,11 +13,17 @@ export class AnthropicAgent extends GeminiAgent {
   override id = 'anthropic'
   override label = 'Claude (Anthropic)'
 
-  constructor(cfg: AgentConfig) {
-    super(cfg)
+  constructor(cfg: AgentConfig, opts: { usage?: import('../agentUsage').AgentUsageTracker } = {}) {
+    super(cfg, opts)
   }
 
-  private async chat(content: unknown, timeoutMs: number, useWebSearch = false): Promise<string> {
+  private async chat(
+    content: unknown,
+    timeoutMs: number,
+    useWebSearch = false,
+    thinking: ThinkingLevel = 'medium',
+    step = 'agent',
+  ): Promise<string> {
     if (!this.cfg.apiKey) throw new Error('Chưa nhập API key của Agent trong Cài đặt.')
     const primary = this.cfg.model || 'claude-sonnet-5.5'
     const models = [primary, ANTHROPIC_FALLBACK_MODEL, primary]
@@ -37,6 +43,11 @@ export class AnthropicAgent extends GeminiAgent {
             model,
             max_tokens: 16384,
             messages: [{ role: 'user', content }],
+            // Thinking của Claude: medium/high bật ngân sách suy nghĩ, low tắt.
+            // Token thinking tính vào output_tokens của usage.
+            ...(thinking === 'low'
+              ? {}
+              : { thinking: { type: 'enabled', budget_tokens: thinking === 'high' ? 8192 : 4096 } }),
             ...(useWebSearch
               ? { tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 3 }] }
               : {}),
@@ -49,12 +60,20 @@ export class AnthropicAgent extends GeminiAgent {
         }
         const data = (await res.json()) as {
           content?: { type?: string; text?: string }[]
+          usage?: { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number }
         }
         const text = (data.content ?? [])
           .filter((b) => b.type === 'text')
           .map((b) => b.text ?? '')
           .join('')
         if (!text) throw new Error('Anthropic trả về rỗng.')
+        this.recordUsage(step, model, {
+          promptTokens: data.usage?.input_tokens ?? 0,
+          outputTokens: data.usage?.output_tokens ?? 0,
+          thoughtsTokens: 0, // Anthropic gộp thinking vào output_tokens, không tách riêng
+          cachedTokens: data.usage?.cache_read_input_tokens ?? 0,
+          model,
+        }, false)
         return text
       } catch (e) {
         lastErr = e instanceof Error ? e : new Error(String(e))
@@ -70,22 +89,37 @@ export class AnthropicAgent extends GeminiAgent {
     )
   }
 
-  protected override async call(prompt: string, useGrounding: boolean): Promise<GeminiResult> {
+  protected override async call(
+    prompt: string,
+    useGrounding: boolean,
+    callOpts: AgentCallOptions = {},
+  ): Promise<GeminiResult> {
+    const step = callOpts.step ?? 'agent'
+    const primary = this.cfg.model || 'claude-sonnet-5.5'
+    if (callOpts.cacheable !== false) {
+      const hit = this.cacheLookup(prompt, step, primary)
+      if (hit) return hit
+    }
     if (useGrounding) {
       try {
-        const text = await this.chat(prompt, 150_000, true)
-        return { text, grounded: true }
+        const text = await this.chat(prompt, 150_000, true, callOpts.thinking ?? 'medium', step)
+        const result: GeminiResult = { text, grounded: true }
+        if (callOpts.cacheable !== false) this.cacheStore(prompt, primary, result)
+        return result
       } catch (e) {
         log('warn', `Anthropic web search không dùng được, lùi về không grounding: ${String(e).slice(0, 200)}`)
       }
     }
-    const text = await this.chat(prompt, 120_000)
-    return { text, grounded: false }
+    const text = await this.chat(prompt, 120_000, false, callOpts.thinking ?? 'medium', step)
+    const result: GeminiResult = { text, grounded: false }
+    if (callOpts.cacheable !== false) this.cacheStore(prompt, primary, result)
+    return result
   }
 
   protected override async callMedia(
     prompt: string,
     media: { mime: string; dataBase64: string }[],
+    callOpts: AgentCallOptions = {},
   ): Promise<string> {
     const parts: unknown[] = []
     for (const m of media) {
@@ -97,6 +131,6 @@ export class AnthropicAgent extends GeminiAgent {
       }
     }
     parts.push({ type: 'text', text: prompt })
-    return this.chat(parts, 120_000)
+    return this.chat(parts, 120_000, false, callOpts.thinking ?? 'low', callOpts.step ?? 'agent-media')
   }
 }

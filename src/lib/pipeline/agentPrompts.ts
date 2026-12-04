@@ -6,36 +6,79 @@
  */
 export interface AgentPrompts {
   suggestIdeas: string
+  analyzeTrends: string
   analyzeIdea: string
   writeScript: string
   breakdownShots: string
   writePrompts: string
   designCharacter: string
   writeKeyframePrompts: string
+  characterRequirement: string
+  rankCharacters: string
 }
 
 export const DEFAULT_AGENT_PROMPTS: AgentPrompts = {
   suggestIdeas:
-    'dựa trên các trend gần đây tạo 5 ý tưởng ngắn gọn cho video {theLoai} {chuDe}',
+    'Based on recent trends, create 5 short ideas for a {theLoai} video {chuDe}. Write the ideas in Vietnamese.',
+  analyzeTrends:
+    'Analyze the trend warehouse slice below and create 5 short ideas for a {theLoai} video {chuDe}. Pick trends that fit this channel, assess the content gap of each (discussion volume versus videos already made), and propose a NEW angle for each idea — never copy an existing video. Write the ideas in Vietnamese.',
   analyzeIdea:
-    'Phân tích ý tưởng video sau cho việc tạo bằng AI video (MiniMax H3): điểm mạnh, hook tiềm năng, chỗ khó với AI cần sửa, cách triển khai thành diễn biến.',
+    'Analyze this video idea for AI video generation (MiniMax H3): strengths, hook potential, parts that are hard for AI and need changing, how to turn it into a storyline. Write in Vietnamese.',
   writeScript:
-    'Bạn là một đạo diễn tài ba, hãy tạo cho tôi một kịch bản video {theLoai} khoảng {thoiLuong}s cho ý tưởng đã duyệt dưới đây. Tùy thuộc vào góc máy quay để chia video làm các cảnh quay ngắn dưới 5 giây. Tổng thời gian của các cảnh dự kiến {thoiLuong}s.',
+    'You are a talented director. Write a {theLoai} video script of about {thoiLuong}s for the approved idea below. Split the video into short scenes under 5 seconds based on camera angles. Total scene time about {thoiLuong}s. Write the script in Vietnamese.',
   breakdownShots:
-    'chuyển thể kịch bản thành các cảnh quay, mỗi cảnh quay là 1 shot nhỏ hơn 5s, có đủ các chi tiết về ống kính, ánh sáng, góc máy, chuyển động máy, bố cục và trục hành động',
+    'Adapt the script into shots, each shot under 5s, with full details on lens, lighting, camera angle, camera movement, composition and action axis.',
   writePrompts:
-    'Dựa trên các shot quay tạo prompt để tạo video bằng minimax H3 với first frame, last frame, refmod, gọi nhân vật là subject 1, mỗi prompt là shot quay có thời lượng tương ứng',
+    'From the shots, write prompts to generate video with MiniMax H3 using first frame, last frame and RefMod. Call the character subject 1. Each prompt matches its shot duration.',
   designCharacter:
-    'dựa trên kịch bản video tạo một prompt để tạo ảnh close-up chính diện nhân vật chính làm tham chiếu và giữ sự nhất quán bằng minimax h3 image. Lưu ý: nhân vật trong ảnh luôn là người châu Á',
+    'From the video script, write a prompt to generate a front close-up image of the main character as reference for consistency with MiniMax H3 Image. Note: the person in the image is always Asian.',
   writeKeyframePrompts:
-    'dựa trên từng shot quay dưới đây tạo prompt tiếng Anh để tạo hình ảnh first frame tạo video h3 (và last frame cho shot FL2VA_LOCK). Lưu ý: người trong ảnh luôn là người châu Á',
+    'From each shot below, write an English prompt to generate the first frame image for H3 video (and the last frame for FL2VA_LOCK shots). Note: the person in the image is always Asian.',
+  characterRequirement:
+    'Read the video script and state the main character requirement: gender, age range, role and persona of the recurring person or creature. If the script has no recurring person or creature, say so.',
+  rankCharacters:
+    'Rank the candidate characters below by fit for the character requirement: persona and role fit first, existing assets second. Pick exactly one best character.',
 }
+
+/**
+ * MODEL_PROFILE cố định của MiniMax H3 (Hung gửi 19:50 ngày 04/12/2026):
+ * gửi nguyên văn ở đầu mọi prompt chuyển thể để Gemini cache tiền tố tĩnh,
+ * thay vì đọc lại tài liệu model dài hàng nghìn token mỗi lượt gọi.
+ * Người dùng sửa trong Cài đặt; sửa là phiên bản profile tự đổi theo nội dung.
+ */
+export const DEFAULT_MODEL_PROFILE = `MODEL_PROFILE:
+- Model: MiniMax H3 (video), local ComfyUI
+- Input: first frame image + optional last frame; identity via RefMod tagged <Subject 1>
+- Reference capability: identity (face, hair, body) comes from RefMod/first frame. Never describe the subject's face, hair, mole or outfit in text. Only describe scene, action, camera, light, and any NEW wardrobe for this shot.
+- Motion behavior: one hard action per shot; describe movement as trajectory in one causal flow (breath, shoulders, eyes, head, then hand); body stays alive with breathing micro-movements; never bounce to the beat; gestures are familiar named moves.
+- Prompt syntax: continuous prose, no checklists; <Subject 1> tag; exact timecodes; cinematic parameters (shot size, focal length, camera movement, key light direction); one camera idea per shot.
+- Limitations: shot under 5s; 24fps, frames = 17n+5; no 360-degree orbit in short shots; hands and text-on-objects are weak — keep hands simple, avoid readable text; keep action axis consistent between consecutive shots.`
+
+/** Rules chuyển thể cố định (lớp tĩnh, đứng cùng tiền tố với MODEL_PROFILE). */
+export const CONVERSION_RULES = `Rules:
+- Preserve original actions and intent.
+- Describe physical movements precisely.
+- Specify camera movement only when needed.
+- Avoid contradictory instructions.
+- No new characters or objects.
+- Respect model limitations.
+- The end state of each shot must match the start of the next shot when they join with CONTINUE.
+- Each shot is one camera angle; total shot durations match the target duration.`
+
+/** Định dạng đầu ra chuyển thể (lớp tĩnh). */
+export const CONVERSION_OUTPUT_SCHEMA =
+  'Return ONLY a JSON array of shots: [{"id":"S1","beatId":"beat-1","durationSec":3.0,"framesUsed":72,"join":"CONTINUE|NEW_ANGLE|FL2VA_LOCK","camera":"angle & movement","lens":"lens","lighting":"lighting","composition":"composition","actionAxis":"action axis","action":"what happens in the shot","prompt":"English H3 video prompt for this shot","firstFramePrompt":"English prompt to generate the first frame image","lastFramePrompt":"English prompt for the last frame image, FL2VA_LOCK only","negativeConstraints":"short comma list of things to avoid","dialogue":{"speaker":"...","line":"..."}}] — framesUsed at 24fps, each shot under 120 frames, generation frames follow 17n+5 (56/73/90/107/124), total framesUsed matches target duration.'
 
 export const AGENT_PROMPT_STEPS: { key: keyof AgentPrompts; label: string; hint: string }[] = [
   {
     key: 'suggestIdeas',
     label: 'Step 0 · Gợi ý ý tưởng',
-    hint: '{theLoai} = thể loại đã chọn, {chuDe} = "quảng cáo sản phẩm trong ảnh tham chiếu" khi có ảnh sản phẩm, hoặc "về {nội dung}". Có ảnh tham chiếu thì app gửi kèm ảnh.',
+    hint: '{theLoai} = thể loại đã chọn, {chuDe} = "quảng cáo sản phẩm trong ảnh tham chiếu" khi có ảnh sản phẩm, hoặc "về {nội dung}". Có ảnh tham chiếu thì app gửi kèm ảnh. Chỉ dùng khi kho trend trống (Agent tự tìm kiếm).',
+  },
+  {
+    key: 'analyzeTrends',
+    label: 'Step 1 · Phân tích kho trend',
+    hint: 'Chạy khi có lát cắt kho trend: app kèm danh sách trend đã chấm điểm từ Trend Collector, Agent chấm khoảng trống + độ khớp kênh và đề xuất góc làm mới.',
   },
   {
     key: 'analyzeIdea',
@@ -50,12 +93,12 @@ export const AGENT_PROMPT_STEPS: { key: keyof AgentPrompts; label: string; hint:
   {
     key: 'breakdownShots',
     label: 'Step 2 · Chuyển thể thành cảnh quay',
-    hint: 'App kèm theo kịch bản và định dạng shot (số frame, nối tiếp/cảnh mới, khung đầu/cuối).',
+    hint: 'App kèm theo MODEL_PROFILE cố định, kịch bản rút gọn và định dạng shot (số frame, nối tiếp/cảnh mới, khung đầu/cuối).',
   },
   {
     key: 'writePrompts',
     label: 'Step 2 · Tạo prompt video H3',
-    hint: 'App kèm theo các shot quay và định dạng trả về.',
+    hint: 'Câu lệnh này ghép cùng câu chuyển thể trong một lượt gọi Step 3 duy nhất (ra shot + prompt + prompt khung hình).',
   },
   {
     key: 'designCharacter',
@@ -66,6 +109,16 @@ export const AGENT_PROMPT_STEPS: { key: keyof AgentPrompts; label: string; hint:
     key: 'writeKeyframePrompts',
     label: 'Step 3 · Prompt first/last frame',
     hint: 'App kèm theo các shot quay; có ảnh đính kèm thì tự thêm ghi chú sử dụng ảnh đính kèm.',
+  },
+  {
+    key: 'characterRequirement',
+    label: 'Step 3 · Trích yêu cầu nhân vật',
+    hint: 'Agent đọc kịch bản, khai giới tính/lứa tuổi/vai trò/phong thái để app lọc registry nhân vật của kênh.',
+  },
+  {
+    key: 'rankCharacters',
+    label: 'Step 3 · Xếp hạng nhân vật trong kho',
+    hint: 'Khi có nhiều nhân vật cùng giới tính + lứa tuổi, Agent chọn nhân vật khớp phong thái nhất.',
   },
 ]
 

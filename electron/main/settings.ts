@@ -27,6 +27,10 @@ export interface VideoAppSettings {
   voiceSamplePath: string
   /** Bật stage 2 upscale + FaceFix của workflow video. */
   stage2Upscale: boolean
+  /** Đường dẫn kho trend: file slice.json hoặc thư mục Trend Collector (trống = Agent tự tìm kiếm ở Step 1). */
+  trendSlicePath: string
+  /** Số trend tối đa lấy từ kho cho một lượt gợi ý ý tưởng. */
+  trendSliceLimit: number
 }
 
 export const DEFAULT_SETTINGS: VideoAppSettings = {
@@ -46,6 +50,8 @@ export const DEFAULT_SETTINGS: VideoAppSettings = {
   ffmpegPath: '',
   voiceSamplePath: '',
   stage2Upscale: true,
+  trendSlicePath: '',
+  trendSliceLimit: 15,
 }
 
 function settingsPath(): string {

@@ -12,6 +12,8 @@ import { createHash } from 'node:crypto'
 import { startMockComfy, type MockComfy } from './mockComfy'
 import { PipelineRunner } from '../electron/main/pipelineRunner'
 import { StubAgent } from '../electron/main/agent/stub'
+import { initCharacterStore, findCharacter, registerCharacterAssets, upsertCharacter } from '../electron/main/characterStore'
+import { initAgentCache } from '../electron/main/agentCache'
 import { initProjectStore, projectDir, saveProject } from '../electron/main/projectStore'
 import { resolveFfmpegBins, probeVideo, extractFramePng } from '../electron/main/ffmpeg'
 import { DEFAULT_HEALTH_RULES } from '../src/lib/pipeline/types'
@@ -38,6 +40,8 @@ async function makeHarness(opts: {
   const root = await mkdtemp(join(tmpdir(), 'vaf-e2e-'))
   const projectsDir = join(root, 'projects')
   initProjectStore(projectsDir)
+  initCharacterStore(join(root, 'userData'))
+  initAgentCache(join(root, 'userData', 'agent-cache'))
   const mock = await startMockComfy({ outDir: join(root, 'comfy-out'), videoDelayMs: opts.videoDelayMs ?? 30 })
   const states: ProjectState[] = []
   const settings = (): VideoAppSettings => ({
@@ -52,6 +56,8 @@ async function makeHarness(opts: {
     ffmpegPath: '',
     voiceSamplePath: '',
     stage2Upscale: true,
+    trendSlicePath: '',
+    trendSliceLimit: 15,
   })
   let runner: PipelineRunner
   runner = new PipelineRunner({
@@ -351,6 +357,85 @@ test('e2e manual: dừng chờ duyệt sau từng step, duyệt đạt mới ch�
     assert.equal(auto.runStatus, 'done', `warnings: ${auto.warnings.join(' | ')}`)
     assert.equal(auto.stepTimings?.step10?.percent, 100, 'step10 timing 100%')
     assert.ok(auto.masterFile, 'chuyển auto chạy thẳng đến master')
+  } finally {
+    await h.cleanup()
+  }
+})
+
+test('e2e kho nhân vật: char đủ tài sản thì bỏ qua Step 4–6, không trích RefMod', { timeout: 180000 }, async () => {
+  const h = await makeHarness({})
+  try {
+    // Đăng ký sẵn một nhân vật nữ 22–28 đủ 7 ảnh + RefMod vào kho.
+    const { writeFile, mkdir } = await import('node:fs/promises')
+    const srcDir = join(h.root, 'char-src')
+    await mkdir(srcDir, { recursive: true })
+    const files: string[] = []
+    for (let i = 0; i < 7; i++) {
+      const f = join(srcDir, `angle${i}.png`)
+      await writeFile(f, `fake-png-${i}`)
+      files.push(f)
+    }
+    upsertCharacter({
+      id: 'test-char',
+      name: 'Nhân vật kho',
+      gender: 'female',
+      age_range: '22-28',
+      role: 'main character',
+      persona: 'friendly, energetic',
+      appearance_tags: ['asian', 'natural look'],
+      datasheet: [],
+      refmod: '',
+      lora: '',
+      voice: '',
+      status: 'active',
+      usage: { projects: 0, last_used: null },
+    })
+    registerCharacterAssets('test-char', { datasheetFiles: files, refmod: 'testchar.safetensors' })
+
+    const state = makeState('prj-registry-full', silentParams, 'Cô gái nhảy cùng mèo trong phòng khách buổi sáng')
+    const final = await h.runner.runProject(state)
+    assert.equal(final.runStatus, 'done', `warnings: ${final.warnings.join(' | ')}`)
+    assert.equal(final.characterMatch?.characterId, 'test-char')
+    assert.equal(final.characterMatch?.assetsApplied, 'full')
+    assert.equal(final.datasheet?.length, 7)
+    assert.equal(final.refmod?.file, 'testchar.safetensors')
+    assert.ok(final.stepTimings?.step4?.finishedAt, 'step4 đánh dấu xong từ kho')
+    assert.ok(final.stepTimings?.step6?.finishedAt, 'step6 đánh dấu xong từ kho')
+    assert.equal(
+      h.mock.submissions.filter((s) => s.kind === 'refmod').length,
+      0,
+      'không được trích RefMod khi kho đã có sẵn',
+    )
+    assert.equal(findCharacter('test-char')?.usage.projects, 1, 'usage cộng đúng một lần')
+  } finally {
+    await h.cleanup()
+  }
+})
+
+test('e2e kho nhân vật: char chưa có tài sản thì tạo ở Step 4–6 rồi đăng ký vào kho', { timeout: 180000 }, async () => {
+  const h = await makeHarness({})
+  try {
+    const maleParams: ProjectParams = {
+      videoKind: 'short',
+      durationSec: 16,
+      content: 'Chàng trai chơi guitar trên sân thượng buổi chiều',
+      genres: ['Âm nhạc'],
+      audioMode: 'cam',
+      aspectRatio: '9:16',
+    }
+    const state = makeState('prj-registry-create', maleParams, 'Chàng trai chơi guitar trên sân thượng buổi chiều')
+    const final = await h.runner.runProject(state)
+    assert.equal(final.runStatus, 'done', `warnings: ${final.warnings.join(' | ')}`)
+    assert.ok(final.characterMatch?.characterId, 'phải khớp một char nam trong kho seed')
+    const record = findCharacter(final.characterMatch!.characterId!)
+    assert.ok(record, 'char phải còn trong kho sau khi chạy')
+    assert.equal(record!.datasheet.length, 7, 'datasheet đã đăng ký vào kho')
+    assert.ok(record!.refmod, 'RefMod đã đăng ký vào kho')
+    assert.equal(record!.usage.projects, 1)
+    assert.ok(
+      h.mock.submissions.some((s) => s.kind === 'refmod'),
+      'đường tạo mới vẫn trích RefMod như cũ',
+    )
   } finally {
     await h.cleanup()
   }

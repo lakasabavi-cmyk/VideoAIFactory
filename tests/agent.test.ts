@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import test from 'node:test'
 import { GeminiAgent } from '../electron/main/agent/gemini'
+import { bumpAgentCacheSalt, initAgentCache } from '../electron/main/agentCache'
+import { AgentUsageTracker } from '../electron/main/agentUsage'
+import { parseTrendSlice } from '../src/lib/pipeline/trendSlice'
 
 const cfg = {
   providerId: 'gemini',
@@ -149,11 +155,177 @@ test('prompt tùy chỉnh trong Cài đặt được dùng thay prompt mặc đ�
       videoKind: 'short', durationSec: 16, content: 'rượu vang', genres: ['Quảng cáo'],
       aspectRatio: '9:16', audioMode: 'cam',
     })
-    assert.ok(bodies[0].includes('PROMPT RIENG CUA HUNG cho video Quảng cáo về rượu vang'))
+    assert.ok(bodies[0].includes('PROMPT RIENG CUA HUNG cho video Quảng cáo about rượu vang'))
     assert.equal(ideas.length, 3)
     assert.equal(ideas[0].title, 'T1')
     assert.equal(ideas[0].productNote, 'P')
   } finally {
     globalThis.fetch = origFetch
+  }
+})
+
+test('gemini kho trend: ý tưởng bám trend có bằng chứng thì grounded, trend ngoài kho thì không', async () => {
+  const bodies: string[] = []
+  const orig = globalThis.fetch
+  globalThis.fetch = (async (_url: string, init: { body: string }) => {
+    bodies.push(init.body)
+    return okResponse(JSON.stringify({
+      product: 'Kênh AI',
+      ideas: [
+        { trend: 'AI colored sweater photo', gap: 'Chưa ai làm bản Việt kèm hóa đơn thật', angle: 'Thử trực tiếp trên ảnh của mình', idea: 'Thử áo len màu bằng AI', message: 'Đẹp mà không cần mua' },
+        { trend: 'Trend Agent tự bịa', gap: 'g', angle: 'a', idea: 'Ý tưởng ngoài kho', message: 'm' },
+        { trend: 'Trend không bằng chứng', gap: 'g2', angle: 'a2', idea: 'Ý tưởng thiếu nguồn', message: 'm2' },
+      ],
+    }))
+  }) as never
+  try {
+    const slice = parseTrendSlice(JSON.stringify({
+      trends: [
+        { topic: 'AI colored sweater photo', group: 2, base_score: 12.5, velocity: 1.8, sources: ['nextbig'], evidence_urls: ['https://example.com/a'] },
+        { topic: 'Trend không bằng chứng', group: 1, base_score: 3, velocity: 0.9, sources: ['rss'], evidence_urls: [] },
+      ],
+    }))
+    const agent = new GeminiAgent(cfg as never, { sleep: async () => {} })
+    const ideas = await agent.suggestIdeas({
+      videoKind: 'short', durationSec: 16, content: 'kênh AI thực hành',
+      genres: ['AI'], aspectRatio: '9:16', audioMode: 'cam', character: '', setting: '',
+    } as never, slice)
+    assert.equal(ideas.length, 3)
+    assert.equal(ideas[0].grounded, true)
+    assert.equal(ideas[0].trendGroup, 2)
+    assert.equal(ideas[0].sourceTrend, 'AI colored sweater photo')
+    assert.match(ideas[0].gapNote ?? '', /hóa đơn/)
+    assert.equal(ideas[1].grounded, false, 'trend ngoài kho không được đánh dấu có nguồn')
+    assert.equal(ideas[1].trendGroup, undefined)
+    assert.equal(ideas[2].grounded, false, 'trend trong kho nhưng thiếu URL bằng chứng')
+    // Prompt gửi đi chứa lát cắt kho và không kèm tool tìm kiếm.
+    assert.match(bodies[0], /Trend warehouse slice/)
+    assert.ok(!bodies[0].includes('google_search'), 'kho trend là nguồn, không tìm kiếm thêm')
+  } finally {
+    globalThis.fetch = orig
+  }
+})
+
+test('gemini: thinkingLevel theo step và thoughtsTokenCount vào nhật ký usage', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'vaf-agent-'))
+  const bodies: string[] = []
+  const orig = globalThis.fetch
+  globalThis.fetch = (async (_url: string, init: { body: string }) => {
+    bodies.push(init.body)
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        candidates: [{ content: { parts: [{ text: '{"analysis":"A","risks":["R"]}' }] } }],
+        usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 50, thoughtsTokenCount: 33, cachedContentTokenCount: 10 },
+      }),
+      text: async () => '',
+    }
+  }) as never
+  try {
+    initAgentCache(dir)
+    bumpAgentCacheSalt()
+    const usage = new AgentUsageTracker()
+    const agent = new GeminiAgent(cfg as never, { sleep: async () => {}, usage })
+    await agent.analyzeIdea('ý tưởng', {
+      videoKind: 'short', durationSec: 16, content: 'x', genres: [], aspectRatio: '9:16', audioMode: 'cam',
+    } as never)
+    assert.match(bodies[0], /"thinkingLevel":"MEDIUM"/)
+    assert.match(bodies[0], /"maxOutputTokens":32768/)
+    const drained = usage.drain()
+    assert.equal(drained.length, 1)
+    assert.equal(drained[0].thoughtsTokens, 33)
+    assert.equal(drained[0].promptTokens, 100)
+    assert.equal(drained[0].cacheHit, false)
+  } finally {
+    globalThis.fetch = orig
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('gemini: lượt gọi y hệt trúng đệm kết quả, không gọi mạng lần hai', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'vaf-agent-'))
+  let fetchCount = 0
+  const orig = globalThis.fetch
+  globalThis.fetch = (async () => {
+    fetchCount++
+    return okResponse('{"analysis":"A","risks":[]}')
+  }) as never
+  try {
+    initAgentCache(dir)
+    bumpAgentCacheSalt()
+    const usage = new AgentUsageTracker()
+    const agent = new GeminiAgent(cfg as never, { sleep: async () => {}, usage })
+    const params = {
+      videoKind: 'short', durationSec: 16, content: 'x', genres: [], aspectRatio: '9:16', audioMode: 'cam',
+    } as never
+    const first = await agent.analyzeIdea('ý tưởng đệm', params)
+    const second = await agent.analyzeIdea('ý tưởng đệm', params)
+    assert.deepEqual(second, first)
+    assert.equal(fetchCount, 1, 'lần hai phải lấy từ đệm')
+    const drained = usage.drain()
+    assert.equal(drained.length, 2)
+    assert.equal(drained[1].cacheHit, true)
+    assert.equal(drained[1].promptTokens, 0)
+  } finally {
+    globalThis.fetch = orig
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('gemini convertScript: chuẩn hóa frame theo durationSec và kèm Avoid từ negative constraints', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'vaf-agent-'))
+  const bodies: string[] = []
+  const orig = globalThis.fetch
+  globalThis.fetch = (async (_url: string, init: { body: string }) => {
+    bodies.push(init.body)
+    return okResponse(JSON.stringify([
+      {
+        id: 'S1', beatId: 'beat-1', durationSec: 3, join: 'NEW_ANGLE',
+        action: 'Cô gái giơ tay chào mèo',
+        prompt: 'A young woman waves at her cat in a sunlit living room, static camera.',
+        firstFramePrompt: 'Photorealistic frame: young woman mid-wave beside a cat.',
+        negativeConstraints: 'extra people, readable text',
+      },
+      {
+        id: 'S2', beatId: 'beat-2', framesUsed: 500, join: 'CONTINUE',
+        action: 'Mèo giơ chân bắt chước',
+        prompt: 'The cat raises a paw, matching her wave. Avoid: distorted paws.',
+        firstFramePrompt: 'Photorealistic frame: cat raising one paw.',
+        lastFramePrompt: 'Photorealistic frame: cat paw fully raised.',
+        negativeConstraints: 'distorted paws',
+      },
+    ]))
+  }) as never
+  try {
+    initAgentCache(dir)
+    bumpAgentCacheSalt()
+    const agent = new GeminiAgent(cfg as never, { sleep: async () => {} })
+    const shots = await agent.convertScript({
+      title: 'Nhảy cùng mèo',
+      logline: 'Cô gái nhảy cùng mèo',
+      style: 'Đời thường',
+      beats: [
+        { id: 'beat-1', title: 'Chào', durationSec: 3, action: 'Chào mèo', visual: 'Cô gái giơ tay' },
+        { id: 'beat-2', title: 'Bắt chước', durationSec: 3, action: 'Mèo bắt chước', visual: 'Mèo giơ chân' },
+      ],
+      feasibility: { verdict: 'lam_duoc', score: 12, notes: [] },
+    } as never, {
+      videoKind: 'short', durationSec: 6, content: 'nhảy cùng mèo', genres: ['Nhảy'], aspectRatio: '9:16', audioMode: 'cam',
+    } as never)
+    assert.equal(shots.length, 2)
+    assert.equal(shots[0].framesUsed, 72)
+    assert.equal(shots[0].durationSec, 3)
+    assert.match(shots[0].promptH3 ?? '', /Avoid: extra people, readable text\./)
+    assert.equal(shots[0].negativeConstraints, 'extra people, readable text')
+    assert.ok(shots[1].framesUsed <= 119, 'frame kẹp dưới trần 120/shot')
+    assert.ok(!/Avoid: distorted paws\. Avoid:/.test(shots[1].promptH3 ?? ''), 'không nhân đôi Avoid')
+    assert.equal(shots[1].lastFramePrompt, 'Photorealistic frame: cat paw fully raised.')
+    // Prompt chuyển thể mở đầu bằng MODEL_PROFILE nguyên văn (tiền tố tĩnh).
+    assert.match(bodies[0], /MODEL_PROFILE/)
+    assert.match(bodies[0], /thinkingLevel":"MEDIUM"/)
+  } finally {
+    globalThis.fetch = orig
+    await rm(dir, { recursive: true, force: true })
   }
 })

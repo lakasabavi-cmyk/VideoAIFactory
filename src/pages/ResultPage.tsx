@@ -4,6 +4,32 @@ import { t } from '../lib/i18n'
 import { panelCls, panelHeadCls, panelTitleCls } from '../lib/ui'
 import type { IdeaSuggestion, ProjectParams, ProjectState } from '../lib/pipeline/types'
 import { mentionsPersonOrCreature } from '../lib/pipeline/keywords'
+import { TREND_GROUP_LABELS } from '../lib/pipeline/trendSlice'
+
+/** Nhóm trend + khoảng trống + góc làm mới của ý tưởng từ kho trend. */
+function IdeaTrendInfo({ idea }: { idea: IdeaSuggestion }) {
+  if (!idea.trendGroup && !idea.gapNote && !idea.angle) return null
+  return (
+    <div className="mt-1.5 space-y-0.5">
+      {idea.trendGroup && (
+        <span className="inline-block rounded bg-emerald-900/70 px-1.5 py-0.5 text-[10px] font-medium text-emerald-200">
+          {t('Nhóm')} {idea.trendGroup} · {TREND_GROUP_LABELS[idea.trendGroup]}
+          {idea.sourceTrend ? ` · ${idea.sourceTrend}` : ''}
+        </span>
+      )}
+      {idea.gapNote && (
+        <div className="text-[11px] leading-relaxed text-slate-400">
+          {t('Khoảng trống')}: {idea.gapNote}
+        </div>
+      )}
+      {idea.angle && (
+        <div className="text-[11px] leading-relaxed text-slate-400">
+          {t('Góc làm mới')}: {idea.angle}
+        </div>
+      )}
+    </div>
+  )
+}
 
 function EditableText({
   label,
@@ -156,6 +182,7 @@ export function ResultPage({
                           {t('Thông điệp')}: {idea.hook}
                         </div>
                       )}
+                      <IdeaTrendInfo idea={idea} />
                       <div className="mt-0.5 text-[11px] text-slate-500">
                         {idea.grounded ? t('Có nguồn tìm kiếm') : t('Chưa kiểm chứng')}
                       </div>
@@ -235,6 +262,7 @@ export function ResultPage({
                         {t('Thông điệp')}: {idea.hook}
                       </div>
                     )}
+                    <IdeaTrendInfo idea={idea} />
                   </div>
                 ))}
               </div>
@@ -352,6 +380,47 @@ export function ResultPage({
         {state.shots.length > 0 && (
           <section id="result-step3" className={`mt-4 ${selectedStep === 'step3' || selectedStep === 'step6' ? 'rounded-lg ring-1 ring-indigo-500/60 p-2 -m-2' : ''}`}>
             <h3 className="mb-2 font-semibold">{t('Step 3. Chuyển thể kịch bản')}</h3>
+            {state.characterMatch && (
+              <div className="mb-3 rounded-lg border border-slate-700 bg-slate-900/80 p-3">
+                <div className="text-sm font-semibold">{t('Nhân vật từ kho')}</div>
+                <p className="mt-1 text-xs leading-relaxed text-slate-300">
+                  {state.characterMatch.characterName
+                    ? `${state.characterMatch.characterName} — ${state.characterMatch.reason}`
+                    : state.characterMatch.reason}
+                </p>
+                <p className="mt-1 text-[11px] text-slate-500">
+                  {t('Yêu cầu từ kịch bản')}: {state.characterMatch.requirement.gender} ·{' '}
+                  {state.characterMatch.requirement.ageMin}–{state.characterMatch.requirement.ageMax} ·{' '}
+                  {state.characterMatch.requirement.role}
+                  {state.characterMatch.requirement.persona ? ` · ${state.characterMatch.requirement.persona}` : ''}
+                </p>
+                {state.characterMatch.assetsApplied === 'full' && (
+                  <p className="mt-1 text-[11px] text-emerald-300">
+                    {t('Nhân vật đã có đủ datasheet + RefMod trong kho — Step 4–6 sẽ được bỏ qua.')}
+                  </p>
+                )}
+                {state.runStatus === 'waiting' && state.gateStep === 'step3' && (
+                  <label className="mt-2 block space-y-1">
+                    <span className="text-[11px] text-slate-400">{t('Đổi nhân vật')}</span>
+                    <select
+                      className="w-full rounded bg-slate-950 p-2 text-xs text-slate-200"
+                      value={state.characterMatch.characterId ?? ''}
+                      onChange={(e) =>
+                        void api.setCharacter(state.projectId, e.target.value === '' ? null : e.target.value)
+                      }
+                    >
+                      {state.characterMatch.candidates.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                          {c.hasFullAssets ? ` — ${t('đủ tài sản')}` : c.hasAnyAssets ? ` — ${t('có một phần tài sản')}` : ` — ${t('chưa có tài sản')}`}
+                        </option>
+                      ))}
+                      <option value="">{t('Tạo nhân vật mới')}</option>
+                    </select>
+                  </label>
+                )}
+              </div>
+            )}
             <div className="space-y-3">
               {state.shots.map((shot) => {
                 const st = state.shotStates[shot.id]
@@ -458,6 +527,11 @@ export function ResultPage({
         {(state.datasheet ?? []).some((d) => d.angle === 'front') && (
           <section id="result-step4" className={`mt-4 ${selectedStep === 'step4' ? 'rounded-lg ring-1 ring-indigo-500/60 p-2 -m-2' : ''}`}>
             <h3 className="mb-2 font-semibold">{t('Step 4. Tạo chân dung nhân vật')}</h3>
+            {state.characterMatch?.assetsApplied === 'full' && (
+              <p className="mb-2 text-xs leading-relaxed text-emerald-300">
+                {t('Ảnh và RefMod nạp từ kho nhân vật')} ({state.characterMatch.characterName ?? ''}) — {t('không tạo lại ở Step 4–6.')}
+              </p>
+            )}
             {(() => {
               const front = (state.datasheet ?? []).find((d) => d.angle === 'front')!
               return (

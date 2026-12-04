@@ -1,6 +1,6 @@
 import { log } from '../logger'
-import { GeminiAgent, type GeminiResult } from './gemini'
-import type { AgentConfig } from './types'
+import { GeminiAgent, type AgentCallOptions, type GeminiResult } from './gemini'
+import type { AgentConfig, ThinkingLevel } from './types'
 
 export const META_FALLBACK_MODEL = 'muse-spark-1.3'
 
@@ -14,13 +14,15 @@ export class MetaAgent extends GeminiAgent {
   override id = 'meta'
   override label = 'Meta Model API'
 
-  constructor(cfg: AgentConfig) {
-    super(cfg)
+  constructor(cfg: AgentConfig, opts: { usage?: import('../agentUsage').AgentUsageTracker } = {}) {
+    super(cfg, opts)
   }
 
   private async chat(
     content: unknown,
     timeoutMs: number,
+    thinking: ThinkingLevel = 'medium',
+    step = 'agent',
   ): Promise<string> {
     if (!this.cfg.apiKey) throw new Error('Chưa nhập API key của Agent trong Cài đặt.')
     const primary = this.cfg.model || META_FALLBACK_MODEL
@@ -39,7 +41,7 @@ export class MetaAgent extends GeminiAgent {
           body: JSON.stringify({
             model,
             messages: [{ role: 'user', content }],
-            reasoning_effort: 'medium',
+            reasoning_effort: thinking,
           }),
           signal: AbortSignal.timeout(timeoutMs),
         })
@@ -49,9 +51,21 @@ export class MetaAgent extends GeminiAgent {
         }
         const data = (await res.json()) as {
           choices?: { message?: { content?: string } }[]
+          usage?: {
+            prompt_tokens?: number
+            completion_tokens?: number
+            completion_tokens_details?: { reasoning_tokens?: number }
+          }
         }
         const text = data.choices?.[0]?.message?.content ?? ''
         if (!text) throw new Error('Meta Model API trả về rỗng.')
+        this.recordUsage(step, model, {
+          promptTokens: data.usage?.prompt_tokens ?? 0,
+          outputTokens: data.usage?.completion_tokens ?? 0,
+          thoughtsTokens: data.usage?.completion_tokens_details?.reasoning_tokens ?? 0,
+          cachedTokens: 0,
+          model,
+        }, false)
         return text
       } catch (e) {
         lastErr = e instanceof Error ? e : new Error(String(e))
@@ -67,14 +81,27 @@ export class MetaAgent extends GeminiAgent {
     )
   }
 
-  protected override async call(prompt: string, _useGrounding: boolean): Promise<GeminiResult> {
-    const text = await this.chat(prompt, 60_000)
-    return { text, grounded: false }
+  protected override async call(
+    prompt: string,
+    _useGrounding: boolean,
+    callOpts: AgentCallOptions = {},
+  ): Promise<GeminiResult> {
+    const step = callOpts.step ?? 'agent'
+    const primary = this.cfg.model || META_FALLBACK_MODEL
+    if (callOpts.cacheable !== false) {
+      const hit = this.cacheLookup(prompt, step, primary)
+      if (hit) return hit
+    }
+    const text = await this.chat(prompt, 60_000, callOpts.thinking ?? 'medium', step)
+    const result: GeminiResult = { text, grounded: false }
+    if (callOpts.cacheable !== false) this.cacheStore(prompt, primary, result)
+    return result
   }
 
   protected override async callMedia(
     prompt: string,
     media: { mime: string; dataBase64: string }[],
+    callOpts: AgentCallOptions = {},
   ): Promise<string> {
     const parts: unknown[] = [{ type: 'text', text: prompt }]
     for (const m of media) {
@@ -90,6 +117,6 @@ export class MetaAgent extends GeminiAgent {
         })
       }
     }
-    return this.chat(parts, 120_000)
+    return this.chat(parts, 120_000, callOpts.thinking ?? 'low', callOpts.step ?? 'agent-media')
   }
 }

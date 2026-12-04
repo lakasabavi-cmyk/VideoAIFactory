@@ -61,6 +61,14 @@ export interface IdeaSuggestion {
   settingHint?: string
   /** true khi gợi ý dựa trên tìm kiếm có nguồn; false = chưa kiểm chứng. */
   grounded: boolean
+  /** Nhóm trend trong kho (1 Emerging, 2 Rising, 3 Widespread) khi gợi ý từ kho trend. */
+  trendGroup?: 1 | 2 | 3
+  /** Chủ đề trend gốc trong kho mà ý tưởng bám vào. */
+  sourceTrend?: string
+  /** Đánh giá khoảng trống nội dung (thảo luận cao, video đã làm thấp). */
+  gapNote?: string
+  /** Góc làm mới đề xuất (không nhái video gốc). */
+  angle?: string
 }
 
 export interface ScriptBeat {
@@ -106,6 +114,8 @@ export interface Shot {
   beatId?: string
   /** Số frame dùng trên timeline (24fps), bắt buộc < 120. */
   framesUsed: number
+  /** Thời lượng shot (giây) = framesUsed/24; frame sinh H3 là mức 17n+5 phủ đủ. */
+  durationSec?: number
   join: JoinKind
   sceneBlock?: string
   action?: string
@@ -120,6 +130,12 @@ export interface Shot {
   composition?: string
   actionAxis?: string
   promptH3?: string
+  /** Prompt tạo ảnh first frame do Agent viết ở Step chuyển thể. */
+  firstFramePrompt?: string
+  /** Prompt tạo ảnh last frame (shot FL2VA_LOCK). */
+  lastFramePrompt?: string
+  /** Ràng buộc phủ định của shot (đã kèm vào promptH3 dạng câu Avoid). */
+  negativeConstraints?: string
 }
 
 export interface ScaleEstimate {
@@ -240,6 +256,36 @@ export interface QcReport {
   joins: { fromShot: string; toShot: string; overlapDropped: number; similarity?: number }[]
 }
 
+/** Kết quả khớp nhân vật với registry của kênh (hiện ở cổng Step 3 để Hung ghi đè). */
+export interface CharacterMatchState {
+  requirement: import('./characters').CharacterRequirement
+  /** Char được chọn (undefined = không có char phù hợp, sẽ tạo mới). */
+  characterId?: string
+  characterName?: string
+  /** Lý do khớp (Agent xếp hạng) hoặc lý do không khớp. */
+  reason: string
+  /** Ứng viên qua lọc cứng, kèm tình trạng tài sản để UI hiện lựa chọn ghi đè. */
+  candidates: { id: string; name: string; hasFullAssets: boolean; hasAnyAssets: boolean }[]
+  /** Hung đã ghi đè lựa chọn ở cổng duyệt. */
+  overridden?: boolean
+  /** Tài sản registry đã nạp vào project (bỏ qua phần Step 4–6 đã đủ). */
+  assetsApplied?: 'full' | 'partial'
+  /** Người dùng chạy lại Step 4–6: tạo lại tài sản thay vì nạp từ kho. */
+  forceRecreate?: boolean
+  /** Đã cộng usage vào registry cho project này chưa (chống cộng trùng). */
+  usageCounted?: boolean
+}
+
+/** Cộng dồn token Agent của project (đo tiền thật, gồm token thinking). */
+export interface AgentUsageTotals {
+  calls: number
+  cacheHits: number
+  promptTokens: number
+  outputTokens: number
+  thoughtsTokens: number
+  cachedTokens: number
+}
+
 export interface StepTiming {
   startedAt: string
   finishedAt?: string
@@ -287,6 +333,12 @@ export interface ProjectState {
   characterBrief?: CharacterBrief
   /** Step 3/4: kịch bản có người/sinh vật cần giữ nhất quán hay không. */
   needsCharacter?: { value: boolean; reason: string }
+  /** Khớp nhân vật với registry của kênh (Step 3). */
+  characterMatch?: CharacterMatchState
+  /** Tóm tắt kịch bản ≤200 token, sinh một lần sau Step 2 cho các step sau. */
+  scriptSummary?: string
+  /** Cộng dồn token Agent của project. */
+  agentUsage?: AgentUsageTotals
   datasheet?: DatasheetImage[]
   refmod?: { file: string; testClipFile?: string; identityScore?: number }
   /** Kết quả Step 4 trả về cột phải: đã tạo LoRA RefMod hoặc bypass. */

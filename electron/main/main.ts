@@ -8,11 +8,15 @@ import type {
   ProjectState,
 } from '../../src/lib/pipeline/types'
 import { createAgent } from './agent'
+import { initAgentCache } from './agentCache'
+import { AgentUsageTracker } from './agentUsage'
+import { initCharacterStore, loadRegistry } from './characterStore'
 import { getStatus } from './comfy'
 import { getGpuStats } from './gpustats'
 import { setMainLang } from './i18n'
 import { initLogger, log } from './logger'
 import { PipelineRunner } from './pipelineRunner'
+import { loadTrendSlice } from './trendSliceLoader'
 import {
   initProjectStore,
   listProjects,
@@ -26,6 +30,8 @@ import { loadSettings, saveSettings, type VideoAppSettings } from './settings'
 let win: BrowserWindow | null = null
 let runner: PipelineRunner | null = null
 let currentState: ProjectState | null = null
+/** Đo token Agent dùng chung: runner rút số liệu vào từng project. */
+const usageTracker = new AgentUsageTracker()
 
 function emitState(state: ProjectState) {
   currentState = state
@@ -39,7 +45,7 @@ function workflowsDir(): string {
 function getRunner(): PipelineRunner {
   if (!runner) {
     runner = new PipelineRunner({
-      agent: createAgent(loadSettings().agent),
+      agent: createAgent(loadSettings().agent, { usage: usageTracker }),
       settings: () => loadSettings(),
       gpu: async () => {
         const g = await getGpuStats().catch(() => null)
@@ -48,6 +54,7 @@ function getRunner(): PipelineRunner {
       workflowsDir: workflowsDir(),
       userDataDir: app.getPath('userData'),
       onEvent: (e) => emitState(e.state),
+      usage: usageTracker,
     })
   }
   return runner
@@ -129,8 +136,27 @@ function registerIpc() {
   })
 
   ipcMain.handle('agent:suggest', async (_e, params: ProjectParams) => {
-    const agent = createAgent(loadSettings().agent)
-    return agent.suggestIdeas(params)
+    const settings = loadSettings()
+    const agent = createAgent(settings.agent, { usage: usageTracker })
+    // Step 1 đọc lát cắt kho trend (Trend Collector) thay vì Agent tự tìm:
+    // app lấy ứng viên từ kho, Agent chỉ phân tích khoảng trống + góc làm.
+    const trends = await loadTrendSlice(settings.trendSlicePath, settings.trendSliceLimit)
+    if (trends) {
+      log('info', `Step 1: dùng lát cắt kho trend (${trends.trends.length} trend, nguồn ${trends.generatedFrom || 'kho'})`)
+    } else if (settings.trendSlicePath?.trim()) {
+      log('warn', 'Step 1: không đọc được lát cắt kho trend — lùi về Agent tự tìm như cũ')
+    }
+    return agent.suggestIdeas(params, trends)
+  })
+
+  ipcMain.handle('characters:list', async () => {
+    return loadRegistry().characters
+  })
+
+  ipcMain.handle('project:set-character', async (_e, projectId: string, characterId: string | null) => {
+    const st = loadProject(projectId)
+    if (!st) return null
+    return getRunner().setCharacter(st, characterId)
   })
 
   ipcMain.handle(
@@ -361,6 +387,8 @@ app.whenReady().then(() => {
   const settings = loadSettings()
   setMainLang(settings.language)
   initProjectStore(settings.projectsDir?.trim() || path.join(app.getPath('userData'), 'projects'))
+  initCharacterStore(app.getPath('userData'))
+  initAgentCache(path.join(app.getPath('userData'), 'agent-cache'))
   log('info', `LAFDEV AI VIDEO TOOL ${app.getVersion()} khởi động`)
 
   protocol.handle('media', async (request) => {

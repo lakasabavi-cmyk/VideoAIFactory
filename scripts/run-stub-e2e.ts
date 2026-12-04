@@ -25,8 +25,7 @@ async function main() {
   const chosen = ideas[0]
   const { analysis, risks } = await agent.analyzeIdea(chosen.summary, params)
   const script = await agent.writeScript(chosen.summary, analysis, params)
-  let shots = await agent.breakdownShots(script, params)
-  shots = await agent.writePrompts(shots, script, params)
+  const shots = await agent.convertScript(script, params)
   const issues = validateShotPlan(shots, script, params)
   const batches = splitBatches(shots)
 

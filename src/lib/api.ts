@@ -4,13 +4,17 @@ import type {
   ProjectState,
   ReferenceImage,
 } from './pipeline/types'
+import type { CharacterRecord } from './pipeline/characters'
 
 export interface SettingsDto {
   comfyUrl: string
   workflowPath: string
   imageWorkflowPath: string
   language: 'vi' | 'en'
-  agent: { providerId: 'gemini' | 'meta' | 'openai' | 'anthropic' | 'stub'; apiKey: string; model: string; apiUrl: string; prompts?: Partial<import('./pipeline/agentPrompts').AgentPrompts>; datasetPrompts?: Partial<Record<string, string>>; }
+  agent: { providerId: 'gemini' | 'meta' | 'openai' | 'anthropic' | 'stub'; apiKey: string; model: string; apiUrl: string; prompts?: Partial<import('./pipeline/agentPrompts').AgentPrompts>; datasetPrompts?: Partial<Record<string, string>>; modelProfile?: string; }
+  /** Kho trend của Trend Collector (thư mục hoặc file slice.json). Rỗng = Step 1 tự tìm như cũ. */
+  trendSlicePath: string
+  trendSliceLimit: number
   health: {
     maxContinuousMinutes: number
     batchRestMinMinutes: number
@@ -37,6 +41,8 @@ export interface VideoApi {
   approveStage(projectId: string, step?: string): Promise<ProjectState | null>
   regenerateDatasheetAngle(projectId: string, angle: string): Promise<ProjectState | null>
   redoStage(projectId: string, step: string): Promise<ProjectState | null>
+  listCharacters(): Promise<CharacterRecord[]>
+  setCharacter(projectId: string, characterId: string | null): Promise<ProjectState | null>
   updateShot(projectId: string, shotId: string, patch: { promptH3?: string; firstFrame?: string; lastFrame?: string }): Promise<ProjectState | null>
   updateFrontPrompt(projectId: string, text: string): Promise<ProjectState | null>
   updateKeyframePrompt(projectId: string, shotId: string, kind: 'first' | 'last', text: string): Promise<ProjectState | null>

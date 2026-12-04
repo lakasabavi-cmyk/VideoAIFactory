@@ -35,8 +35,8 @@ async function stubPlan(p: ProjectParams = params) {
   const ideas = await agent.suggestIdeas(p)
   const { analysis } = await agent.analyzeIdea(ideas[0].summary, p)
   const script = await agent.writeScript(ideas[0].summary, analysis, p)
-  const shots = await agent.breakdownShots(script, p)
-  const withPrompts = await agent.writePrompts(shots, script, p)
+  const withPrompts = await agent.convertScript(script, p)
+  const shots = withPrompts
   return { ideas, script, shots: withPrompts }
 }
 
