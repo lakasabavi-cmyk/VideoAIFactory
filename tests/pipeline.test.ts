@@ -70,10 +70,10 @@ test('stub end-to-end: ý tưởng -> kịch bản -> shot plan hợp lệ', asy
   for (const s of shots) assert.ok(s.promptH3 && s.promptH3.includes('<Subject 1>'))
 })
 
-test('validator bắt thiếu trường và frame >= 120', async () => {
+test('validator bắt thiếu trường và frame vượt trần 8 giây', async () => {
   const { script, shots } = await stubPlan()
   const bad: Shot[] = shots.map((s) => ({ ...s }))
-  bad[0] = { ...bad[0], promptH3: '', framesUsed: 130 }
+  bad[0] = { ...bad[0], promptH3: '', framesUsed: 200 }
   const issues = validateShotPlan(bad, script, params)
   assert.ok(issues.some((i) => i.field === 'promptH3'))
   assert.ok(issues.some((i) => i.field === 'framesUsed'))
@@ -88,13 +88,13 @@ test('validator: không chấm ống kính/trục của Agent, chỉ khóa thao 
   assert.deepEqual(issues, [])
 })
 
-test('thoại: câu dài quá 15 chữ bị bắt', async () => {
+test('thoại: câu dài quá 24 chữ bị bắt', async () => {
   const p: ProjectParams = { ...params, audioMode: 'thoai' }
   const { script, shots } = await stubPlan(p)
   const bad = shots.map((s) => ({ ...s }))
   bad[1] = {
     ...bad[1],
-    dialogue: { speaker: 'Subject 1', line: 'một hai ba bốn năm sáu bảy tám chín mười mười một mười hai mười ba mười bốn mười lăm mười sáu' },
+    dialogue: { speaker: 'Subject 1', line: 'một hai ba bốn năm sáu bảy tám chín mười mười một mười hai mười ba mười bốn mười lăm mười sáu mười bảy mười tám mười chín hai mươi hai mốt hai hai hai ba hai bốn hai lăm' },
   }
   const issues = validateShotPlan(bad, script, p)
   assert.ok(issues.some((i) => i.field === 'dialogue'))

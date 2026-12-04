@@ -16,12 +16,17 @@ import {
   type CharacterRequirement,
 } from '../src/lib/pipeline/characters'
 import {
+  addCharacter,
+  deleteCharacter,
   findCharacter,
   initCharacterStore,
+  listDatasheetImages,
   loadRegistry,
+  modelFileFromPath,
   newCharacterId,
   noteCharacterUsed,
   registerCharacterAssets,
+  updateCharacter,
   upsertCharacter,
 } from '../electron/main/characterStore'
 
@@ -164,6 +169,85 @@ test('characterStore: seed lần đầu, upsert, đăng ký tài sản và đế
     const after = findCharacter(id)!
     assert.equal(after.usage.projects, 1)
     assert.ok(after.usage.last_used)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('characterStore: updateCharacter sửa trường, giữ id/usage, lưu bền', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'vaf-chars-edit-'))
+  try {
+    initCharacterStore(root)
+    noteCharacterUsed('lakol')
+    const updated = updateCharacter('lakol', {
+      name: 'Lakol (đã sửa)',
+      age_range: '24-28',
+      refmod: 'lakol_v2.safetensors',
+      refmodPath: 'C:\\ComfyUI\\models\\refmods\\lakol_v2.safetensors',
+      lora: 'my_lakol.safetensors',
+      loraPath: 'C:\\ComfyUI\\models\\loras\\my_lakol.safetensors',
+      datasheet: ['/tmp/d0.png', '/tmp/d1.png'],
+      status: 'retired',
+      id: 'khong-duoc-doi',
+      usage: { projects: 99, last_used: null },
+    } as never)
+    assert.ok(updated)
+    assert.equal(updated!.id, 'lakol')
+    assert.equal(updated!.name, 'Lakol (đã sửa)')
+    assert.equal(updated!.refmod, 'lakol_v2.safetensors')
+    assert.equal(updated!.refmodPath, 'C:\\ComfyUI\\models\\refmods\\lakol_v2.safetensors')
+    assert.equal(updated!.loraPath, 'C:\\ComfyUI\\models\\loras\\my_lakol.safetensors')
+    assert.equal(updated!.usage.projects, 1, 'usage không bị ghi đè từ trình sửa')
+    // Đọc lại từ đĩa: bản sửa phải bền.
+    const reloaded = findCharacter('lakol')!
+    assert.equal(reloaded.name, 'Lakol (đã sửa)')
+    assert.equal(reloaded.datasheet.length, 2)
+    assert.equal(updateCharacter('khong-ton-tai', { name: 'x' }), null)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('characterStore: addCharacter sinh id duy nhất, deleteCharacter chỉ xóa bản ghi', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'vaf-chars-add-'))
+  try {
+    initCharacterStore(root)
+    const a = addCharacter({ name: 'Mẫu Mới' })
+    const b = addCharacter({ name: 'Mẫu Mới' })
+    assert.equal(a.id, 'mau-moi')
+    assert.equal(b.id, 'mau-moi-2')
+    assert.equal(a.status, 'draft')
+    const remaining = deleteCharacter(a.id)
+    assert.ok(!remaining.some((c) => c.id === a.id))
+    assert.ok(remaining.some((c) => c.id === b.id))
+    assert.equal(findCharacter(a.id), null)
+    // Xóa id không tồn tại: kho giữ nguyên.
+    assert.equal(deleteCharacter('khong-co').length, remaining.length)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('characterStore: modelFileFromPath lấy tên file chính xác cả hai kiểu gạch', () => {
+  assert.equal(modelFileFromPath('C:\\ComfyUI\\models\\refmods\\lakasanguyen.safetensors'), 'lakasanguyen.safetensors')
+  assert.equal(modelFileFromPath('/home/hung/models/loras/my_lakol.safetensors'), 'my_lakol.safetensors')
+  assert.equal(modelFileFromPath(''), '')
+})
+
+test('characterStore: listDatasheetImages lọc ảnh và sắp xếp tự nhiên theo tên', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'vaf-datasheet-'))
+  try {
+    for (const name of ['datasheet_10.png', 'datasheet_2.jpg', 'datasheet_1.webp', 'ghi-chu.txt', 'model.safetensors']) {
+      fs.writeFileSync(join(root, name), 'x')
+    }
+    fs.mkdirSync(join(root, 'thu-muc-con'))
+    fs.writeFileSync(join(root, 'thu-muc-con', 'datasheet_0.png'), 'x')
+    const files = listDatasheetImages(root)
+    assert.deepEqual(
+      files.map((f) => f.split(/[\\/]/).pop()),
+      ['datasheet_1.webp', 'datasheet_2.jpg', 'datasheet_10.png'],
+    )
+    assert.deepEqual(listDatasheetImages(join(root, 'khong-ton-tai')), [])
   } finally {
     await rm(root, { recursive: true, force: true })
   }

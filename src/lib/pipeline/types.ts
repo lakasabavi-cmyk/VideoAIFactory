@@ -207,6 +207,9 @@ export interface ShotState {
   stitchStartFrame?: number
 }
 
+/** Loại chủ thể của nhân vật, phân loại từ Picture 1 ở Step 4 — quyết định mẫu prompt datasheet. */
+export type SubjectType = 'human' | 'animal' | 'object' | 'cartoon'
+
 /** Mô tả nhân vật Agent thiết kế cho datasheet (nhận diện tạo từ chữ). */
 export interface CharacterBrief {
   /** Mô tả ngoại hình đầy đủ (tuổi, dáng, tóc, mặt) bằng tiếng Anh cho prompt ảnh. */
@@ -219,6 +222,23 @@ export interface CharacterBrief {
   kind?: 'human' | 'creature'
   /** Prompt tạo ảnh chân dung chính diện do Agent viết (Agent hiểu ngữ cảnh). */
   frontPrompt?: string
+  /**
+   * Mô tả phong cách thị giác một dòng đọc từ ảnh Picture 1 sau Step 4
+   * (vd "cute 3D cartoon illustration, mushroom hat"). Prompt datasheet
+   * tiêm dòng này để khóa phong cách theo ảnh tham chiếu thay vì mặc
+   * định chụp thật.
+   */
+  styleDescriptor?: string
+  /** Loại chủ thể phân loại từ Picture 1 (người/động vật/vật thể/hoạt hình). */
+  subjectType?: SubjectType
+  /**
+   * Wardrobe của project (mũ, đạo cụ, trang phục cảnh) tách khỏi nhận
+   * diện: datasheet/RefMod là nhân vật trần không phụ kiện; wardrobe
+   * chỉ mặc vào ở bước first frame theo từng shot.
+   */
+  wardrobe?: string[]
+  /** Phụ kiện nhìn thấy trên Picture 1 (phân loại Step 4 đọc được) — prompt góc datasheet phải gỡ chúng ra. */
+  picture1Accessories?: string[]
 }
 
 export interface DatasheetImage {
@@ -230,6 +250,8 @@ export interface DatasheetImage {
   seed: number
   /** QC góc chụp: true = đạt, false = chưa đạt, undefined = chưa chấm được. */
   qcPass?: boolean
+  /** Khớp phong cách với Picture 1 (kiểm ở 5.7): true/false, undefined = chưa kiểm được. */
+  styleOk?: boolean
 }
 
 export interface QcReport {
@@ -325,7 +347,20 @@ export interface ProjectState {
   stepTimings?: Record<string, StepTiming>
   // Kế hoạch cắt frame trùng của Step 9, Step 10 nối theo kế hoạch này.
   /** Kết quả kiểm tra bộ datasheet cuối Step 5: đủ 7 ảnh đạt mới qua Step 6. */
-  datasheetCheck?: { angle: string; ok: boolean; score: number; reason?: string }[]
+  datasheetCheck?: {
+    angle: string
+    ok: boolean
+    score: number
+    reason?: string
+    /** Khớp phong cách với Picture 1: false = lệch rõ, undefined = chưa kiểm được. */
+    styleOk?: boolean
+    styleNote?: string
+    /** Sạch phụ kiện: false = còn mũ/đạo cụ trên nhân vật, undefined = chưa kiểm được. */
+    accessoryOk?: boolean
+    accessories?: string[]
+    /** Đã sinh lại một lần vì lệch phong cách hoặc còn phụ kiện. */
+    regenerated?: boolean
+  }[]
   dedupePlan?: {
     segments: { shotId: string; startFrame: number; frameCount: number; hasAudio: boolean; black?: boolean }[]
     joins: { fromShot: string; toShot: string; overlapDropped: number; similarity?: number }[]

@@ -35,11 +35,35 @@ export function IdeaPage({
     existingRefmod: '',
   })
   const [refmods, setRefmods] = useState<string[]>([])
+  const [refmodState, setRefmodState] = useState<'loading' | 'ok' | 'offline' | 'error'>('loading')
+  const [refmodMessage, setRefmodMessage] = useState('')
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [uploadRole, setUploadRole] = useState<'character' | 'product' | 'setting'>('character')
 
+  const loadRefmods = () => {
+    setRefmodState('loading')
+    api
+      .listRefmods()
+      .then((r) => {
+        if (r.ok) {
+          setRefmods(r.refmods)
+          setRefmodState('ok')
+          setRefmodMessage('')
+        } else {
+          setRefmods([])
+          setRefmodState(r.offline ? 'offline' : 'error')
+          setRefmodMessage(r.message)
+        }
+      })
+      .catch(() => {
+        setRefmods([])
+        setRefmodState('offline')
+        setRefmodMessage(t('ComfyUI chưa chạy — mở ComfyUI rồi thử lại'))
+      })
+  }
+
   useEffect(() => {
-    api.listRefmods().then(setRefmods).catch(() => setRefmods([]))
+    loadRefmods()
   }, [])
 
   async function onUploadFiles(files: FileList | null) {
@@ -253,13 +277,20 @@ export function IdeaPage({
             ))}
           </select>
           <button
-            className="shrink-0 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-300 hover:bg-slate-700"
-            onClick={() => api.listRefmods().then(setRefmods).catch(() => setRefmods([]))}
+            className="shrink-0 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-300 hover:bg-slate-700 disabled:opacity-50"
+            disabled={refmodState === 'loading'}
+            onClick={loadRefmods}
           >
             {t('Tải lại')}
           </button>
         </div>
-        {refmods.length === 0 && (
+        {refmodState === 'loading' && (
+          <p className="mt-1 text-[11px] text-slate-500">{t('Đang kết nối ComfyUI để lấy danh sách RefMod…')}</p>
+        )}
+        {(refmodState === 'offline' || refmodState === 'error') && (
+          <p className="mt-1 text-[11px] text-amber-400">{refmodMessage}</p>
+        )}
+        {refmodState === 'ok' && refmods.length === 0 && (
           <p className="mt-1 text-[11px] text-slate-500">{t('Chưa thấy LoRA RefMod nào trong ComfyUI (mở ComfyUI rồi bấm Tải lại)')}</p>
         )}
       </div>

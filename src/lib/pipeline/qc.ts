@@ -72,7 +72,7 @@ export function chooseBestTake(takes: TakeRecord[]): TakeRecord | null {
 
 /**
  * Chỉnh tổng frame của shot plan khớp đúng mục tiêu (durationSec*24):
- * dồn chênh lệch vào shot cuối nếu vẫn trong [24,119], không thì rải
+ * dồn chênh lệch vào shot cuối nếu vẫn trong [24,192], không thì rải
  * dần từ shot cuối ngược lên. Trả bản sao mới.
  */
 export function fixTotalFrames(shots: Shot[], targetFrames: number): Shot[] {
@@ -83,8 +83,8 @@ export function fixTotalFrames(shots: Shot[], targetFrames: number): Shot[] {
     let progressed = false
     for (let i = out.length - 1; i >= 0 && diff !== 0; i--) {
       const cur = out[i].framesUsed
-      if (diff > 0 && cur < 119) {
-        const add = Math.min(diff, 119 - cur)
+      if (diff > 0 && cur < 192) {
+        const add = Math.min(diff, 192 - cur)
         out[i] = { ...out[i], framesUsed: cur + add }
         diff -= add
         progressed = true

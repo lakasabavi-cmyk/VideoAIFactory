@@ -1,8 +1,8 @@
 import type { ProjectParams, ScaleEstimate } from './types'
 
 export const FPS = 24
-/** Trần frame dùng mỗi shot: timeline dưới 5 giây. */
-export const MAX_FRAMES_PER_SHOT = 119
+/** Trần frame dùng mỗi shot: tối đa 8 giây (192 frame @24fps, trần render local); thời lượng từng shot Agent tự quyết dưới trần này. */
+export const MAX_FRAMES_PER_SHOT = 192
 /** Mức frame sinh hợp lệ của H3: 17n+5. */
 export const GEN_FRAME_LEVELS = [56, 73, 90, 107, 124, 141, 158, 175, 192]
 

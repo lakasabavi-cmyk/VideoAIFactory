@@ -10,7 +10,6 @@ import { splitBatches } from '../../src/lib/pipeline/batch'
 import { genFramesFor } from '../../src/lib/pipeline/estimate'
 import { decideHealth } from '../../src/lib/pipeline/health'
 import {
-  fixTotalFrames,
   QC_PASS_SCORE,
 } from '../../src/lib/pipeline/qc'
 import {
@@ -19,7 +18,11 @@ import {
   requestPause,
   stopNow,
 } from '../../src/lib/pipeline/state'
-import { validateShotPlan } from '../../src/lib/pipeline/validate'
+import {
+  durationDeviationSec,
+  MAX_DURATION_DEVIATION_SEC,
+  validateShotPlan,
+} from '../../src/lib/pipeline/validate'
 import {
   characterHasAnyAssets,
   characterHasFullAssets,
@@ -51,6 +54,7 @@ import {
   downloadFile,
   getObjectInfo,
   interrupt,
+  isComfyOfflineError,
   makeBlankPng,
   submitPrompt,
   uploadImage,
@@ -64,7 +68,6 @@ import {
   audioMeanVolumeDb,
   extractAudioWav,
   extractFrameJpeg,
-  extractFramePng,
   imageJpegBuffer,
   makeBlackSegment,
   measureJoinOverlap,
@@ -84,6 +87,8 @@ import type { VideoAppSettings } from './settings'
 import {
   DATASHEET_ANGLES,
   datasheetPrompt,
+  frontIdentityPrompt,
+  refmodEligibleAngles,
 
   loadWorkflowJson,
   prepareImageGraph,
@@ -123,6 +128,30 @@ class HealthInterruptError extends Error {
 }
 
 const randomSeed = () => Math.floor(Math.random() * 2 ** 48)
+
+/**
+ * Step 7 sinh first frame cho MỌI shot (quy tắc chốt 04/12/2026: mỗi
+ * góc máy/pose là một shot, Step 7 tạo first frame cho tất cả trước khi
+ * Step 8 render). FL2VA_LOCK thêm last frame. Không còn khung nối cắt
+ * từ take trước — liên tục lấy từ tham chiếu ở Step 7.
+ */
+export function keyframeKindsForShot(shot: Shot): ('first' | 'last')[] {
+  if (shot.join === 'FL2VA_LOCK') return ['first', 'last']
+  return ['first']
+}
+
+/** Shot thiếu first frame (chưa có bản ghi hoặc file không còn trên đĩa). */
+export function shotsMissingFirstFrames(
+  state: ProjectState,
+  fileExists: (relPath: string) => boolean
+): string[] {
+  return state.shots
+    .filter((s) => {
+      const kf = state.keyframes?.[s.id]?.first
+      return !kf || !fileExists(kf)
+    })
+    .map((s) => s.id)
+}
 
 export class PipelineRunner {
   private pauseRequested = false
@@ -447,8 +476,28 @@ export class PipelineRunner {
     const buildShots = async (): Promise<Shot[]> => {
       // Một lượt gọi chuyển thể duy nhất (MODEL_PROFILE + lát cắt kịch bản):
       // ra shot kèm prompt H3, prompt khung hình và ràng buộc phủ định.
+      // Số shot tự do theo góc máy; ràng buộc duy nhất là tổng thời lượng
+      // lệch dưới 2 giây — lệch từ 2 giây trở lên thì nhờ Agent chỉnh
+      // thời lượng từng shot một lần (không đổi số shot/prompt).
       let list = normalizeShots(await this.deps.agent.convertScript(script, cur.params))
-      list = fixTotalFrames(list, Math.round(cur.params.durationSec * 24))
+      const deviation = durationDeviationSec(list, cur.params.durationSec)
+      if (Math.abs(deviation) >= MAX_DURATION_DEVIATION_SEC) {
+        cur = this.progress(
+          cur,
+          `Tổng thời lượng lệch ${deviation > 0 ? '+' : ''}${deviation} giây — nhờ Agent chỉnh thời lượng shot`
+        )
+        list = normalizeShots(await this.deps.agent.adjustShotDurations(list, cur.params))
+        const after = durationDeviationSec(list, cur.params.durationSec)
+        if (Math.abs(after) >= MAX_DURATION_DEVIATION_SEC) {
+          cur = {
+            ...cur,
+            warnings: [
+              ...cur.warnings,
+              `Tổng thời lượng vẫn lệch ${after > 0 ? '+' : ''}${after} giây so với mục tiêu ${cur.params.durationSec} giây sau khi Agent chỉnh — kiểm tra ở cổng duyệt Step 3.`,
+            ],
+          }
+        }
+      }
       return list.map((s) => ({ ...s, durationSec: Math.round((s.framesUsed / 24) * 100) / 100 }))
     }
     let shots = await buildShots()
@@ -725,6 +774,8 @@ export class PipelineRunner {
           lora: '',
           voice: '',
           status: 'active',
+          subjectType: cur.characterBrief?.subjectType,
+          wardrobe: cur.characterBrief?.wardrobe ?? [],
           usage: { projects: 0, last_used: '' },
           brief: cur.characterBrief,
         }
@@ -847,6 +898,7 @@ export class PipelineRunner {
     angle: DatasheetAngle,
     refs: string[],
     brief: CharacterBrief,
+    opts?: { styleBoost?: boolean },
   ): Promise<ProjectState> {
     let cur = state
     cur = await this.healthGate(cur, 'between_shots')
@@ -859,12 +911,16 @@ export class PipelineRunner {
       const seed = randomSeed()
       try {
         const { buffer, busySec } = await this.generateImage(cur, {
-          // Chân dung chính diện: prompt do Agent viết (Agent hiểu ngữ cảnh).
-          // Các góc dataset còn lại: mẫu cố định của app (người/sinh vật riêng).
+          // Chân dung chính diện: prompt do Agent viết (Agent hiểu ngữ cảnh),
+          // kèm hàng rào nhận diện sạch (không mũ/phụ kiện — wardrobe của
+          // kịch bản chỉ mặc ở first frame). Các góc dataset còn lại: mẫu
+          // cố định của app theo loại chủ thể.
           prompt:
-            angle === 'front' && brief.frontPrompt
-              ? brief.frontPrompt
-              : datasheetPrompt(brief, angle, this.deps.settings().agent.datasetPrompts),
+            angle === 'front'
+              ? frontIdentityPrompt(brief)
+              : datasheetPrompt(brief, angle, this.deps.settings().agent.datasetPrompts, {
+                  styleBoost: opts?.styleBoost,
+                }),
           aspectRatio: angle === 'full_body' ? cur.params.aspectRatio : '3:4',
           // Datasheet chỉ cần 5MP (Hung chốt 03/12/2026); first frame giữ 16MP vì mặt có thể nhỏ.
           megapixels: 5,
@@ -962,17 +1018,66 @@ export class PipelineRunner {
     return cur
   }
 
+  /**
+   * Phân loại chủ thể + phong cách từ Picture 1 (một lần, sau Step 4):
+   * subjectType quyết định mẫu prompt datasheet, styleDescriptor khóa
+   * phong cách. Ghi vào brief của project và bản ghi kho (nếu nhân vật
+   * đã khớp kho) để lần khớp sau lọc đúng loại. Agent lỗi thì ghi nhật
+   * ký và đi tiếp với suy luận từ kind (không chặn pipeline vì một lượt
+   * gọi phụ).
+   */
+  private async ensureSubjectClassification(state: ProjectState): Promise<ProjectState> {
+    let cur = state
+    const brief = cur.characterBrief
+    if (!brief || (brief.subjectType && brief.styleDescriptor?.trim())) return cur
+    const front = (cur.datasheet ?? []).find((d) => d.angle === 'front')
+    if (!front || !fs.existsSync(this.abs(cur, front.file))) return cur
+    try {
+      const classified = await this.deps.agent.classifyCharacterSubject(this.abs(cur, front.file), brief)
+      cur = {
+        ...cur,
+        characterBrief: {
+          ...brief,
+          subjectType: classified.subjectType,
+          styleDescriptor: classified.styleDescriptor || brief.styleDescriptor,
+          picture1Accessories: classified.accessories,
+        },
+      }
+      cur = this.accumulateUsage(cur)
+      log('info', `Phân loại nhân vật từ Picture 1: loại=${classified.subjectType}, phong cách=${classified.styleDescriptor}, phụ kiện=${classified.accessories.join(', ') || '(không có)'}`)
+      const characterId = cur.characterMatch?.characterId
+      if (characterId) {
+        const record = findCharacter(characterId)
+        if (record && (record.subjectType !== classified.subjectType || !record.brief?.styleDescriptor)) {
+          upsertCharacter({
+            ...record,
+            subjectType: classified.subjectType,
+            wardrobe: cur.characterBrief!.wardrobe ?? record.wardrobe ?? [],
+            brief: { ...(record.brief ?? cur.characterBrief!), subjectType: classified.subjectType, styleDescriptor: classified.styleDescriptor, picture1Accessories: classified.accessories },
+          })
+        }
+      }
+      this.emit(cur)
+    } catch (e) {
+      log('warn', `Không phân loại được chủ thể từ Picture 1: ${e instanceof Error ? e.message : String(e)}`)
+    }
+    return cur
+  }
+
   private async stageFrontPortrait(state: ProjectState): Promise<ProjectState> {
     state = this.beginStep(state, 'step4', this.imageToolLabel())
     let cur = this.progress({ ...state, stage: 'front' }, 'Step 4 · Tạo chân dung nhân vật')
     const existing = (cur.datasheet ?? []).find((d) => d.angle === 'front')
-    if (existing && fs.existsSync(this.abs(cur, existing.file))) return cur
+    if (existing && fs.existsSync(this.abs(cur, existing.file))) {
+      return this.ensureSubjectClassification(cur)
+    }
     const blank = await uploadImage(this.comfyUrl(), 'blank-reference.png', makeBlankPng())
     cur = await this.generateDatasheetAngle(cur, 'front', [blank.name], cur.characterBrief!)
     const frontDone = (cur.datasheet ?? []).some(
       (d) => d.angle === 'front' && fs.existsSync(this.abs(cur, d.file)),
     )
     if (!frontDone) throw new Error('Chưa tạo được ảnh chân dung chính diện nhân vật (Picture 1) — dừng trước khi tạo datasheet')
+    cur = await this.ensureSubjectClassification(cur)
     return cur
   }
 
@@ -985,6 +1090,9 @@ export class PipelineRunner {
     if (!front || !fs.existsSync(this.abs(cur, front.file))) {
       throw new Error('Chưa có ảnh chân dung chính diện (Picture 1) — chạy Step 4 trước')
     }
+    // Picture 1 có thể đến từ ảnh người dùng tải lên (Step 4 bỏ qua):
+    // vẫn phải đọc phong cách trước khi sinh các góc.
+    cur = await this.ensureSubjectClassification(cur)
     const up = await uploadImage(
       this.comfyUrl(),
       `${cur.projectId}_front.png`,
@@ -1024,25 +1132,149 @@ export class PipelineRunner {
     return cur
   }
 
-  /** 5.7 Kiểm tra bộ datasheet: đủ 7 ảnh, đúng góc chụp; ảnh chưa chấm được thì chấm lại. */
+  /**
+   * 5.7 Kiểm tra bộ datasheet: đủ 7 ảnh + khớp phong cách với Picture 1.
+   * Góc lệch phong cách rõ được sinh lại MỘT lần với khóa phong cách
+   * mạnh hơn; vẫn lệch thì đánh dấu styleOk=false, cảnh báo hiện ở cổng
+   * duyệt và góc đó bị loại khỏi đầu vào RefMod. Kiểm tra phong cách
+   * lỗi (Agent không trả lời được) thì để styleOk=undefined, không chặn.
+   */
   private async checkDatasheet(state: ProjectState): Promise<ProjectState> {
     let cur = this.beginStep(state, 'step5.7', this.agentToolLabel())
     cur = this.progress(cur, '5.7 Kiểm tra bộ datasheet')
-    const checks: NonNullable<ProjectState['datasheetCheck']> = []
-    for (const angle of DATASHEET_ANGLES) {
-      const rec = (cur.datasheet ?? []).find((d) => d.angle === angle)
-      if (!rec || !fs.existsSync(this.abs(cur, rec.file))) {
-        checks.push({ angle, ok: false, score: 0, reason: 'Thiếu ảnh' })
-      } else {
-        checks.push({ angle, ok: true, score: 0 })
+    cur = await this.ensureSubjectClassification(cur)
+    const brief = cur.characterBrief
+    const front = (cur.datasheet ?? []).find((d) => d.angle === 'front')
+    const frontPath = front && fs.existsSync(this.abs(cur, front.file)) ? this.abs(cur, front.file) : null
+
+    const checkStyle = async (
+      angle: DatasheetAngle,
+      file: string,
+    ): Promise<{ styleOk?: boolean; styleNote?: string; accessoryOk?: boolean; accessories?: string[] }> => {
+      if (angle === 'front') {
+        // Picture 1 là gốc nhận diện: phân loại Step 4 đã đọc phụ kiện
+        // trên nó; còn phụ kiện thì 5.7 gắn cờ để chạy lại Step 4.
+        const frontAccessories = (brief?.picture1Accessories ?? []).filter((a) => a.trim().length > 0)
+        return { styleOk: true, accessoryOk: frontAccessories.length === 0, accessories: frontAccessories }
+      }
+      if (!frontPath || !brief) return {}
+      try {
+        const verdict = await this.deps.agent.checkStyleMatch(
+          frontPath,
+          this.abs(cur, file),
+          brief.styleDescriptor ?? '',
+        )
+        cur = this.accumulateUsage(cur)
+        return {
+          styleOk: verdict.match,
+          styleNote: verdict.reason || undefined,
+          accessoryOk: verdict.accessories.length === 0,
+          accessories: verdict.accessories,
+        }
+      } catch (e) {
+        log('warn', `Kiểm tra phong cách góc ${angle} lỗi: ${e instanceof Error ? e.message : String(e)}`)
+        return {}
       }
     }
+
+    const checks: NonNullable<ProjectState['datasheetCheck']> = []
+    for (const angle of DATASHEET_ANGLES) {
+      this.checkpoint(cur)
+      let rec = (cur.datasheet ?? []).find((d) => d.angle === angle)
+      if (!rec || !fs.existsSync(this.abs(cur, rec.file))) {
+        checks.push({ angle, ok: false, score: 0, reason: 'Thiếu ảnh' })
+        continue
+      }
+      let verdict = await checkStyle(angle, rec.file)
+      let regenerated = false
+      const needsRegen = verdict.styleOk === false || verdict.accessoryOk === false
+      if (needsRegen && angle !== 'front' && frontPath && brief) {
+        const why = [
+          ...(verdict.styleOk === false ? [`lệch phong cách (${verdict.styleNote ?? ''})`] : []),
+          ...(verdict.accessoryOk === false ? [`còn phụ kiện: ${(verdict.accessories ?? []).join(', ')}`] : []),
+        ].join('; ')
+        log('warn', `Datasheet góc ${angle} hỏng kiểm tra 5.7: ${why} — sinh lại một lần với khóa phong cách + gỡ phụ kiện`)
+        try {
+          const up = await uploadImage(
+            this.comfyUrl(),
+            `${cur.projectId}_front.png`,
+            fs.readFileSync(frontPath),
+          )
+          // Sinh lại với khóa phong cách mạnh hơn; hàng rào nhận diện
+          // sạch (không mũ/phụ kiện) nằm sẵn trong prompt góc.
+          cur = await this.generateDatasheetAngle(cur, angle, [up.name], brief, { styleBoost: true })
+          regenerated = true
+          rec = (cur.datasheet ?? []).find((d) => d.angle === angle)!
+          const again = await checkStyle(angle, rec.file)
+          verdict = {
+            styleOk: again.styleOk ?? verdict.styleOk,
+            styleNote: again.styleNote ?? verdict.styleNote,
+            accessoryOk: again.accessoryOk ?? verdict.accessoryOk,
+            accessories: again.accessories ?? verdict.accessories,
+          }
+        } catch (e) {
+          if (e instanceof HaltError) throw e
+          log('warn', `Sinh lại góc ${angle} vì hỏng kiểm tra 5.7 thất bại: ${e instanceof Error ? e.message : String(e)}`)
+        }
+      }
+      if (rec && verdict.styleOk !== undefined) {
+        cur = {
+          ...cur,
+          datasheet: (cur.datasheet ?? []).map((d) => (d.angle === angle ? { ...d, styleOk: verdict.styleOk } : d)),
+        }
+      }
+      checks.push({
+        angle,
+        ok: true,
+        score: 0,
+        styleOk: verdict.styleOk,
+        styleNote: verdict.styleNote,
+        accessoryOk: verdict.accessoryOk,
+        accessories: verdict.accessories,
+        ...(regenerated ? { regenerated: true } : {}),
+      })
+    }
     cur = { ...cur, datasheetCheck: checks }
-    const bad = checks.filter((c) => !c.ok)
+    const missing = checks.filter((c) => !c.ok)
+    const styleBad = checks.filter((c) => c.styleOk === false)
+    const accessoryBad = checks.filter((c) => c.accessoryOk === false)
+    const frontAccessories = (brief?.picture1Accessories ?? []).filter((a) => a.trim().length > 0)
+    if (frontAccessories.length > 0) {
+      cur = {
+        ...cur,
+        warnings: [
+          ...cur.warnings,
+          `Picture 1 còn phụ kiện (${frontAccessories.join(', ')}) — nhận diện phải sinh ra đã sạch ở Step 4; hãy chạy lại Step 4 để tạo chân dung chính diện không phụ kiện trước khi trích RefMod, không đi tiếp với nhận diện bị nhiễm phụ kiện`,
+        ],
+      }
+    }
+    if (styleBad.length > 0) {
+      cur = {
+        ...cur,
+        warnings: [
+          ...cur.warnings,
+          `Datasheet lệch phong cách so với Picture 1: ${styleBad.map((c) => c.angle).join(', ')} — các góc này bị loại khỏi RefMod, hãy tạo lại ở cổng duyệt nếu cần`,
+        ],
+      }
+    }
+    if (accessoryBad.length > 0) {
+      cur = {
+        ...cur,
+        warnings: [
+          ...cur.warnings,
+          `Datasheet còn phụ kiện (nhận diện phải là nhân vật trần): ${accessoryBad.map((c) => `${c.angle} (${(c.accessories ?? []).join(', ')})`).join('; ')} — các góc này bị loại khỏi RefMod`,
+        ],
+      }
+    }
+    const problems = [
+      ...(missing.length > 0 ? [`thiếu ảnh: ${missing.map((c) => c.angle).join(', ')}`] : []),
+      ...(styleBad.length > 0 ? [`lệch phong cách: ${styleBad.map((c) => c.angle).join(', ')}`] : []),
+      ...(accessoryBad.length > 0 ? [`còn phụ kiện: ${accessoryBad.map((c) => c.angle).join(', ')}`] : []),
+    ]
     cur = this.endStep(
       cur,
       'step5.7',
-      bad.length > 0 ? `Bộ datasheet chưa đủ điều kiện: ${bad.map((c) => c.angle).join(', ')}` : undefined,
+      problems.length > 0 ? `Bộ datasheet chưa đủ điều kiện: ${problems.join('; ')}` : undefined,
     )
     this.emit(cur)
     return cur
@@ -1099,7 +1331,16 @@ export class PipelineRunner {
   private async buildRefmodOnce(state: ProjectState): Promise<{ file: string; warnings: string[] }> {
     const objectInfo = await this.getObjectInfoCached()
     const names: string[] = []
-    for (const angle of DATASHEET_ANGLES) {
+    // Picture 1 là nhận diện chính (đứng đầu danh sách); góc lệch phong
+    // cách hoặc còn phụ kiện bị loại khỏi đầu vào trích RefMod để không
+    // làm lai nhận diện (lỗi 04/12: RefMod từ 1 ảnh hoạt hình + 6 ảnh
+    // chụp thật đội mũ nấm cho ra nhận diện lai theo shot).
+    const eligible = refmodEligibleAngles(state.datasheetCheck)
+    const excluded = DATASHEET_ANGLES.filter((a) => !eligible.includes(a))
+    if (excluded.length > 0) {
+      log('warn', `Loại khỏi đầu vào RefMod các góc datasheet hỏng kiểm tra 5.7: ${excluded.join(', ')}`)
+    }
+    for (const angle of eligible) {
       const rec = (state.datasheet ?? []).find((d) => d.angle === angle)
       if (!rec) throw new Error(`Thiếu datasheet góc ${angle} để dựng RefMod`)
       const up = await uploadImage(
@@ -1127,6 +1368,9 @@ export class PipelineRunner {
     }
     const run = await this.runGpuJobWithHealthRetry(state, built.api)
     const warnings = [...built.warnings]
+    if (excluded.length > 0) {
+      warnings.push(`RefMod trích từ ${eligible.length}/7 ảnh datasheet (Picture 1 là nhận diện chính); đã loại các góc hỏng kiểm tra 5.7: ${excluded.join(', ')}`)
+    }
     // Danh sách RefMod của ComfyUI chỉ cập nhật khi nạp lại workflow/object_info:
     // hỏi lại vài vòng cho tới khi file vừa lưu xuất hiện.
     let options: string[] = []
@@ -1247,7 +1491,11 @@ export class PipelineRunner {
   // Step 3/6: sinh ảnh first/last frame bằng H3 Image
   // -------------------------------------------------------------------------
   /** Ảnh tham chiếu dataset cho sinh frame: front + full_body nếu có nhân vật, ngược lại ảnh trống giữ conditioning. Shot POV không nạp chân dung nhân vật: máy là mắt nhân vật, nạp chân dung vào chỉ kéo người vào khung. */
-  private async frameReferenceNames(cur: ProjectState, includeCharacter = true): Promise<{ names: string[]; frontJpegB64: string | null; productSlots: number[]; sceneSlots: number[] }> {
+  private async frameReferenceNames(
+    cur: ProjectState,
+    includeCharacter = true,
+    forShot?: Shot
+  ): Promise<{ names: string[]; frontJpegB64: string | null; productSlots: number[]; sceneSlots: number[]; continuitySlot: number | null }> {
     const front = includeCharacter ? (cur.datasheet ?? []).find((d) => d.angle === 'front') : undefined
     const fullBody = includeCharacter ? (cur.datasheet ?? []).find((d) => d.angle === 'full_body') : undefined
     const names: string[] = []
@@ -1274,7 +1522,34 @@ export class PipelineRunner {
       const blank = await uploadImage(this.comfyUrl(), 'blank-reference.png', makeBlankPng())
       names.push(blank.name)
     }
-    return { names, frontJpegB64: null, productSlots, sceneSlots }
+    // Liên tục (shot CONTINUE): first frame của shot trước làm tham chiếu
+    // phụ ở Step 7 — giữ bối cảnh/ánh sáng/vị trí, không cắt frame từ take.
+    let continuitySlot: number | null = null
+    if (forShot?.join === 'CONTINUE') {
+      const order = cur.shots.map((s) => s.id)
+      const prevId = order[order.indexOf(forShot.id) - 1]
+      const prevFirst = prevId ? cur.keyframes?.[prevId]?.first : undefined
+      if (prevFirst && fs.existsSync(this.abs(cur, prevFirst))) {
+        const up = await uploadImage(
+          this.comfyUrl(),
+          `${cur.projectId}_ref_continuity_${prevId}.png`,
+          fs.readFileSync(this.abs(cur, prevFirst))
+        )
+        names.push(up.name)
+        continuitySlot = names.length
+      }
+    }
+    return { names, frontJpegB64: null, productSlots, sceneSlots, continuitySlot }
+  }
+
+  /**
+   * Shot nào cần first/last frame sinh ở Step 7: FL2VA_LOCK cần cả hai;
+   * CONTINUE không cần (khung nối cắt từ take trước trong Step 8); mọi
+   * shot còn lại (mở đầu, NEW_ANGLE, shot thường) cần first frame ngay
+   * ở Step 7 — không để Step 8 phải sinh ảnh giữa chừng.
+   */
+  private keyframeKindsForShot(shot: Shot): ('first' | 'last')[] {
+    return keyframeKindsForShot(shot)
   }
 
   /** Sinh một ảnh first/last frame cho shot bằng H3 Image (dùng ở Step 3 và Step 6 cảnh mới). */
@@ -1283,9 +1558,8 @@ export class PipelineRunner {
     state = this.beginStep(state, 'step7.0', this.agentToolLabel())
     let cur: ProjectState = { ...state, stage: 'keyframes' }
     cur = this.progress(cur, 'Step 7.0 · Prompt first frame')
-    for (const [idx, shot] of cur.shots.entries()) {
-      const kinds: ('first' | 'last')[] =
-        shot.join === 'FL2VA_LOCK' ? ['first', 'last'] : idx === 0 && shot.join !== 'CONTINUE' ? ['first'] : []
+    for (const shot of cur.shots) {
+      const kinds = this.keyframeKindsForShot(shot)
       for (const kind of kinds) {
         const existing = cur.keyframes?.[shot.id]?.[kind === 'first' ? 'firstPrompt' : 'lastPrompt']
         if (existing) continue
@@ -1310,7 +1584,7 @@ export class PipelineRunner {
     // số quay của shot + câu gọi khe tham chiếu (nhân vật/sản phẩm/POV).
     // Không gọi Agent thêm: mô tả shot đã là nội dung Agent viết.
     const povShot = isPovShotText(`${shot.promptH3} ${shot.firstFrame} ${shot.composition} ${shot.camera}`)
-    const { names: refNames, frontJpegB64, productSlots, sceneSlots } = await this.frameReferenceNames(cur, !povShot)
+    const { names: refNames, frontJpegB64, productSlots, sceneSlots, continuitySlot } = await this.frameReferenceNames(cur, !povShot, shot)
     const frameDesc = ((kind === 'first' ? shot.firstFrame : shot.lastFrame || shot.firstFrame) ?? '').trim()
     // Prompt khung hình Agent viết ở Step 3 (convertScript) làm nền; app chỉ
     // kèm câu khe tham chiếu/POV/sản phẩm — phần vận hành của app.
@@ -1335,6 +1609,11 @@ export class PipelineRunner {
     for (const slot of sceneSlots) {
       parts.push(`Setting reference from Picture ${slot}.`)
     }
+    if (continuitySlot) {
+      parts.push(
+        `Continuity reference from Picture ${continuitySlot}: the previous shot's opening frame. Keep the same setting, lighting and character placement continuity; the pose and action are the new moment described above, not a copy of Picture ${continuitySlot}.`
+      )
+    }
     parts.push('Photorealistic, hyper-realistic, 8k resolution.')
     parts.push('Clean photograph with no text, no captions, no overlay lettering anywhere in the image.')
     // Prompt ảnh phải là tiếng Anh: chữ tiếng Việt + nhãn mục khiến H3 vẽ
@@ -1353,7 +1632,7 @@ export class PipelineRunner {
     const stored = cur.keyframes?.[shot.id]?.[kind === 'first' ? 'firstPrompt' : 'lastPrompt']
     const built = stored ? null : await this.buildKeyframePrompt(cur, shot, kind)
     const framePrompt = stored ?? built!.framePrompt
-    const refNames = built ? built.refNames : (await this.frameReferenceNames(cur, !isPovShotText(`${shot.promptH3} ${shot.firstFrame} ${shot.composition} ${shot.camera}`))).names
+    const refNames = built ? built.refNames : (await this.frameReferenceNames(cur, !isPovShotText(`${shot.promptH3} ${shot.firstFrame} ${shot.composition} ${shot.camera}`), shot)).names
     {
       const keyframes = { ...(cur.keyframes ?? {}) }
       keyframes[shot.id] = {
@@ -1408,9 +1687,10 @@ export class PipelineRunner {
   }
 
   /**
-   * Step 3 (phần frame): Agent tạo batch prompt ảnh từ kịch bản, H3 Image sinh
-   * first frame shot mở đầu + first/last frame các shot khóa FL2VA.
-   * First frame của cảnh mới (NEW_ANGLE) sinh ở Step 6 trong vòng render.
+   * Step 7: sinh first frame cho MỌI shot (+ last frame FL2VA_LOCK),
+   * xong hết trước khi Step 8 render. Liên tục giữa shot lấy từ tham
+   * chiếu nhân vật + first frame shot trước (shot CONTINUE), không cắt
+   * frame từ take.
    */
   private async stageKeyframes(state: ProjectState): Promise<ProjectState> {
     state = this.beginStep(state, 'step7', this.imageToolLabel())
@@ -1425,10 +1705,9 @@ export class PipelineRunner {
           : 'Tự tạo first frame',
     )
     this.emit(cur)
-    for (const [idx, shot] of cur.shots.entries()) {
+    for (const shot of cur.shots) {
       this.checkpoint(cur)
-      const kinds: ('first' | 'last')[] =
-        shot.join === 'FL2VA_LOCK' ? ['first', 'last'] : idx === 0 && shot.join !== 'CONTINUE' ? ['first'] : []
+      const kinds = this.keyframeKindsForShot(shot)
       for (const kind of kinds) {
         const key = `step7.${shot.id}.${kind}`
         const existingKf = cur.keyframes?.[shot.id]?.[kind]
@@ -1464,41 +1743,23 @@ export class PipelineRunner {
     const { video } = this.loadGraphs()
     const front = (cur.datasheet ?? []).find((d) => d.angle === 'front')
 
-    // Step 6 — nối shot:
-    // CONTINUE: ffmpeg cắt frame cách frame cuối của shot trước 3 frame làm first frame.
-    // Cảnh mới hoàn toàn (NEW_ANGLE): dùng dataset Step 3 gọi H3 Image tạo first frame,
-    // rồi quay lại Step 4 (áp LoRA RefMod cho cảnh mới) trước khi render.
-    let firstFrameFile: string
-    if (shot.join === 'CONTINUE') {
-      const order = cur.batches.flatMap((b) => b.shotIds)
-      const prevId = order[order.indexOf(shot.id) - 1]
-      const prevState = cur.shotStates[prevId]
-      const prevTake = prevState?.takes.find((t) => t.id === prevState.selectedTakeId)
-      const prevShot = cur.shots.find((s) => s.id === prevId)
-      if (!prevTake?.file || !prevShot) throw new Error(`Shot CONTINUE ${shot.id} thiếu take của shot trước`)
-      const prevStart = prevState?.stitchStartFrame ?? 1
-      cur = this.progress(cur, `Step 6: cắt frame nối cho ${shot.id}`)
-      firstFrameFile = this.dir(cur, 'frames', `${shot.id}_first.png`)
-      await extractFramePng(
-        this.bins,
-        this.abs(cur, prevTake.file),
-        Math.max(0, prevStart + prevShot.framesUsed - 3),
-        firstFrameFile
-      )
-    } else if (shot.join === 'NEW_ANGLE') {
-      cur = this.progress(cur, `Step 6: cảnh mới ${shot.id} — tạo first frame từ dataset`)
-      cur = await this.generateKeyframe(cur, shot, 'first')
+    // Step 8 là vòng render thuần: mọi shot dùng first frame đã sinh ở
+    // Step 7. Không cắt frame từ take trước nữa (quy tắc chốt 04/12/2026).
+    const kfFirst = cur.keyframes?.[shot.id]?.first
+    if (!kfFirst) {
+      throw new Error(`Shot ${shot.id} thiếu first frame — chạy lại Step 7 trước khi render`)
+    }
+    const firstFrameFile = this.abs(cur, kfFirst)
+    if (shot.join === 'NEW_ANGLE') {
       cur = this.progress(
         cur,
         cur.refmodStep?.mode === 'created'
-          ? `Step 4: áp LoRA "${cur.refmodStep.loraName}" cho cảnh mới ${shot.id}`
-          : `Step 4: video không sử dụng lora Refmod (${shot.id})`
+          ? `Step 8 · áp LoRA "${cur.refmodStep.loraName}" cho cảnh mới ${shot.id}`
+          : `Step 8 · video không sử dụng lora Refmod (${shot.id})`
       )
-      firstFrameFile = this.abs(cur, cur.keyframes![shot.id].first!)
-    } else {
-      const kf = cur.keyframes?.[shot.id]?.first
-      if (!kf) throw new Error(`Shot ${shot.id} thiếu ảnh first frame`)
-      firstFrameFile = this.abs(cur, kf)
+    }
+    if (!fs.existsSync(firstFrameFile)) {
+      throw new Error(`Shot ${shot.id}: không thấy file first frame trên đĩa (${firstFrameFile}) — chạy lại Step 7 cho shot này`)
     }
     const firstUp = await uploadImage(this.comfyUrl(), `${cur.projectId}_${shot.id}_first.png`, fs.readFileSync(firstFrameFile))
     let lastUpName: string | undefined
@@ -1600,7 +1861,8 @@ export class PipelineRunner {
         if (e instanceof PromptCancelledError || this.stopRequested) throw new HaltError('stopped')
         const msg = e instanceof Error ? e.message : String(e)
         log('warn', `Shot ${shot.id} take ${takeNo} lỗi: ${msg}`)
-        const isConnect = /fetch failed|ECONNREFUSED|ECONNRESET|ETIMEDOUT|network|socket/i.test(msg)
+        const isConnect =
+          isComfyOfflineError(e) || /fetch failed|ECONNREFUSED|ECONNRESET|ETIMEDOUT|network|socket/i.test(msg)
         if (isConnect) {
           this.connectErrors++
           if (this.connectErrors >= 3) {
@@ -1662,6 +1924,14 @@ export class PipelineRunner {
   }
 
   private async stageRender(state: ProjectState): Promise<ProjectState> {
+    // Cổng Step 8: mọi shot phải có first frame từ Step 7. Thiếu thì dừng
+    // rõ ràng, không sinh ảnh bù giữa vòng render.
+    const missing = shotsMissingFirstFrames(state, (rel) => fs.existsSync(this.abs(state, rel)))
+    if (missing.length > 0) {
+      throw new Error(
+        `Step 8 chưa chạy được: shot ${missing.join(', ')} thiếu first frame — chạy lại Step 7 để tạo đủ first frame cho mọi shot`
+      )
+    }
     state = this.beginStep(state, 'step8', '10Eros · MiniMax H3')
     let cur: ProjectState = { ...state, stage: 'render' }
     this.emit(cur)

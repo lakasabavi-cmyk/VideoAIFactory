@@ -10,6 +10,7 @@ import type {
   ProjectParams,
   ScriptDoc,
   Shot,
+  SubjectType,
 } from '../../src/lib/pipeline/types'
 import {
   graphToApi,
@@ -534,31 +535,192 @@ const CREATURE_ANGLE_TEXT: Record<DatasheetAngle, string> = {
   head_up: 'front-facing portrait with the head tilted slightly up, eyes looking down at the lens, 85mm lens at f/1.8',
 }
 
+// Góc cho nhân vật hoạt hình/cách điệu: giữ nguyên ngữ nghĩa tư thế của
+// bộ studio nhưng bỏ mọi chữ nhiếp ảnh (85mm, skin texture...) — chữ
+// thể loại chụp thật là thứ kéo mèo hoạt hình thành mèo chụp thật.
+const CARTOON_ANGLE_TEXT: Record<DatasheetAngle, string> = {
+  front: 'front-facing portrait, face straight to camera, both eyes clearly visible',
+  three_quarter_left: 'three-quarter portrait turned to its left, eyes toward the viewer',
+  three_quarter_right: 'three-quarter portrait turned to its right, eyes toward the viewer',
+  full_body: 'full body shot showing the whole character in a natural standing pose, camera at character height, proportions identical to the reference',
+  crying: 'front-facing portrait with a sad tearful expression, eyes glistening with tears',
+  head_down: 'front-facing portrait with the head tilted slightly down, eyes looking up at the viewer',
+  head_up: 'front-facing portrait with the head tilted slightly up, eyes looking down at the viewer',
+}
+
+// Góc cho vật thể/sản phẩm/robot: "khóc" ánh xạ sang biểu cảm buồn nếu
+// vật có mặt, không có mặt thì giữ nguyên vật với ánh sáng dịu trầm hơn.
+const OBJECT_ANGLE_TEXT: Record<DatasheetAngle, string> = {
+  front: 'front view, object facing the camera straight on, whole object clearly visible',
+  three_quarter_left: 'three-quarter view turned to its left, front and left side visible',
+  three_quarter_right: 'three-quarter view turned to its right, front and right side visible',
+  full_body: 'full view showing the entire object from top to bottom, camera at object height, correct scale and proportions',
+  crying: 'front view with a sad expression if the object has a face, otherwise the same front view under softer, dimmer lighting',
+  head_down: 'front view tilted slightly down, top surface visible',
+  head_up: 'front view tilted slightly up, underside slightly visible',
+}
+
+/** Loại chủ thể hiệu dụng cho prompt datasheet (brief cũ chưa phân loại thì suy từ kind). */
+export function briefSubjectType(brief: CharacterBrief): SubjectType {
+  if (brief.subjectType) return brief.subjectType
+  return brief.kind === 'creature' ? 'animal' : 'human'
+}
+
+/**
+ * Phong cách có phải chụp thật hay không, suy từ mô tả phong cách đọc
+ * từ Picture 1. Chưa có mô tả thì giữ hành vi cũ (chụp thật). Từ khóa
+ * phi-chụp-thật thắng: "3D cartoon" chứa "3d" nhưng không phải ảnh thật.
+ */
+export function isPhotorealStyle(styleDescriptor?: string): boolean {
+  const s = (styleDescriptor ?? '').trim().toLowerCase()
+  if (!s) return true
+  if (/cartoon|illustrat|anime|manga|comic|clay|pixel|watercolor|painting|3d render|chibi|vector|stylized|toy|plush/.test(s)) {
+    return false
+  }
+  return /photoreal|realistic|photograph|raw photo|studio portrait/.test(s) ? true : false
+}
+
+/** Dòng khóa phong cách tiêm vào mọi prompt góc datasheet. */
+export function datasheetStyleLine(brief: CharacterBrief, styleBoost = false): string {
+  const style = brief.styleDescriptor?.trim()
+  if (!style) return ''
+  const base = `Same character, same visual style as Picture 1: ${style}.`
+  if (!styleBoost) return base
+  return isPhotorealStyle(style)
+    ? `${base} CRITICAL STYLE LOCK: the output must belong to the same photographic set as Picture 1 — identical rendering, colors and character design.`
+    : `${base} CRITICAL STYLE LOCK: the output must belong to the same set as Picture 1 — identical rendering style, colors, proportions and character design. A photorealistic rendering is WRONG here.`
+}
+
+/**
+ * Nhận diện sạch ngay từ lúc sinh: datasheet là nhân vật trần, không
+ * mũ/đạo cụ/phụ kiện (wardrobe mặc theo shot ở first frame). Cơ chế
+ * đúng là Step 4 sinh Picture 1 sạch ngay từ đầu — tham chiếu mang
+ * phụ kiện vào nhận diện nên "gỡ ở Step 5" không ăn thua; dòng dưới
+ * chỉ là hàng rào phòng ngừa trong prompt góc, không phải lệnh gỡ.
+ */
+export const CLEAN_IDENTITY_GUARD = 'Bare character only: no hats, no props, no accessories.'
+
+export function datasheetCleanIdentityLine(_brief: CharacterBrief): string {
+  return CLEAN_IDENTITY_GUARD
+}
+
+/**
+ * Prompt sinh chân dung chính diện (Step 4): nhận diện sinh ra đã sạch
+ * — prompt loại trừ wardrobe của kịch bản ngay từ đầu, kể cả khi ảnh
+ * tham chiếu người dùng tải lên đang đội mũ (tham chiếu chỉ dẫn mặt/
+ * dáng, prompt nói rõ không mũ/phụ kiện).
+ */
+export function frontIdentityPrompt(brief: CharacterBrief): string {
+  const base = brief.frontPrompt?.trim() || datasheetPrompt(brief, 'front')
+  return base.includes('no hats') ? base : `${base} ${CLEAN_IDENTITY_GUARD}`
+}
+
 /**
  * Prompt dataset: lấy ảnh chân dung chính diện đã tạo làm tham chiếu
- * <picture 1> để tạo các góc khác. Người: prompt chuẩn của người dùng
- * (sửa được trong Cài đặt). Sinh vật: mẫu riêng của app.
+ * <picture 1> để tạo các góc khác. Người chụp thật: prompt chuẩn của
+ * người dùng (sửa được trong Cài đặt). Động vật/vật thể/hoạt hình: mẫu
+ * viết riêng cho loại đó, cùng ngữ nghĩa tư thế của bộ studio.
+ *
+ * Thích ứng theo loại chủ thể + phong cách của Picture 1 (sửa lỗi
+ * 04/12/2026: prompt chân dung studio của người biến mèo hoạt hình đội
+ * mũ nấm thành mèo con chụp thật chung chung; RefMod dựng từ 1 ảnh
+ * hoạt hình + 6 ảnh chụp thật mang nhận diện lai). Chữ thể loại trong
+ * prompt thắng conditioning tham chiếu, nên chữ phải đúng loại + đúng
+ * phong cách của ảnh gốc; dòng khóa nhận diện nêu rõ "cùng một nhân
+ * vật như ảnh tham chiếu, dấu hiệu và phụ kiện giống hệt, cùng phong
+ * cách". Tư thế/góc máy giữ nguyên.
  */
 export function datasheetPrompt(
   brief: CharacterBrief,
   angle: DatasheetAngle,
   custom?: Partial<Record<DatasheetAngle, string>>,
+  opts?: { styleBoost?: boolean },
 ): string {
-  if (brief.kind === 'creature') {
+  const type = briefSubjectType(brief)
+  const styleLine = datasheetStyleLine(brief, opts?.styleBoost)
+  const cleanLine = datasheetCleanIdentityLine(brief)
+  const photoreal = isPhotorealStyle(brief.styleDescriptor)
+  const identityLock =
+    'The exact same character as the reference image in Picture 1: identical design, markings and colors, in the same visual style.'
+
+  if (type === 'cartoon') {
     return [
-      `Editorial animal portrait photography, ${CREATURE_ANGLE_TEXT[angle]}.`,
-      `${brief.description}. The same creature as in Picture 1, identical markings, fur and features.`,
-      'Plain soft studio background, soft natural window sunlight casting gentle shadows, sharp detailed fur texture, consistent features with the reference.',
-      'Photorealistic, hyper-realistic, 8k resolution.',
-    ].join(' ')
+      `Character portrait in the exact visual style of Picture 1, ${CARTOON_ANGLE_TEXT[angle]}.`,
+      styleLine,
+      `${brief.description}. ${identityLock}`,
+      cleanLine,
+      'Plain soft studio background, soft even lighting, consistent features, colors and proportions with the reference.',
+      'Keep the exact rendering style of Picture 1. Do not convert into a photograph, do not change the character design.',
+    ]
+      .filter(Boolean)
+      .join(' ')
   }
+
+  if (type === 'object') {
+    return [
+      `Product character portrait, ${OBJECT_ANGLE_TEXT[angle]}.`,
+      styleLine,
+      `${brief.description}. ${identityLock}`,
+      cleanLine,
+      'Plain soft studio background, soft even lighting, consistent shape, colors and materials with the reference.',
+      photoreal
+        ? 'Photorealistic product photography, sharp detail, 8k resolution.'
+        : 'Keep the exact rendering style of Picture 1. Do not change the object design.',
+    ]
+      .filter(Boolean)
+      .join(' ')
+  }
+
+  if (type === 'animal') {
+    const genre = photoreal
+      ? `Editorial animal portrait photography, ${CREATURE_ANGLE_TEXT[angle]}.`
+      : `Character portrait in the exact visual style of Picture 1, ${CREATURE_ANGLE_TEXT[angle]}.`
+    const texture = photoreal
+      ? 'Plain soft studio background, soft natural window sunlight casting gentle shadows, sharp detailed fur texture, consistent features with the reference.'
+      : 'Plain soft studio background, soft even lighting, consistent features, colors and proportions with the reference.'
+    const tail = photoreal
+      ? 'Photorealistic, hyper-realistic, 8k resolution.'
+      : 'Keep the exact rendering style of Picture 1. Do not convert into a photograph, do not change the character design.'
+    return [
+      genre,
+      styleLine,
+      `${brief.description}. ${identityLock}`,
+      cleanLine,
+      texture,
+      tail,
+    ]
+      .filter(Boolean)
+      .join(' ')
+  }
+
+  // Người chụp thật: giữ nguyên prompt studio của Hung, chỉ thêm dòng
+  // khóa phong cách (và câu thắng thế khi phong cách không phải ảnh thật).
   const base = custom?.[angle]?.trim() || DEFAULT_DATASET_PROMPTS[angle]
   const outfit = brief.outfit?.trim() ? ` Wearing ${brief.outfit}.` : ''
   const mole =
     brief.moleSide === 'none'
       ? ''
       : ` A single small mole under the eye on the ${brief.moleSide} side of the image.`
-  return `${base}${outfit}${mole}`
+  if (!styleLine) return `${base}${outfit}${mole} ${cleanLine}`
+  const override = photoreal
+    ? ''
+    : ' Render in the exact visual style of Picture 1, not as a photograph: where the studio wording above conflicts with the reference style, the reference style wins; pose and framing stay as described.'
+  return `${styleLine} ${base}${outfit}${mole} ${cleanLine}${override}`
+}
+
+/**
+ * Góc datasheet được đưa vào trích RefMod: Picture 1 luôn là nhận diện
+ * chính (đứng đầu); góc bị 5.7 đánh dấu lệch phong cách rõ hoặc còn
+ * phụ kiện bị loại để không làm lai nhận diện. Chưa kiểm được
+ * (undefined) thì vẫn giữ — chỉ loại khi có bằng chứng hỏng.
+ */
+export function refmodEligibleAngles(
+  checks: { angle: string; styleOk?: boolean; accessoryOk?: boolean }[] | undefined,
+): DatasheetAngle[] {
+  const failed = new Set(
+    (checks ?? []).filter((c) => c.styleOk === false || c.accessoryOk === false).map((c) => c.angle),
+  )
+  return DATASHEET_ANGLES.filter((angle) => angle === 'front' || !failed.has(angle))
 }
 
 export function keyframePrompt(
@@ -579,6 +741,12 @@ export function keyframePrompt(
       `Wearing ${brief.outfit}, same outfit as the reference images.`,
       'Smooth clear skin, soft even complexion, consistent facial features with the reference.',
     )
+    // Wardrobe tách khỏi nhận diện: mũ/đạo cụ mặc vào ở first frame
+    // theo shot, không nướng vào datasheet/RefMod.
+    const wardrobe = (brief.wardrobe ?? []).filter((w) => w.trim().length > 0)
+    if (wardrobe.length > 0) {
+      lines.push(`Wardrobe for this shot: the character wears/carries ${wardrobe.join(', ')}.`)
+    }
   } else {
     // Không nhân vật: tuyệt đối không để model tự thêm người vào khung hình.
     lines.push('No people, no human faces, no hands, no body parts anywhere in the frame.')

@@ -63,11 +63,11 @@ export const CONVERSION_RULES = `Rules:
 - No new characters or objects.
 - Respect model limitations.
 - The end state of each shot must match the start of the next shot when they join with CONTINUE.
-- Each shot is one camera angle; total shot durations match the target duration.`
+- Each shot is one camera angle/pose; shot count is free, per-shot duration is free up to 8 seconds, and the total duration must stay within 2 seconds of the target.`
 
 /** Định dạng đầu ra chuyển thể (lớp tĩnh). */
 export const CONVERSION_OUTPUT_SCHEMA =
-  'Return ONLY a JSON array of shots: [{"id":"S1","beatId":"beat-1","durationSec":3.0,"framesUsed":72,"join":"CONTINUE|NEW_ANGLE|FL2VA_LOCK","camera":"angle & movement","lens":"lens","lighting":"lighting","composition":"composition","actionAxis":"action axis","action":"what happens in the shot","prompt":"English H3 video prompt for this shot","firstFramePrompt":"English prompt to generate the first frame image","lastFramePrompt":"English prompt for the last frame image, FL2VA_LOCK only","negativeConstraints":"short comma list of things to avoid","dialogue":{"speaker":"...","line":"..."}}] — framesUsed at 24fps, each shot under 120 frames, generation frames follow 17n+5 (56/73/90/107/124), total framesUsed matches target duration.'
+  'Return ONLY a JSON array of shots: [{"id":"S1","beatId":"beat-1","durationSec":3.0,"framesUsed":72,"join":"CONTINUE|NEW_ANGLE|FL2VA_LOCK","camera":"angle & movement","lens":"lens","lighting":"lighting","composition":"composition","actionAxis":"action axis","action":"what happens in the shot","prompt":"English H3 video prompt for this shot","firstFramePrompt":"English prompt to generate the first frame image","lastFramePrompt":"English prompt for the last frame image, FL2VA_LOCK only","negativeConstraints":"short comma list of things to avoid","dialogue":{"speaker":"...","line":"..."}}] — framesUsed at 24fps, each shot at most 192 frames (8 seconds; per-shot duration is free under that ceiling), generation frames follow 17n+5 (56/73/90/107/124/141/158/175/192), shot count is free (one shot per camera angle/pose), total duration must stay within 2 seconds of the target duration.'
 
 export const AGENT_PROMPT_STEPS: { key: keyof AgentPrompts; label: string; hint: string }[] = [
   {

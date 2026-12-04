@@ -28,6 +28,7 @@ import type {
   ProjectParams,
   ScriptDoc,
   Shot,
+  SubjectType,
 } from '../../../src/lib/pipeline/types'
 import { readFileSync } from 'fs'
 import {
@@ -40,6 +41,7 @@ import {
 import type { AgentUsageTracker } from '../agentUsage'
 import { log } from '../logger'
 import type { AgentConfig, AgentProvider, ThinkingLevel } from './types'
+import { modelFallbackChain, resolveStepModel } from '../../../src/lib/pipeline/stepModels'
 
 export const FALLBACK_MODEL = 'gemini-3.5-flash-lite'
 
@@ -86,6 +88,13 @@ export interface AgentCallOptions {
   step?: string
   /** Cho phép lấy kết quả từ đệm (mặc định bật; gợi ý ý tưởng tắt để luôn ra ý mới). */
   cacheable?: boolean
+}
+
+function imageMime(filePath: string): string {
+  const ext = filePath.toLowerCase().split('.').pop() ?? ''
+  if (ext === 'jpg' || ext === 'jpeg') return 'image/jpeg'
+  if (ext === 'webp') return 'image/webp'
+  return 'image/png'
 }
 
 function extractJson<T>(text: string): T {
@@ -177,17 +186,19 @@ export class GeminiAgent implements AgentProvider {
     callOpts: AgentCallOptions = {},
   ): Promise<GeminiResult> {
     if (!this.cfg.apiKey) throw new Error('Chưa nhập API key của Agent trong Cài đặt.')
-    const primary = this.cfg.model || 'gemini-3.8-flash'
     const step = callOpts.step ?? 'agent'
+    // Model theo nhóm step (chỉ Gemini): sáng tạo = Hydrogen, ý tưởng =
+    // 3.8 Flash, máy móc = 3.5 Flash-Lite; Cài đặt ghi đè được.
+    const primary = resolveStepModel(step, this.cfg)
     const cacheable = callOpts.cacheable !== false
     if (cacheable) {
       const hit = this.cacheLookup(prompt, step, primary)
       if (hit) return hit
     }
-    // Model chính hay quá tải 503 lúc cao điểm: luân phiên model chính/dự phòng
-    // với chờ tăng dần thay vì bỏ cuộc sau một vòng.
-    const attempts = [primary, FALLBACK_MODEL, primary]
-    const waitsMs = [3_000, 8_000]
+    // Chuỗi dự phòng 429/503: model của step → 3.8 Flash → 3.5 Flash-Lite,
+    // cuối cùng thử lại model của step một lần.
+    const attempts = [...modelFallbackChain(primary), primary]
+    const waitsMs = [3_000, 8_000, 8_000]
     const sleep = this.opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)))
     let lastErr: Error | null = null
     for (const [idx, model] of attempts.entries()) {
@@ -245,6 +256,7 @@ export class GeminiAgent implements AgentProvider {
           model,
         }
         this.recordUsage(step, model, usage, false)
+        log('info', `Agent ${step} · model ${model} · vào ${usage.promptTokens} · ra ${usage.outputTokens} · thinking ${usage.thoughtsTokens} · cache ${usage.cachedTokens}`)
         const result: GeminiResult = { text, grounded: Boolean(cand?.groundingMetadata), usage }
         if (cacheable) this.cacheStore(prompt, primary, result)
         return result
@@ -515,6 +527,33 @@ export class GeminiAgent implements AgentProvider {
     throw new Error(`Agent chưa chuyển thể được kịch bản thành shot + prompt (${lastErr?.message ?? ''}). Thử lại sau ít phút.`)
   }
 
+  /**
+   * Chỉnh thời lượng từng shot để tổng lệch dưới 2 giây so với mục tiêu:
+   * chỉ đổi framesUsed, giữ nguyên số shot và mọi prompt/nội dung.
+   */
+  async adjustShotDurations(shots: Shot[], params: ProjectParams): Promise<Shot[]> {
+    const totalSec = shots.reduce((a, s) => a + s.framesUsed, 0) / 24
+    const prompt = [
+      'Task: Adjust shot durations only.',
+      `Target total duration: ${params.durationSec} seconds. Current total: ${totalSec.toFixed(2)} seconds. The total must end within 2 seconds of the target.`,
+      'Rules:',
+      '- Do not add or remove shots. Keep every shot id.',
+      '- Change only framesUsed per shot (24fps, integer frames, each shot at most 192 frames = 8 seconds, at least 12 frames).',
+      '- Give more time to shots whose action needs it; trim shots that can be shorter.',
+      'Output: ONLY a JSON array [{"id":"S1","framesUsed":72}, ...] with one entry per shot.',
+      `Shots: ${JSON.stringify(shots.map((s) => ({ id: s.id, framesUsed: s.framesUsed, action: s.action ?? '' })))}`,
+    ].join('\n')
+    const r = await this.call(prompt, false, { thinking: 'low', step: 'step3-adjust-durations' })
+    const adjusted = extractJson<Array<{ id: string; framesUsed: number }>>(r.text)
+    const byId = new Map(adjusted.map((a) => [a.id, a.framesUsed]))
+    return shots.map((s) => {
+      const next = byId.get(s.id)
+      if (!next || !Number.isFinite(next)) return s
+      const framesUsed = Math.min(MAX_FRAMES_PER_SHOT, Math.max(12, Math.round(next)))
+      return { ...s, framesUsed, durationSec: Math.round((framesUsed / 24) * 100) / 100 }
+    })
+  }
+
   /** Gọi Gemini đa phương thức (text + ảnh/audio inline base64). */
   protected async callMedia(
     prompt: string,
@@ -523,7 +562,7 @@ export class GeminiAgent implements AgentProvider {
   ): Promise<string> {
     if (!this.cfg.apiKey) throw new Error('Chưa nhập API key của Agent trong Cài đặt.')
     const step = callOpts.step ?? 'agent-media'
-    const models = [this.cfg.model || 'gemini-3.8-flash', FALLBACK_MODEL]
+    const models = modelFallbackChain(resolveStepModel(step, this.cfg))
     let lastErr: Error | null = null
     for (const model of models) {
       try {
@@ -611,7 +650,8 @@ export class GeminiAgent implements AgentProvider {
       this.promptFor('characterRequirement'),
       params.character ? `User declared main character: ${params.character}` : '',
       `Script: ${JSON.stringify(scriptSliceForCharacter(script))}`,
-      'Return ONLY JSON: {"hasCharacter":true,"gender":"female|male|creature","ageMin":20,"ageMax":30,"role":"short role in English","persona":"short persona in English","suggestedName":"Vietnamese name if a new character must be created","appearanceTags":["short english appearance tags"]}',
+      'Return ONLY JSON: {"hasCharacter":true,"gender":"female|male|creature","subjectType":"human|animal|object|cartoon","ageMin":20,"ageMax":30,"role":"short role in English","persona":"short persona in English","suggestedName":"Vietnamese name if a new character must be created","appearanceTags":["short english appearance tags"]}',
+      'subjectType rules: "cartoon" for any stylized/animated character (cartoon, anime, 3D render, mascot illustration) whether human-like or animal-like; "animal" for a photorealistic animal; "object" for a product/object/robot character; "human" for a photorealistic person.',
     ]
       .filter(Boolean)
       .join('\n\n')
@@ -619,6 +659,7 @@ export class GeminiAgent implements AgentProvider {
     const parsed = extractJson<{
       hasCharacter?: boolean
       gender?: string
+      subjectType?: string
       ageMin?: number
       ageMax?: number
       role?: string
@@ -628,6 +669,12 @@ export class GeminiAgent implements AgentProvider {
     }>(r.text)
     if (parsed.hasCharacter === false) return null
     const gender = parsed.gender === 'male' || parsed.gender === 'creature' ? parsed.gender : 'female'
+    const subjectType: SubjectType =
+      parsed.subjectType === 'animal' || parsed.subjectType === 'object' || parsed.subjectType === 'cartoon'
+        ? parsed.subjectType
+        : gender === 'creature'
+          ? 'animal'
+          : 'human'
     const ageMin = Math.max(0, Math.min(120, Math.round(parsed.ageMin ?? 20)))
     const ageMax = Math.max(ageMin, Math.min(120, Math.round(parsed.ageMax ?? ageMin + 10)))
     return {
@@ -637,6 +684,7 @@ export class GeminiAgent implements AgentProvider {
       role: String(parsed.role ?? ''),
       persona: String(parsed.persona ?? ''),
       kind: gender === 'creature' ? 'creature' : 'human',
+      subjectType,
       suggestedName: parsed.suggestedName ? String(parsed.suggestedName) : undefined,
       appearanceTags: Array.isArray(parsed.appearanceTags) ? parsed.appearanceTags.map(String) : undefined,
     }
@@ -673,16 +721,82 @@ export class GeminiAgent implements AgentProvider {
       this.promptFor('designCharacter'),
       `Script: ${JSON.stringify({ title: script.title, style: script.style, logline: script.logline, beats: script.beats.map((b) => ({ title: b.title, visual: b.visual ?? b.action })) })}`,
       this.paramsText(params),
-      'Return ONLY JSON: {"kind":"human|creature","description":"English character appearance","outfit":"English standard outfit used throughout (empty if creature wears none)","moleSide":"none|left|right","frontPrompt":"English prompt for a front close-up image of the main character"}',
+      'IDENTITY vs WARDROBE rule: the datasheet/RefMod identity must be the BARE character — no hats, no props, no scene accessories baked in. Put every wearable/prop item from the script (hats, bags, tools, scene outfits) into "wardrobe" instead; wardrobe is applied per shot at first-frame stage. "description" and "frontPrompt" must describe the clean identity only.',
+      'Return ONLY JSON: {"kind":"human|creature","description":"English character appearance, identity only, no accessories","outfit":"English standard outfit used throughout (empty if creature wears none)","wardrobe":["English wearable/prop items from the script, e.g. red mushroom hat"],"moleSide":"none|left|right","frontPrompt":"English prompt for a clean front close-up identity portrait: NO hats, NO props, NO accessories, plain neutral presentation"}',
     ].join('\n\n')
     const r = await this.call(prompt, false, { thinking: 'medium', step: 'step4-design-character' })
     const brief = extractJson<CharacterBrief>(r.text)
     return {
       description: String(brief.description ?? ''),
       outfit: String(brief.outfit ?? ''),
+      wardrobe: Array.isArray(brief.wardrobe)
+        ? brief.wardrobe.map(String).filter((w) => w.trim().length > 0)
+        : [],
       moleSide: brief.moleSide === 'left' || brief.moleSide === 'right' ? brief.moleSide : 'none',
       kind: brief.kind === 'creature' ? 'creature' : 'human',
       frontPrompt: brief.frontPrompt ? String(brief.frontPrompt) : undefined,
+    }
+  }
+
+  async classifyCharacterSubject(
+    imagePath: string,
+    brief: CharacterBrief,
+  ): Promise<{ subjectType: SubjectType; styleDescriptor: string; accessories: string[] }> {
+    const media = [{ mime: imageMime(imagePath), dataBase64: readFileSync(imagePath).toString('base64') }]
+    const text = await this.callMedia(
+      [
+        'Look at this character portrait (Picture 1) and classify it.',
+        'subjectType: "human" for a photorealistic person; "animal" for a photorealistic animal; "object" for a product/object/robot without a living character design; "cartoon" for ANY stylized character (cartoon, anime, 3D render, clay, illustration) whether human-like or animal-like.',
+        'styleDescriptor: ONE short English line for an image-generation prompt naming the rendering style first, then 2-4 defining visual traits (colors, signature items, proportions). Example: cute 3D cartoon illustration, chubby orange cat wearing a red mushroom hat, soft pastel colors',
+        'accessories: list every hat, prop or accessory worn/carried by the character in this image (English, short). Empty list if the character is bare with no accessories. Ordinary clothing is not an accessory.',
+        `Character context: ${brief.description}`,
+        'Return ONLY JSON: {"subjectType":"human|animal|object|cartoon","styleDescriptor":"one line","accessories":["red mushroom hat"]}',
+      ].join('\n'),
+      media,
+      { thinking: 'low', step: 'step4-subject-classify' },
+    )
+    const parsed = extractJson<{ subjectType?: unknown; styleDescriptor?: unknown; accessories?: unknown }>(text)
+    const t = String(parsed.subjectType ?? '')
+    const subjectType: SubjectType =
+      t === 'animal' || t === 'object' || t === 'cartoon' ? t : 'human'
+    return {
+      subjectType,
+      styleDescriptor: String(parsed.styleDescriptor ?? '').trim().split('\n')[0].slice(0, 200),
+      accessories: Array.isArray(parsed.accessories)
+        ? parsed.accessories.map(String).filter((a) => a.trim().length > 0)
+        : [],
+    }
+  }
+
+  async checkStyleMatch(
+    frontPath: string,
+    anglePath: string,
+    styleDescriptor: string,
+  ): Promise<{ match: boolean; reason: string; accessories: string[] }> {
+    const media = [
+      { mime: imageMime(frontPath), dataBase64: readFileSync(frontPath).toString('base64') },
+      { mime: imageMime(anglePath), dataBase64: readFileSync(anglePath).toString('base64') },
+    ]
+    const text = await this.callMedia(
+      [
+        'Image 1 is the reference portrait (Picture 1). Image 2 is another angle that must show THE SAME character in THE SAME visual style.',
+        styleDescriptor ? `Expected style: ${styleDescriptor}` : '',
+        'Answer match=false ONLY on a clear mismatch: different rendering style (e.g. cartoon vs photograph), different character design/colors/signature items, or a different individual. Pose, angle, expression and background differences are expected — they are NOT mismatches.',
+        'Also list in "accessories" every hat, prop or accessory worn/carried by the character in IMAGE 2 (English, short; ordinary clothing is not an accessory). Identity images must be accessory-free, so report any hat/prop you see.',
+        'Return ONLY JSON: {"match":true,"reason":"one short sentence in Vietnamese","accessories":[]}',
+      ]
+        .filter(Boolean)
+        .join('\n'),
+      media,
+      { thinking: 'low', step: 'step5.7-style-check' },
+    )
+    const parsed = extractJson<{ match?: unknown; reason?: unknown; accessories?: unknown }>(text)
+    return {
+      match: parsed.match === true,
+      reason: String(parsed.reason ?? ''),
+      accessories: Array.isArray(parsed.accessories)
+        ? parsed.accessories.map(String).filter((a) => a.trim().length > 0)
+        : [],
     }
   }
 
@@ -709,6 +823,9 @@ export class GeminiAgent implements AgentProvider {
         : '',
       brief
         ? 'Nhân vật đã có ảnh close-up chính diện làm Picture 1: prompt gọi nhân vật là "the character from Picture 1"'
+        : '',
+      brief?.wardrobe?.length
+        ? `Wardrobe tách khỏi nhận diện (mặc vào theo shot, datasheet/RefMod là nhân vật trần): ${brief.wardrobe.join(', ')}. Shot nào kịch bản có các món này thì prompt first frame phải mặc/cầm chúng lên nhân vật.`
         : '',
       `Script: ${script.title} — ${script.logline}`,
       this.paramsText(params),

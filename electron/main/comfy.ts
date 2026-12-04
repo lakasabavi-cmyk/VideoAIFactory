@@ -63,12 +63,62 @@ export type HistoryEntry = {
   prompt: unknown
   outputs: Record<string, { images?: HistoryOutputFile[] }>
   // ComfyUI ghi status vào entry khi prompt xong (execution.py task_done):
-  // status_str 'success' | 'error', messages = lỗi lúc chạy (nếu có).
+  // status_str 'success' | 'error'. messages là danh sách cặp
+  // [loại sự kiện, dữ liệu] — vd ["execution_error", { exception_message,
+  // exception_type, node_id, node_type, traceback }]. KHÔNG phải string[]:
+  // join trực tiếp sẽ ra "[object Object]" (lỗi Hung gặp ở S3).
   status?: {
     status_str: 'success' | 'error'
     completed: boolean
-    messages: string[]
+    messages: Array<[string, Record<string, unknown>] | string>
   }
+}
+
+/**
+ * Định dạng lỗi thực thi ComfyUI từ status.messages thành câu đọc được.
+ * Chỉ lấy sự kiện execution_error (execution_start/execution_cached là
+ * tiến trình, không đưa vào text lỗi). Thiếu trường exception thì rơi
+ * về JSON.stringify dữ liệu — không bao giờ "[object Object]".
+ */
+export function formatComfyExecutionError(
+  messages: Array<[string, Record<string, unknown>] | string> | undefined,
+  expectedPromptId?: string
+): string {
+  const list = messages ?? []
+  for (const item of list) {
+    if (!Array.isArray(item)) continue
+    const data = (item[1] ?? {}) as Record<string, unknown>
+    // Phòng thủ: sự kiện của prompt khác không được gán cho prompt này.
+    if (
+      expectedPromptId &&
+      typeof data.prompt_id === 'string' &&
+      data.prompt_id !== expectedPromptId
+    ) {
+      log('warn', `Bỏ qua sự kiện ComfyUI của prompt khác: ${item[0]} prompt_id=${data.prompt_id} (đang chờ ${expectedPromptId})`)
+      continue
+    }
+    if (item[0] === 'execution_interrupted') {
+      return tr('ComfyUI đã ngắt prompt đang chạy (interrupt) — chạy lại shot này')
+    }
+    if (item[0] !== 'execution_error') continue
+    const excMsg = typeof data.exception_message === 'string' ? data.exception_message.trim() : ''
+    const excType = typeof data.exception_type === 'string' ? data.exception_type.trim() : ''
+    const nodeType = typeof data.node_type === 'string' ? data.node_type : ''
+    const nodeId = data.node_id !== undefined && data.node_id !== null ? String(data.node_id) : ''
+    if (excMsg || excType) {
+      const where = nodeType
+        ? tf(' ở node {0}{1}', nodeType, nodeId ? tf(' (id {0})', nodeId) : '')
+        : ''
+      const what = excType && excMsg ? `${excType}: ${excMsg}` : excMsg || excType
+      return tf('ComfyUI lỗi{0}: {1}', where, what)
+    }
+    return tf('ComfyUI báo lỗi khi chạy prompt: {0}', JSON.stringify(data).slice(0, 500))
+  }
+  const raw = JSON.stringify(list)
+  return tf(
+    'ComfyUI báo lỗi khi chạy prompt: {0}',
+    raw && raw !== '[]' ? raw.slice(0, 500) : tr('không có chi tiết lỗi')
+  )
 }
 
 export type ObjectInfo = Record<
@@ -88,6 +138,46 @@ export type ObjectInfo = Record<
 
 const FETCH_TIMEOUT_MS = 15000
 
+/** Câu báo thân thiện khi ComfyUI không kết nối được (chi tiết kỹ thuật chỉ vào nhật ký). */
+export const COMFY_OFFLINE_MESSAGE = 'ComfyUI chưa chạy — mở ComfyUI rồi thử lại'
+
+/** Lỗi mất kết nối tới ComfyUI (ECONNREFUSED/fetch failed/timeout...). */
+export class ComfyOfflineError extends Error {
+  readonly detail: string
+  constructor(detail: string) {
+    super(tr(COMFY_OFFLINE_MESSAGE))
+    this.name = 'ComfyOfflineError'
+    this.detail = detail
+  }
+}
+
+const OFFLINE_MARKERS = /ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|fetch failed|network|socket|AbortError|aborted/i
+
+/** Nhận diện lỗi mất kết nối ComfyUI từ mọi hình dạng lỗi fetch ném ra (kể cả cause lồng nhau của undici). */
+export function isComfyOfflineError(e: unknown): boolean {
+  if (e instanceof ComfyOfflineError) return true
+  let cur: unknown = e
+  for (let depth = 0; depth < 4 && cur; depth++) {
+    const msg = cur instanceof Error ? `${cur.name} ${cur.message}` : String(cur)
+    if (OFFLINE_MARKERS.test(msg)) return true
+    const code = (cur as { code?: unknown })?.code
+    if (typeof code === 'string' && OFFLINE_MARKERS.test(code)) return true
+    cur = (cur as { cause?: unknown })?.cause
+  }
+  return false
+}
+
+function offlineDetail(e: unknown): string {
+  let cur: unknown = e
+  let detail = e instanceof Error ? e.message : String(e)
+  for (let depth = 0; depth < 4 && cur; depth++) {
+    const code = (cur as { code?: unknown })?.code
+    if (typeof code === 'string' && code) detail = `${detail} (${code})`
+    cur = (cur as { cause?: unknown })?.cause
+  }
+  return detail
+}
+
 async function fetchJson(
   url: string,
   init?: RequestInit
@@ -95,7 +185,15 @@ async function fetchJson(
   const ctrl = new AbortController()
   const t = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS)
   try {
-    const res = await fetch(url, { ...init, signal: ctrl.signal })
+    const res = await fetch(url, { ...init, signal: ctrl.signal }).catch((e: unknown) => {
+      // Mất kết nối (ComfyUI chưa chạy): chi tiết kỹ thuật vào nhật ký,
+      // người dùng chỉ thấy câu thân thiện.
+      if (isComfyOfflineError(e)) {
+        log('warn', `ComfyUI không kết nối được: ${offlineDetail(e)} — ${url}`)
+        throw new ComfyOfflineError(offlineDetail(e))
+      }
+      throw e
+    })
     if (!res.ok) {
       const text = await res.text().catch(() => '')
       throw new Error(`HTTP ${res.status} ${url} ${text.slice(0, 4000)}`)
@@ -356,6 +454,10 @@ export async function uploadImage(
       if (attempt < 2) await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)))
     }
   }
+  if (lastErr && isComfyOfflineError(lastErr)) {
+    log('warn', `ComfyUI không kết nối được khi upload ảnh: ${offlineDetail(lastErr)}`)
+    throw new ComfyOfflineError(offlineDetail(lastErr))
+  }
   throw lastErr ?? new Error(tr('Upload ảnh thất bại'))
 }
 
@@ -375,6 +477,10 @@ export async function downloadFile(
       lastErr = e instanceof Error ? e : new Error(String(e))
       if (attempt < 2) await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)))
     }
+  }
+  if (lastErr && isComfyOfflineError(lastErr)) {
+    log('warn', `ComfyUI không kết nối được khi tải file: ${offlineDetail(lastErr)}`)
+    throw new ComfyOfflineError(offlineDetail(lastErr))
   }
   throw lastErr ?? new Error(tr('Tải file từ ComfyUI thất bại'))
 }
@@ -439,8 +545,10 @@ export async function waitForPrompt(
     const entry = await getHistoryOne(comfyUrl, promptId)
     if (entry) {
       if (entry.status?.status_str === 'error') {
-        const msgs = (entry.status.messages ?? []).join(' ').slice(0, 500)
-        throw new Error(tf('ComfyUI báo lỗi khi chạy prompt: {0}', msgs || promptId))
+        // Ghi nguyên văn payload vào nhật ký để chẩn đoán; text hiển thị
+        // chỉ lấy execution_error đã định dạng.
+        log('error', `ComfyUI execution_error (prompt ${promptId}): ${JSON.stringify(entry.status.messages ?? [])}`)
+        throw new Error(formatComfyExecutionError(entry.status.messages, promptId))
       }
       return entry
     }

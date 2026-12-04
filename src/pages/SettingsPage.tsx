@@ -3,9 +3,10 @@ import { api, type SettingsDto } from '../lib/api'
 import { setLang, t } from '../lib/i18n'
 import { btnPrimary, inputCls, labelCls } from '../lib/ui'
 import { AGENT_PROMPT_STEPS, DATASET_ANGLES, DATASET_ANGLE_LABELS, DEFAULT_AGENT_PROMPTS, DEFAULT_DATASET_PROMPTS, DEFAULT_MODEL_PROFILE, type AgentPrompts } from '../lib/pipeline/agentPrompts'
+import { DEFAULT_STEP_MODELS, type StepModelGroup } from '../lib/pipeline/stepModels'
 import type { CharacterRecord } from '../lib/pipeline/characters'
 
-const MODEL_PRESETS = ['gemini-3.8-flash', 'gemini-3.5-flash-lite']
+const MODEL_PRESETS = ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.5-flash-lite']
 const META_MODEL_PRESETS = ['muse-spark-1.3', 'muse-wonder-1.0']
 const OPENAI_MODEL_PRESETS = ['gpt-5', 'gpt-5-mini', 'gpt-5.4']
 const ANTHROPIC_MODEL_PRESETS = ['claude-sonnet-5.5', 'claude-opus-5.5', 'claude-haiku-5.5']
@@ -23,10 +24,50 @@ export function SettingsPage() {
   const [testing, setTesting] = useState(false)
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null)
   const [characters, setCharacters] = useState<CharacterRecord[]>([])
+  const [charDrafts, setCharDrafts] = useState<Record<string, CharacterRecord>>({})
+  const [charSavedId, setCharSavedId] = useState<string | null>(null)
   useEffect(() => {
     api.getSettings().then(setS)
     api.listCharacters().then(setCharacters).catch(() => setCharacters([]))
   }, [])
+  const draftOf = (c: CharacterRecord): CharacterRecord => charDrafts[c.id] ?? c
+  const patchDraft = (c: CharacterRecord, patch: Partial<CharacterRecord>) => {
+    setCharDrafts((d) => ({ ...d, [c.id]: { ...draftOf(c), ...patch } }))
+    setCharSavedId(null)
+  }
+  const saveCharacter = async (c: CharacterRecord) => {
+    const updated = await api.updateCharacter(c.id, draftOf(c))
+    if (updated) {
+      setCharacters((list) => list.map((x) => (x.id === updated.id ? updated : x)))
+      setCharDrafts((d) => {
+        const next = { ...d }
+        delete next[c.id]
+        return next
+      })
+      setCharSavedId(c.id)
+    }
+  }
+  const browseModel = async (c: CharacterRecord, kind: 'refmod' | 'lora') => {
+    const picked = await api.pickModelFile(kind).catch(() => null)
+    if (!picked) return
+    patchDraft(c, kind === 'refmod'
+      ? { refmod: picked.fileName, refmodPath: picked.fullPath }
+      : { lora: picked.fileName, loraPath: picked.fullPath })
+  }
+  const browseDatasheet = async (c: CharacterRecord) => {
+    const picked = await api.pickDatasheetFolder().catch(() => null)
+    if (!picked) return
+    patchDraft(c, { datasheet: picked.files })
+  }
+  const addCharacter = async () => {
+    const created = await api.addCharacter({ name: t('Nhân vật mới') }).catch(() => null)
+    if (created) setCharacters((list) => [...list, created])
+  }
+  const removeCharacter = async (c: CharacterRecord) => {
+    if (!window.confirm(t('Xóa nhân vật này khỏi kho? File model trên máy không bị xóa.'))) return
+    const remaining = await api.deleteCharacter(c.id).catch(() => null)
+    if (remaining) setCharacters(remaining)
+  }
   if (!s) return <div className="p-6">...</div>
 
   const num = (v: string) => Number(v) || 0
@@ -108,6 +149,36 @@ export function SettingsPage() {
                 <input className={`mt-2 ${inputCls}`} value={s.agent.model} onChange={(e) => setAgent({ model: e.target.value })} />
               )}
             </label>
+            {s.agent.providerId === 'gemini' && (
+              <div className="mt-3 space-y-2">
+                <span className={labelCls}>{t('Model theo bước (Gemini)')}</span>
+                {(
+                  [
+                    ['creative', t('Sáng tạo — kịch bản + chuyển thể')],
+                    ['ideas', t('Ý tưởng — gợi ý + phân tích')],
+                    ['mechanical', t('Máy móc — kiểm tra, dịch, xếp hạng')],
+                  ] as [StepModelGroup, string][]
+                ).map(([group, label]) => (
+                  <label key={group} className="block space-y-1">
+                    <span className={labelCls}>{label}</span>
+                    <select
+                      className={inputCls}
+                      value={s.agent.stepModels?.[group] ?? DEFAULT_STEP_MODELS[group]}
+                      onChange={(e) =>
+                        setAgent({ stepModels: { ...(s.agent.stepModels ?? {}), [group]: e.target.value } })
+                      }
+                    >
+                      {MODEL_PRESETS.map((m) => (
+                        <option key={m} value={m}>{m}</option>
+                      ))}
+                    </select>
+                  </label>
+                ))}
+                <span className="block text-xs text-slate-400">
+                  {t('Model chính lỗi 429/503 thì tự dự phòng gemini-3.8-flash rồi gemini-3.5-flash-lite. Nhật ký ghi model + token từng lượt gọi.')}
+                </span>
+              </div>
+            )}
             <label className="mt-3 block space-y-1">
               <span className={labelCls}>API URL</span>
               <input
@@ -271,37 +342,162 @@ export function SettingsPage() {
       </section>
 
       <section className="rounded-xl border border-slate-800 bg-slate-900 p-4">
-        <h2 className="mb-1 text-sm font-semibold">{t('Kho nhân vật')}</h2>
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="mb-1 text-sm font-semibold">{t('Kho nhân vật')}</h2>
+          <button
+            className="shrink-0 rounded-lg border border-slate-700 px-3 py-1.5 text-xs hover:bg-slate-800"
+            onClick={addCharacter}
+          >
+            {t('Thêm nhân vật')}
+          </button>
+        </div>
         <p className="mb-3 text-xs leading-relaxed text-slate-400">
           {t('Nhân vật đã đăng ký của kênh. Step 3 khớp kịch bản với kho theo giới tính + lứa tuổi + phong thái; khớp và đủ tài sản thì bỏ qua Step 4–6. Nhân vật mới tạo xong tự đăng ký vào kho.')}
+        </p>
+        <p className="mb-3 text-xs leading-relaxed text-slate-500">
+          {t('Duyệt file RefMod/LoRA trong thư mục models của ComfyUI để lấy đúng tên file; datasheet duyệt thư mục chứa 7 ảnh.')}
         </p>
         {characters.length === 0 ? (
           <p className="text-xs text-slate-500">{t('Chưa có nhân vật nào trong kho.')}</p>
         ) : (
-          <ul className="space-y-2">
-            {characters.map((c) => (
-              <li key={c.id} className="rounded-lg border border-slate-800 bg-slate-950/60 p-3">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm font-semibold">{c.name}</span>
-                  <span className="text-[11px] text-slate-400">
-                    {c.datasheet.length >= 7 && c.refmod
-                      ? t('Đủ tài sản')
-                      : c.datasheet.length > 0 || c.refmod
-                        ? t('Có một phần tài sản')
-                        : t('Chưa có tài sản')}
-                  </span>
-                </div>
-                <p className="mt-1 text-xs leading-relaxed text-slate-400">
-                  {c.gender} · {c.age_range} · {c.role}
-                  {c.persona ? ` · ${c.persona}` : ''}
-                </p>
-                <p className="mt-1 text-[11px] text-slate-500">
-                  {t('Đã dùng trong')} {c.usage.projects} {t('video')}
-                  {c.usage.last_used ? ` · ${t('lần cuối')} ${c.usage.last_used.slice(0, 10)}` : ''}
-                  {c.refmod ? ` · RefMod: ${c.refmod}` : ''}
-                </p>
-              </li>
-            ))}
+          <ul className="space-y-3">
+            {characters.map((c) => {
+              const d = draftOf(c)
+              const dirty = charDrafts[c.id] !== undefined
+              return (
+                <li key={c.id} className="rounded-lg border border-slate-800 bg-slate-950/60 p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-semibold">{d.name}</span>
+                    <span className="text-[11px] text-slate-400">
+                      {d.datasheet.length >= 7 && d.refmod
+                        ? t('Đủ tài sản')
+                        : d.datasheet.length > 0 || d.refmod
+                          ? t('Có một phần tài sản')
+                          : t('Chưa có tài sản')}
+                    </span>
+                  </div>
+                  <div className="mt-2 grid grid-cols-2 gap-2">
+                    <label className="space-y-1">
+                      <span className={labelCls}>{t('Tên nhân vật')}</span>
+                      <input className={inputCls} value={d.name} onChange={(e) => patchDraft(c, { name: e.target.value })} />
+                    </label>
+                    <label className="space-y-1">
+                      <span className={labelCls}>{t('Giới tính')}</span>
+                      <select className={inputCls} value={d.gender} onChange={(e) => patchDraft(c, { gender: e.target.value as CharacterRecord['gender'] })}>
+                        <option value="female">{t('Nữ')}</option>
+                        <option value="male">{t('Nam')}</option>
+                        <option value="creature">{t('Sinh vật')}</option>
+                      </select>
+                    </label>
+                    <label className="space-y-1">
+                      <span className={labelCls}>{t('Lứa tuổi')}</span>
+                      <input className={inputCls} value={d.age_range} onChange={(e) => patchDraft(c, { age_range: e.target.value })} placeholder="23-27" />
+                    </label>
+                    <label className="space-y-1">
+                      <span className={labelCls}>{t('Trạng thái')}</span>
+                      <select className={inputCls} value={d.status} onChange={(e) => patchDraft(c, { status: e.target.value as CharacterRecord['status'] })}>
+                        <option value="active">{t('Đang hoạt động')}</option>
+                        <option value="draft">{t('Nháp')}</option>
+                        <option value="retired">{t('Đã nghỉ')}</option>
+                      </select>
+                    </label>
+                    <label className="space-y-1">
+                      <span className={labelCls}>{t('Vai trò')}</span>
+                      <input className={inputCls} value={d.role} onChange={(e) => patchDraft(c, { role: e.target.value })} />
+                    </label>
+                    <label className="space-y-1">
+                      <span className={labelCls}>{t('Phong thái')}</span>
+                      <input className={inputCls} value={d.persona} onChange={(e) => patchDraft(c, { persona: e.target.value })} />
+                    </label>
+                    <label className="space-y-1">
+                      <span className={labelCls}>{t('Loại chủ thể')}</span>
+                      <select className={inputCls} value={d.subjectType ?? 'human'} onChange={(e) => patchDraft(c, { subjectType: e.target.value as CharacterRecord['subjectType'] })}>
+                        <option value="human">{t('Người')}</option>
+                        <option value="animal">{t('Động vật')}</option>
+                        <option value="object">{t('Vật thể')}</option>
+                        <option value="cartoon">{t('Hoạt hình / cách điệu')}</option>
+                      </select>
+                    </label>
+                  </div>
+                  <label className="mt-2 block space-y-1">
+                    <span className={labelCls}>{t('Wardrobe (mũ, đạo cụ — cách nhau bằng dấu phẩy; datasheet/RefMod luôn sạch phụ kiện)')}</span>
+                    <input
+                      className={inputCls}
+                      value={(d.wardrobe ?? []).join(', ')}
+                      onChange={(e) => patchDraft(c, { wardrobe: e.target.value.split(",").map((x) => x.trim()).filter(Boolean) })}
+                    />
+                  </label>
+                  <label className="mt-2 block space-y-1">
+                    <span className={labelCls}>{t('Thẻ khóa nhận diện (cách nhau bằng dấu phẩy)')}</span>
+                    <input
+                      className={inputCls}
+                      value={d.appearance_tags.join(', ')}
+                      onChange={(e) => patchDraft(c, { appearance_tags: e.target.value.split(",").map((x) => x.trim()).filter(Boolean) })}
+                    />
+                  </label>
+                  <div className="mt-2 space-y-2">
+                    <div>
+                      <span className={labelCls}>{t('File RefMod')}</span>
+                      <div className="flex gap-2">
+                        <input className={inputCls} value={d.refmod} onChange={(e) => patchDraft(c, { refmod: e.target.value })} placeholder={t('Chưa chọn file')} />
+                        <button className="shrink-0 rounded-lg border border-slate-700 px-3 text-sm hover:bg-slate-800" onClick={() => browseModel(c, 'refmod')}>
+                          {t('Duyệt file')}
+                        </button>
+                      </div>
+                      {d.refmodPath && <p className="mt-1 break-all text-[11px] text-slate-500">{d.refmodPath}</p>}
+                    </div>
+                    <div>
+                      <span className={labelCls}>{t('File LoRA')}</span>
+                      <div className="flex gap-2">
+                        <input className={inputCls} value={d.lora} onChange={(e) => patchDraft(c, { lora: e.target.value })} placeholder={t('Chưa chọn file')} />
+                        <button className="shrink-0 rounded-lg border border-slate-700 px-3 text-sm hover:bg-slate-800" onClick={() => browseModel(c, 'lora')}>
+                          {t('Duyệt file')}
+                        </button>
+                      </div>
+                      {d.loraPath && <p className="mt-1 break-all text-[11px] text-slate-500">{d.loraPath}</p>}
+                    </div>
+                    <div>
+                      <span className={labelCls}>{t('Thư mục datasheet')}</span>
+                      <div className="flex items-center gap-2">
+                        <span className="min-w-0 flex-1 truncate text-sm text-slate-300">
+                          {d.datasheet.length} {t('ảnh')}
+                        </span>
+                        <button className="shrink-0 rounded-lg border border-slate-700 px-3 py-1.5 text-sm hover:bg-slate-800" onClick={() => browseDatasheet(c)}>
+                          {t('Duyệt thư mục')}
+                        </button>
+                      </div>
+                      {d.datasheet.length !== 7 && (
+                        <p className="mt-1 text-[11px] text-amber-400">
+                          {t('Cần đủ 7 ảnh datasheet — hiện có')} {d.datasheet.length} {t('ảnh')}
+                        </p>
+                      )}
+                      {d.datasheet.length > 0 && (
+                        <p className="mt-1 break-all text-[11px] text-slate-500">{d.datasheet[0]}</p>
+                      )}
+                    </div>
+                  </div>
+                  <p className="mt-2 text-[11px] text-slate-500">
+                    {t('Đã dùng trong')} {c.usage.projects} {t('video')}
+                    {c.usage.last_used ? ` · ${t('lần cuối')} ${c.usage.last_used.slice(0, 10)}` : ''}
+                  </p>
+                  <div className="mt-3 flex items-center gap-2">
+                    <button
+                      className="rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
+                      disabled={!dirty}
+                      onClick={() => saveCharacter(c)}
+                    >
+                      {t('Lưu nhân vật')}{charSavedId === c.id ? ' ✓' : ''}
+                    </button>
+                    <button
+                      className="rounded-lg border border-red-900 px-3 py-1.5 text-sm text-red-400 hover:bg-red-950/40"
+                      onClick={() => removeCharacter(c)}
+                    >
+                      {t('Xóa nhân vật')}
+                    </button>
+                  </div>
+                </li>
+              )
+            })}
           </ul>
         )}
       </section>

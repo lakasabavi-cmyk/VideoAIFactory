@@ -30,6 +30,12 @@ export interface AgentProvider {
    * first/last frame và ràng buộc phủ định, theo MODEL_PROFILE cố định.
    */
   convertScript(script: ScriptDoc, params: ProjectParams): Promise<Shot[]>
+  /**
+   * Chỉnh thời lượng từng shot (không thêm/bớt shot, không đổi prompt)
+   * để tổng thời lượng lệch dưới 2 giây so với mục tiêu. Trả danh sách
+   * shot đã chỉnh framesUsed/durationSec.
+   */
+  adjustShotDurations(shots: Shot[], params: ProjectParams): Promise<Shot[]>
 
   /** Kịch bản có người/sinh vật cần giữ nhất quán qua các shot hay không (quyết định Step 3/4). */
   needsConsistentCharacter(script: ScriptDoc, params: ProjectParams): Promise<{ value: boolean; reason: string }>
@@ -43,6 +49,31 @@ export interface AgentProvider {
   ): Promise<{ characterId: string; reason: string }>
   /** Thiết kế nhân vật (mô tả + trang phục) cho datasheet, bám ý tưởng/kịch bản. */
   designCharacter(params: ProjectParams, script: ScriptDoc): Promise<CharacterBrief>
+  /**
+   * Phân loại chủ thể + phong cách từ ảnh chân dung chính diện
+   * (Picture 1) trong một lượt gọi vision: subjectType quyết định mẫu
+   * prompt datasheet, styleDescriptor là mô tả phong cách một dòng
+   * tiếng Anh để khóa phong cách cho mọi góc.
+   */
+  classifyCharacterSubject(
+    imagePath: string,
+    brief: CharacterBrief,
+  ): Promise<{
+    subjectType: import('../../../src/lib/pipeline/types').SubjectType
+    styleDescriptor: string
+    /** Mũ/đạo cụ/phụ kiện nhìn thấy trên Picture 1 (rỗng = nhân vật trần sạch). */
+    accessories: string[]
+  }>
+  /**
+   * So một góc datasheet với Picture 1: cùng nhân vật + cùng phong cách
+   * thị giác hay không. match=false chỉ khi lệch rõ (khác phong cách
+   * render hoặc khác nhân vật), không chấm chất lượng thẩm mỹ.
+   */
+  checkStyleMatch(
+    frontPath: string,
+    anglePath: string,
+    styleDescriptor: string,
+  ): Promise<{ match: boolean; reason: string; accessories: string[] }>
   /**
    * Agent viết prompt tạo ảnh first/last frame cho các shot (Agent hiểu ngữ cảnh
    * kịch bản). Trả về map shotId -> {first, last?}. Prompt dataset KHÔNG qua đây:
@@ -68,6 +99,8 @@ export interface AgentConfig {
   datasetPrompts?: Partial<Record<string, string>>
   /** MODEL_PROFILE cố định cho Step chuyển thể (người dùng sửa trong Cài đặt). */
   modelProfile?: string
+  /** Model Gemini theo nhóm step (sáng tạo/ý tưởng/máy móc); trống = mặc định. */
+  stepModels?: Partial<Record<import('../../../src/lib/pipeline/stepModels').StepModelGroup, string>>
   /** Bypass kiểm tra QC ảnh datasheet (không upload ảnh chấm điểm); mặc định bật khi Agent miễn phí. */
   apiKey: string
   model: string

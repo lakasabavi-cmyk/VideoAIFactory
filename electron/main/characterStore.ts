@@ -44,9 +44,18 @@ function normalizeRecord(raw: Partial<CharacterRecord>): CharacterRecord {
     appearance_tags: Array.isArray(raw.appearance_tags) ? raw.appearance_tags.map(String) : [],
     datasheet: Array.isArray(raw.datasheet) ? raw.datasheet.map(String) : [],
     refmod: String(raw.refmod ?? ''),
+    refmodPath: String(raw.refmodPath ?? ''),
     lora: String(raw.lora ?? ''),
+    loraPath: String(raw.loraPath ?? ''),
     voice: String(raw.voice ?? ''),
     status: raw.status === 'draft' || raw.status === 'retired' ? raw.status : 'active',
+    subjectType:
+      raw.subjectType === 'animal' || raw.subjectType === 'object' || raw.subjectType === 'cartoon'
+        ? raw.subjectType
+        : raw.subjectType === 'human'
+          ? 'human'
+          : undefined,
+    wardrobe: Array.isArray(raw.wardrobe) ? raw.wardrobe.map(String) : [],
     usage: {
       projects: Number(raw.usage?.projects ?? 0) || 0,
       last_used: raw.usage?.last_used ?? null,
@@ -127,6 +136,71 @@ export function registerCharacterAssets(
   upsertCharacter(updated)
   log('info', `Đã đăng ký tài sản nhân vật ${updated.name}: ${copied.length} ảnh datasheet, RefMod ${updated.refmod || '(chưa có)'}`)
   return updated
+}
+
+/** Tên file model chính xác từ đường dẫn đầy đủ (chịu cả '/' lẫn '\\' của Windows). */
+export function modelFileFromPath(fullPath: string): string {
+  return String(fullPath ?? '').split(/[\\/]/).filter(Boolean).pop() ?? ''
+}
+
+const DATASHEET_IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp'])
+
+/**
+ * Liệt kê ảnh datasheet trong một thư mục người dùng duyệt: chỉ ảnh
+ * png/jpg/webp, sắp xếp tự nhiên theo tên (ảnh 2 trước ảnh 10) để khớp
+ * thứ tự góc datasheet_0..6. Thư mục không đọc được → mảng rỗng.
+ */
+export function listDatasheetImages(folder: string): string[] {
+  try {
+    return fs
+      .readdirSync(folder, { withFileTypes: true })
+      .filter((e) => e.isFile() && DATASHEET_IMAGE_EXTS.has(path.extname(e.name).toLowerCase()))
+      .map((e) => path.join(folder, e.name))
+      .sort((a, b) => path.basename(a).localeCompare(path.basename(b), undefined, { numeric: true }))
+  } catch {
+    return []
+  }
+}
+
+/** Cập nhật một phần bản ghi nhân vật từ trình sửa trong Cài đặt. id không đổi được. */
+export function updateCharacter(id: string, patch: Partial<CharacterRecord>): CharacterRecord | null {
+  const existing = findCharacter(id)
+  if (!existing) return null
+  const { id: _ignored, usage: _usage, brief: _brief, ...safePatch } = patch
+  const updated = normalizeRecord({ ...existing, ...safePatch, id: existing.id, usage: existing.usage, brief: existing.brief })
+  upsertCharacter(updated)
+  log('info', `Đã cập nhật nhân vật ${updated.name} trong kho`)
+  return updated
+}
+
+/** Thêm nhân vật mới vào kho từ Cài đặt (id tự sinh duy nhất từ tên). */
+export function addCharacter(input: Partial<CharacterRecord>): CharacterRecord {
+  const name = String(input.name ?? '').trim() || 'Nhân vật mới'
+  const record = normalizeRecord({
+    ...input,
+    id: newCharacterId(name),
+    name,
+    status: input.status ?? 'draft',
+    usage: { projects: 0, last_used: null },
+  })
+  upsertCharacter(record)
+  log('info', `Đã thêm nhân vật ${record.name} vào kho`)
+  return record
+}
+
+/**
+ * Xóa bản ghi nhân vật khỏi kho. Chỉ xóa bản ghi — file model người dùng
+ * duyệt tới (trong thư mục models của ComfyUI) và ảnh datasheet gốc
+ * không bao giờ bị đụng tới.
+ */
+export function deleteCharacter(id: string): CharacterRecord[] {
+  const registry = loadRegistry()
+  const next = registry.characters.filter((c) => c.id !== id)
+  if (next.length !== registry.characters.length) {
+    saveRegistry({ ...registry, characters: next })
+    log('info', `Đã xóa nhân vật ${id} khỏi kho (file trên đĩa giữ nguyên)`)
+  }
+  return next
 }
 
 /** Cộng một lượt dùng project cho char (vòng phản hồi kết quả, giai đoạn 3 sẽ đọc số này). */

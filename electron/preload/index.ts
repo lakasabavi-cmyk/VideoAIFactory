@@ -17,7 +17,10 @@ const api = {
     ipcRenderer.invoke('agent:suggest', params),
   uploadReference: (name: string, base64: string, role: ReferenceImage['role']): Promise<ReferenceImage> =>
     ipcRenderer.invoke('ref:upload', name, base64, role),
-  listRefmods: (): Promise<string[]> => ipcRenderer.invoke('comfy:refmods'),
+  listRefmods: (): Promise<
+    | { ok: true; refmods: string[]; attempts: number }
+    | { ok: false; offline: boolean; attempts: number; message: string }
+  > => ipcRenderer.invoke('comfy:refmods'),
   approveAndRun: (
     params: ProjectParams,
     ideaText: string,
@@ -37,6 +40,21 @@ const api = {
     ipcRenderer.invoke('project:redo-stage', projectId, step),
   listCharacters: (): Promise<import('../../src/lib/pipeline/characters').CharacterRecord[]> =>
     ipcRenderer.invoke('characters:list'),
+  updateCharacter: (
+    id: string,
+    patch: Partial<import('../../src/lib/pipeline/characters').CharacterRecord>,
+  ): Promise<import('../../src/lib/pipeline/characters').CharacterRecord | null> =>
+    ipcRenderer.invoke('characters:update', id, patch),
+  addCharacter: (
+    input: Partial<import('../../src/lib/pipeline/characters').CharacterRecord>,
+  ): Promise<import('../../src/lib/pipeline/characters').CharacterRecord> =>
+    ipcRenderer.invoke('characters:add', input),
+  deleteCharacter: (id: string): Promise<import('../../src/lib/pipeline/characters').CharacterRecord[]> =>
+    ipcRenderer.invoke('characters:delete', id),
+  pickModelFile: (kind: 'refmod' | 'lora'): Promise<{ fileName: string; fullPath: string } | null> =>
+    ipcRenderer.invoke('characters:pick-model', kind),
+  pickDatasheetFolder: (): Promise<{ folder: string; files: string[] } | null> =>
+    ipcRenderer.invoke('characters:pick-datasheet'),
   setCharacter: (projectId: string, characterId: string | null): Promise<ProjectState | null> =>
     ipcRenderer.invoke('project:set-character', projectId, characterId),
   updateShot: (projectId: string, shotId: string, patch: { promptH3?: string; firstFrame?: string; lastFrame?: string }): Promise<ProjectState | null> =>

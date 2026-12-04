@@ -134,9 +134,10 @@ function stepPercent(state: ProjectState, step: StepTaskId, now: number): number
     return Math.min(99, Math.round((ds / 7) * 100))
   }
   if (step === 'step7') {
-    const total = state.shots.filter((x, i) => x.join === 'FL2VA_LOCK' || (i === 0 && x.join !== 'CONTINUE')).length
+    // Step 7 tạo first frame cho mọi shot + last frame cho FL2VA_LOCK.
+    const total = state.shots.length + state.shots.filter((x) => x.join === 'FL2VA_LOCK').length
     const have = Object.values(state.keyframes ?? {}).reduce((a, k) => a + (k.first ? 1 : 0) + (k.last ? 1 : 0), 0)
-    if (total > 0) return Math.min(99, Math.round((have / (total * 2)) * 100))
+    if (total > 0) return Math.min(99, Math.round((have / total) * 100))
   }
   if (step === 'step8' && state.shots.length > 0) {
     const done = Object.values(state.shotStates).filter((x) => x.status === 'done' || x.status === 'warning').length

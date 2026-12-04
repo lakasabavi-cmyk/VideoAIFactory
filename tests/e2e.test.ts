@@ -58,6 +58,7 @@ async function makeHarness(opts: {
     stage2Upscale: true,
     trendSlicePath: '',
     trendSliceLimit: 15,
+    browseDirs: { refmod: '', lora: '', datasheet: '' },
   })
   let runner: PipelineRunner
   runner = new PipelineRunner({
@@ -171,7 +172,7 @@ test('e2e: project Short 16s câm chạy đầu-cuối đến master đúng 384 
     assert.equal(s1.api['140:133'].inputs.value, (s1Take!.genFrames ?? 0) / 24)
     assert.ok((s1Take!.genFrames ?? 0) >= s1Shot.framesUsed)
 
-    // CONTINUE S2: first frame upload đúng frame N-3 của take S1
+    // CONTINUE S2: first frame sinh ở Step 7 (không cắt từ take S1 nữa)
     const s2 = videoSubsFor(h.mock, 'S2_take1_facefixed')[0]
     assert.ok(s2, 'đã submit S2')
     assert.equal(s2.api['151'].inputs.image, 'prj-silent_S2_first.png')
@@ -181,13 +182,17 @@ test('e2e: project Short 16s câm chạy đầu-cuối đến master đúng 384 
     assert.equal(s2.api['140:176'].inputs.mod_1, 'VideoAiFactory_subject1.safetensors', 'lora vào mod_1 ở S2')
     const uploaded = h.mock.uploads.get('prj-silent_S2_first.png')
     assert.ok(uploaded, 'first frame S2 đã upload')
-    const checkPng = join(h.root, 'check-s2-first.png')
     const s1Start = final.shotStates['S1'].stitchStartFrame ?? 1
     assert.equal(s1Start, 1, 'shot độc lập bỏ frame đầu (ảnh tham chiếu) khi ghép')
+    // First frame S2 là ảnh Step 7 sinh (file keyframe), KHÔNG phải frame
+    // cắt từ take S1: hash phải khác frame N-3 của take S1.
+    const checkPng = join(h.root, 'check-s2-first.png')
     await extractFramePng(bins, join(projectDir('prj-silent'), s1Take!.file!), s1Start + s1Shot.framesUsed - 3, checkPng)
-    const expected = await readFile(checkPng)
+    const takeFrame = await readFile(checkPng)
     const hash = (b: Buffer) => createHash('sha256').update(b).digest('hex')
-    assert.equal(hash(uploaded), hash(expected), 'first frame S2 = frame N-3 thật của take S1')
+    assert.notEqual(hash(uploaded), hash(takeFrame), 'first frame S2 không còn cắt từ take S1')
+    const s2Keyframe = await readFile(join(projectDir('prj-silent'), final.keyframes!['S2'].first!))
+    assert.equal(hash(uploaded), hash(s2Keyframe), 'first frame S2 = ảnh keyframe Step 7')
 
     // báo cáo QC + khớp nối
     const report = JSON.parse(await readFile(join(projectDir('prj-silent'), 'qc-report.json'), 'utf8'))

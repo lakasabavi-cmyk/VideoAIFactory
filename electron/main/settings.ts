@@ -31,6 +31,8 @@ export interface VideoAppSettings {
   trendSlicePath: string
   /** Số trend tối đa lấy từ kho cho một lượt gợi ý ý tưởng. */
   trendSliceLimit: number
+  /** Thư mục duyệt file gần nhất theo loại (RefMod/LoRA/datasheet) — hộp thoại duyệt mở lại đúng thư mục models lần sau. */
+  browseDirs: { refmod: string; lora: string; datasheet: string }
 }
 
 export const DEFAULT_SETTINGS: VideoAppSettings = {
@@ -52,6 +54,7 @@ export const DEFAULT_SETTINGS: VideoAppSettings = {
   stage2Upscale: true,
   trendSlicePath: '',
   trendSliceLimit: 15,
+  browseDirs: { refmod: '', lora: '', datasheet: '' },
 }
 
 function settingsPath(): string {
@@ -69,6 +72,7 @@ export function loadSettings(): VideoAppSettings {
       ...raw,
       agent: { ...DEFAULT_SETTINGS.agent, ...(raw.agent ?? {}) },
       health: { ...DEFAULT_SETTINGS.health, ...(raw.health ?? {}) },
+      browseDirs: { ...DEFAULT_SETTINGS.browseDirs, ...(raw.browseDirs ?? {}) },
     }
   } catch {
     cache = { ...DEFAULT_SETTINGS }

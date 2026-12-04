@@ -145,7 +145,7 @@ export class StubAgent implements AgentProvider {
   async breakdownShots(script: ScriptDoc, params: ProjectParams): Promise<Shot[]> {
     const total = Math.round(params.durationSec * 24)
     const weights = [0.25, 0.125, 0.25, 0.125, 0.25]
-    const frames = weights.map((w) => Math.min(119, Math.max(24, Math.round(total * w))))
+    const frames = weights.map((w) => Math.min(192, Math.max(24, Math.round(total * w))))
     const diff = total - frames.reduce((a, b) => a + b, 0)
     frames[frames.length - 1] += diff
     const setting = params.setting || 'bối cảnh chính'
@@ -236,12 +236,32 @@ export class StubAgent implements AgentProvider {
     })
   }
 
+  async adjustShotDurations(shots: Shot[], params: ProjectParams): Promise<Shot[]> {
+    // Stub: rải chênh lệch đều lên các shot, giữ nguyên số shot/prompt.
+    const target = Math.round(params.durationSec * 24)
+    const total = shots.reduce((a, s) => a + s.framesUsed, 0)
+    const diff = target - total
+    if (diff === 0) return shots
+    const per = Math.trunc(diff / shots.length)
+    let remainder = diff - per * shots.length
+    return shots.map((s) => {
+      let add = per
+      if (remainder !== 0) {
+        add += Math.sign(remainder)
+        remainder -= Math.sign(remainder)
+      }
+      const framesUsed = Math.min(192, Math.max(12, s.framesUsed + add))
+      return { ...s, framesUsed, durationSec: Math.round((framesUsed / 24) * 100) / 100 }
+    })
+  }
+
   async characterRequirement(script: ScriptDoc, params: ProjectParams): Promise<CharacterRequirement | null> {
     const needs = await this.needsConsistentCharacter(script, params)
     if (!needs.value) return null
     const text = `${params.character ?? ''} ${script.title} ${script.logline} ${script.beats.map((b) => `${b.title} ${b.action}`).join(' ')}`.toLowerCase()
     const isCreature = /(con mèo|con chó|chú mèo|chú chó|pet|mèo|chó)/.test(text) && !/(cô gái|chàng trai|người|nhân vật|cô bé|cậu bé)/.test(text)
     const isMale = /(chàng trai|người đàn ông|cậu bé|anh chàng|nam)/.test(text)
+    const isCartoon = /(hoạt hình|cartoon|anime|chibi|mũ nấm|mascot)/.test(text)
     return {
       gender: isCreature ? 'creature' : isMale ? 'male' : 'female',
       ageMin: 20,
@@ -249,6 +269,7 @@ export class StubAgent implements AgentProvider {
       role: 'main character',
       persona: 'friendly, energetic',
       kind: isCreature ? 'creature' : 'human',
+      subjectType: isCartoon ? 'cartoon' : isCreature ? 'animal' : 'human',
       suggestedName: 'Nhân vật mẫu',
       appearanceTags: ['asian', 'natural look'],
     }
@@ -277,17 +298,42 @@ export class StubAgent implements AgentProvider {
   }
 
   async designCharacter(params: ProjectParams, _script: ScriptDoc): Promise<CharacterBrief> {
+    const raw = params.character?.trim() || ''
+    // Wardrobe tách khỏi nhận diện: mũ/đạo cụ trong mô tả đi vào danh
+    // sách wardrobe, prompt nhận diện sinh ra đã sạch.
+    const wardrobe: string[] = []
+    if (/mushroom hat|mũ nấm/i.test(raw)) wardrobe.push('red mushroom hat')
+    else if (/\bhat\b|mũ/i.test(raw)) wardrobe.push('hat')
     const description =
-      params.character?.trim() ||
-      'A young Vietnamese woman in her mid-twenties, natural proportions, long dark hair, fresh natural makeup'
+      raw || 'A young Vietnamese woman in her mid-twenties, natural proportions, long dark hair, fresh natural makeup'
     const outfit = 'Casual everyday outfit in soft neutral tones, clean and simple'
     return {
       description,
       outfit,
+      wardrobe,
       moleSide: 'none',
       kind: 'human',
-      frontPrompt: `Editorial portrait photography, front-facing close-up portrait of an Asian person, face straight to camera, eyes locked on the lens, 85mm lens at f/1.8. ${description}. Wearing ${outfit}. Plain soft studio background, soft natural window sunlight casting gentle shadows, smooth clear skin, soft even complexion. Photorealistic, hyper-realistic, 8k resolution.`,
+      frontPrompt: `Editorial portrait photography, front-facing close-up portrait of an Asian person, face straight to camera, eyes locked on the lens, 85mm lens at f/1.8. ${description}. Wearing ${outfit}. Plain soft studio background, soft natural window sunlight casting gentle shadows, smooth clear skin, soft even complexion. Bare character only: no hats, no props, no accessories. Photorealistic, hyper-realistic, 8k resolution.`,
     }
+  }
+
+  async classifyCharacterSubject(
+    _imagePath: string,
+    brief: CharacterBrief,
+  ): Promise<{ subjectType: 'human' | 'animal' | 'object' | 'cartoon'; styleDescriptor: string; accessories: string[] }> {
+    const haystack = `${brief.frontPrompt ?? ''} ${brief.description}`.toLowerCase()
+    const accessories = /mushroom hat/.test(haystack) ? ['red mushroom hat'] : []
+    if (/cartoon|anime|illustrat|3d render|clay|chibi|mushroom/.test(haystack)) {
+      return { subjectType: 'cartoon', styleDescriptor: 'cute 3D cartoon illustration, soft pastel colors', accessories }
+    }
+    if (brief.kind === 'creature') {
+      return { subjectType: 'animal', styleDescriptor: 'photorealistic animal portrait', accessories }
+    }
+    return { subjectType: 'human', styleDescriptor: 'photorealistic studio portrait', accessories }
+  }
+
+  async checkStyleMatch(): Promise<{ match: boolean; reason: string; accessories: string[] }> {
+    return { match: true, reason: 'Agent mẫu: luôn khớp phong cách để test luồng.', accessories: [] }
   }
 
   async translatePrompt(text: string): Promise<string> {

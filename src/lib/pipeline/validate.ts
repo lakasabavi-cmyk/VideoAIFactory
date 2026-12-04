@@ -23,13 +23,13 @@ export function validateShot(shot: Shot, params: ProjectParams): ValidationIssue
 
   if (!shot.framesUsed || shot.framesUsed < 1) add('framesUsed', 'Thiếu số frame dùng.')
   if (shot.framesUsed > MAX_FRAMES_PER_SHOT)
-    add('framesUsed', `Frame dùng ${shot.framesUsed} vượt trần ${MAX_FRAMES_PER_SHOT} (mỗi góc quay dưới 5 giây).`)
+    add('framesUsed', `Shot dài ${(shot.framesUsed / 24).toFixed(2)} giây, vượt trần 8 giây mỗi shot.`)
 
   if (isBlank(shot.promptH3)) add('promptH3', 'Thiếu prompt H3 của shot.')
 
   if (params.audioMode === 'thoai' && shot.dialogue) {
     const words = shot.dialogue.line.trim().split(/\s+/).filter(Boolean).length
-    if (words > 15) add('dialogue', `Câu thoại ${words} chữ, vượt tối đa 15 chữ cho shot dưới 5 giây.`)
+    if (words > 24) add('dialogue', `Câu thoại ${words} chữ, vượt tối đa 24 chữ cho một shot (một câu thoại mỗi shot, thấy rõ miệng).`)
     if (isBlank(shot.dialogue.speaker)) add('dialogue', 'Shot thoại thiếu người nói.')
   }
   if (params.audioMode === 'cam' && shot.dialogue)
@@ -40,10 +40,19 @@ export function validateShot(shot: Shot, params: ProjectParams): ValidationIssue
   if (/(orbital|orbit)/.test(prompt) && /(360|full circle|complete circle)/.test(prompt))
     add(
       'promptH3',
-      'Quỹ đạo 360 độ trong shot dưới 5 giây quá nhanh — đổi thành cung quỹ đạo một phần (tối đa 90 độ).',
+      'Quỹ đạo 360 độ trong một shot ngắn quá nhanh — đổi thành cung quỹ đạo một phần (tối đa 90 độ).',
     )
 
   return issues
+}
+
+/** Lệch tổng thời lượng tối đa cho phép so với mục tiêu (giây). */
+export const MAX_DURATION_DEVIATION_SEC = 2
+
+/** Độ lệch tổng thời lượng của shot plan so với mục tiêu, theo giây. */
+export function durationDeviationSec(shots: Shot[], targetSec: number): number {
+  const totalSec = shots.reduce((a, s) => a + (s.framesUsed || 0), 0) / 24
+  return Math.round((totalSec - targetSec) * 100) / 100
 }
 
 export function validateShotPlan(
@@ -54,12 +63,13 @@ export function validateShotPlan(
   const issues: ValidationIssue[] = []
   if (shots.length === 0) issues.push({ field: 'shots', message: 'Chưa có shot nào.' })
   for (const s of shots) issues.push(...validateShot(s, params))
-  const totalFrames = shots.reduce((a, s) => a + (s.framesUsed || 0), 0)
-  const target = Math.round(params.durationSec * 24)
-  if (shots.length > 0 && Math.abs(totalFrames - target) > 24)
+  // Số lượng shot tự do (mỗi góc máy một shot); ràng buộc duy nhất là
+  // tổng thời lượng lệch dưới 2 giây so với mục tiêu.
+  const deviation = durationDeviationSec(shots, params.durationSec)
+  if (shots.length > 0 && Math.abs(deviation) >= MAX_DURATION_DEVIATION_SEC)
     issues.push({
       field: 'framesUsed',
-      message: `Tổng frame ${totalFrames} lệch mục tiêu ${target} hơn 1 giây.`,
+      message: `Tổng thời lượng lệch ${deviation > 0 ? '+' : ''}${deviation} giây so với mục tiêu ${params.durationSec} giây (cho phép dưới ${MAX_DURATION_DEVIATION_SEC} giây).`,
     })
   return issues
 }

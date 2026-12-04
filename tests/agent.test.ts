@@ -318,7 +318,7 @@ test('gemini convertScript: chuẩn hóa frame theo durationSec và kèm Avoid t
     assert.equal(shots[0].durationSec, 3)
     assert.match(shots[0].promptH3 ?? '', /Avoid: extra people, readable text\./)
     assert.equal(shots[0].negativeConstraints, 'extra people, readable text')
-    assert.ok(shots[1].framesUsed <= 119, 'frame kẹp dưới trần 120/shot')
+    assert.ok(shots[1].framesUsed <= 192, 'frame kẹp dưới trần 120/shot')
     assert.ok(!/Avoid: distorted paws\. Avoid:/.test(shots[1].promptH3 ?? ''), 'không nhân đôi Avoid')
     assert.equal(shots[1].lastFramePrompt, 'Photorealistic frame: cat paw fully raised.')
     // Prompt chuyển thể mở đầu bằng MODEL_PROFILE nguyên văn (tiền tố tĩnh).

@@ -534,12 +534,18 @@ export function ResultPage({
             )}
             {(() => {
               const front = (state.datasheet ?? []).find((d) => d.angle === 'front')!
+              const frontAccessories = (state.characterBrief?.picture1Accessories ?? []).filter((a) => a.trim().length > 0)
               return (
                 <figure className="w-48 overflow-hidden rounded-lg border border-indigo-500/70">
                   <img src={mediaUrl(state.projectId, front.file)} alt="front" className="aspect-[3/4] w-full object-cover" />
                   <figcaption className="px-1.5 py-1 text-[10px] text-slate-400">
-                    {t('Chân dung chính diện · Picture 1')} · {front.score}/10
+                    {t('Chân dung chính diện · Picture 1')}
                   </figcaption>
+                  {frontAccessories.length > 0 && (
+                    <div className="px-1.5 pb-1 text-[10px] text-amber-300">
+                      {t('Picture 1 còn phụ kiện')}: {frontAccessories.join(', ')} — {t('nhận diện phải là nhân vật trần')}
+                    </div>
+                  )}
                 </figure>
               )
             })()}
@@ -573,20 +579,30 @@ export function ResultPage({
                 .sort((a, b) => (a.angle === 'front' ? -1 : b.angle === 'front' ? 1 : 0))
                 .map((d) => {
                   const check = (state.datasheetCheck ?? []).find((c) => c.angle === d.angle)
-                  const bad = check && !check.ok
+                  const missing = check !== undefined && !check.ok
+                  const styleBad = check?.styleOk === false
+                  const accessoryBad = check?.accessoryOk === false
+                  const bad = missing || styleBad || accessoryBad
                   return (
                     <figure key={d.angle} className={`overflow-hidden rounded-lg border ${bad ? 'border-red-500/80' : d.angle === 'front' ? 'border-indigo-500/70' : 'border-slate-800'}`}>
                       <img src={mediaUrl(state.projectId, d.file)} alt={d.angle} className="aspect-[3/4] w-full object-cover" />
                       <figcaption className="px-1.5 py-1 text-[10px] text-slate-400">
-                        {d.angle === 'front' ? t('Chân dung chính diện · Picture 1') : d.angle} · {d.score}/10
+                        {d.angle === 'front' ? t('Chân dung chính diện · Picture 1') : d.angle}
                       </figcaption>
                       {check && (
-                        <div className={`px-1.5 pb-1 text-[10px] ${check.ok ? 'text-emerald-400' : 'text-red-300'}`}>
-                          {check.ok
-                            ? check.reason === 'Bỏ qua kiểm tra QC (bypass)'
+                        <div className={`px-1.5 pb-1 text-[10px] ${bad ? 'text-red-300' : 'text-emerald-400'}`}>
+                          {missing
+                            ? `${t('Kiểm tra: chưa đạt')}${check.reason ? ` · ${t(check.reason)}` : ''}`
+                            : check.reason === 'Bỏ qua kiểm tra QC (bypass)'
                               ? t('Kiểm tra: bỏ qua (bypass)')
-                              : t('Kiểm tra: đạt')
-                            : `${t('Kiểm tra: chưa đạt')}${check.reason ? ` · ${t(check.reason)}` : ''}`}
+                              : bad
+                                ? [
+                                    ...(styleBad ? [t('Lệch phong cách so với Picture 1')] : []),
+                                    ...(accessoryBad ? [`${t('Còn phụ kiện')}: ${(check.accessories ?? []).join(', ')}`] : []),
+                                  ].join(' · ')
+                                : t('Kiểm tra: đạt')}
+                          {check.regenerated ? ` · ${t('đã sinh lại một lần')}` : ''}
+                          {bad && !missing ? ` · ${t('bị loại khỏi RefMod')}` : ''}
                         </div>
                       )}
                       {bad && state.runStatus === 'waiting' && state.gateStep === 'step5' && (
@@ -606,6 +622,11 @@ export function ResultPage({
             {state.datasheetCheck && state.datasheetCheck.some((c) => !c.ok) && (
               <p className="mt-2 text-xs text-amber-300">
                 {t('Bộ datasheet chưa đủ điều kiện qua Step 6: còn ảnh chưa đạt kiểm tra, tạo lại các ảnh đó trước.')}
+              </p>
+            )}
+            {state.datasheetCheck && state.datasheetCheck.some((c) => c.ok && (c.styleOk === false || c.accessoryOk === false)) && (
+              <p className="mt-2 text-xs text-amber-300">
+                {t('Có góc datasheet lệch phong cách hoặc còn phụ kiện: các góc đó bị loại khỏi RefMod (Picture 1 là nhận diện chính). Tạo lại các góc đó để RefMod đủ 7 ảnh.')}
               </p>
             )}
             <div className="mt-3 flex gap-2">

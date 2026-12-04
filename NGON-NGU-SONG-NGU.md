@@ -315,3 +315,57 @@ ghi GIỮ VI thì giữ tiếng Việt.
 | không tạo lại ở Step 4–6. | not recreated in Steps 4–6. |
 | Step 7.0 · Kiểm tra và sửa prompt trước khi sinh ảnh | Step 7.0 · Review and edit prompts before generating images |
 | . | . |
+| Thêm nhân vật | Add character |
+| Duyệt file RefMod/LoRA trong thư mục models của ComfyUI để lấy đúng tên file; datasheet duyệt thư mục chứa 7 ảnh. | Browse RefMod/LoRA files in ComfyUI's models folder to capture the exact filename; for the datasheet, browse the folder holding the 7 images. |
+| Tên nhân vật | Character name |
+| Giới tính | Gender |
+| Nữ | Female |
+| Nam | Male |
+| Sinh vật | Creature |
+| Lứa tuổi | Age range |
+| Trạng thái | Status |
+| Đang hoạt động | Active |
+| Nháp | Draft |
+| Đã nghỉ | Retired |
+| Vai trò | Role |
+| Phong thái | Persona |
+| Thẻ khóa nhận diện (cách nhau bằng dấu phẩy) | Appearance tags (comma-separated) |
+| File RefMod | RefMod file |
+| File LoRA | LoRA file |
+| Chưa chọn file | No file selected |
+| Duyệt file | Browse file |
+| Thư mục datasheet | Datasheet folder |
+| Duyệt thư mục | Browse folder |
+| ảnh | images |
+| Cần đủ 7 ảnh datasheet — hiện có | Needs 7 datasheet images — currently has |
+| Lưu nhân vật | Save character |
+| Xóa nhân vật | Delete character |
+| Xóa nhân vật này khỏi kho? File model trên máy không bị xóa. | Remove this character from the registry? Model files on disk are not deleted. |
+| Nhân vật mới | New character |
+| ComfyUI chưa chạy — mở ComfyUI rồi thử lại | ComfyUI is not running — start ComfyUI and try again |
+| Chưa lấy được danh sách RefMod từ ComfyUI | Could not load the RefMod list from ComfyUI |
+| Đang kết nối ComfyUI để lấy danh sách RefMod… | Connecting to ComfyUI to load the RefMod list… |
+| ComfyUI lỗi{0}: {1} | ComfyUI error{0}: {1} |
+| ở node {0}{1} | at node {0}{1} |
+| (id {0}) | (id {0}) |
+| ComfyUI báo lỗi khi chạy prompt: {0} | ComfyUI reported an error while running the prompt: {0} |
+| không có chi tiết lỗi | no error details |
+| Picture 1 còn phụ kiện | Picture 1 still has accessories |
+| nhận diện phải là nhân vật trần | identity must be the bare character |
+| Lệch phong cách so với Picture 1 | Style mismatch vs Picture 1 |
+| Còn phụ kiện | Accessories still present |
+| đã sinh lại một lần | regenerated once |
+| bị loại khỏi RefMod | excluded from RefMod |
+| Có góc datasheet lệch phong cách hoặc còn phụ kiện: các góc đó bị loại khỏi RefMod (Picture 1 là nhận diện chính). Tạo lại các góc đó để RefMod đủ 7 ảnh. | Some datasheet angles mismatch in style or still carry accessories: they are excluded from the RefMod (Picture 1 is the primary identity). Regenerate those angles for a full 7-image RefMod. |
+| Loại chủ thể | Subject type |
+| Người | Human |
+| Động vật | Animal |
+| Vật thể | Object |
+| Hoạt hình / cách điệu | Cartoon / stylized |
+| Wardrobe (mũ, đạo cụ — cách nhau bằng dấu phẩy; datasheet/RefMod luôn sạch phụ kiện) | Wardrobe (hats, props — comma-separated; datasheet/RefMod stay accessory-free) |
+| ComfyUI đã ngắt prompt đang chạy (interrupt) — chạy lại shot này | ComfyUI interrupted the running prompt — rerun this shot |
+| Model theo bước (Gemini) | Per-step models (Gemini) |
+| Sáng tạo — kịch bản + chuyển thể | Creative — script + conversion |
+| Ý tưởng — gợi ý + phân tích | Ideas — suggestions + analysis |
+| Máy móc — kiểm tra, dịch, xếp hạng | Mechanical — checks, translation, ranking |
+| Model chính lỗi 429/503 thì tự dự phòng gemini-3.8-flash rồi gemini-3.5-flash-lite. Nhật ký ghi model + token từng lượt gọi. | On 429/503 the app falls back to gemini-3.8-flash, then gemini-3.5-flash-lite. The journal logs model + tokens per call. |

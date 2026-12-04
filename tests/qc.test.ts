@@ -85,7 +85,7 @@ test('qc: fixTotalFrames đưa tổng frame về đúng durationSec*24', () => {
   const shrunk = fixTotalFrames(shots, 192)
   assert.equal(shrunk.reduce((a, s) => a + s.framesUsed, 0), 192)
   for (const s of shrunk) {
-    assert.ok(s.framesUsed >= 24 && s.framesUsed <= 119, `${s.id}=${s.framesUsed}`)
+    assert.ok(s.framesUsed >= 24 && s.framesUsed <= 192, `${s.id}=${s.framesUsed}`)
   }
   const grown = fixTotalFrames([shot('S1', 30)], 96)
   assert.equal(grown[0].framesUsed, 96)

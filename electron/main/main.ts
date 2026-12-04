@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, nativeImage, net, protocol, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, nativeImage, net, protocol, shell } from 'electron'
 import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -10,7 +10,15 @@ import type {
 import { createAgent } from './agent'
 import { initAgentCache } from './agentCache'
 import { AgentUsageTracker } from './agentUsage'
-import { initCharacterStore, loadRegistry } from './characterStore'
+import {
+  addCharacter,
+  deleteCharacter,
+  initCharacterStore,
+  listDatasheetImages,
+  loadRegistry,
+  modelFileFromPath,
+  updateCharacter,
+} from './characterStore'
 import { getStatus } from './comfy'
 import { getGpuStats } from './gpustats'
 import { setMainLang } from './i18n'
@@ -153,6 +161,54 @@ function registerIpc() {
     return loadRegistry().characters
   })
 
+  ipcMain.handle('characters:update', async (_e, id: string, patch: Record<string, unknown>) => {
+    return updateCharacter(id, patch as never)
+  })
+
+  ipcMain.handle('characters:add', async (_e, input: Record<string, unknown>) => {
+    return addCharacter(input as never)
+  })
+
+  ipcMain.handle('characters:delete', async (_e, id: string) => {
+    return deleteCharacter(id)
+  })
+
+  // Duyệt file model (RefMod/LoRA): mở hộp thoại hệ điều hành lọc
+  // .safetensors, bắt đầu ở thư mục duyệt lần trước; trả tên file chính
+  // xác + đường dẫn đầy đủ. Hủy hộp thoại → null.
+  ipcMain.handle('characters:pick-model', async (_e, kind: 'refmod' | 'lora') => {
+    const settings = loadSettings()
+    const startDir = settings.browseDirs?.[kind] ?? ''
+    const opts: Electron.OpenDialogOptions = {
+      title: kind === 'refmod' ? 'Chọn file RefMod' : 'Chọn file LoRA',
+      properties: ['openFile'],
+      filters: [{ name: 'Model (.safetensors)', extensions: ['safetensors'] }],
+      defaultPath: startDir && fs.existsSync(startDir) ? startDir : undefined,
+    }
+    const result = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
+    if (result.canceled || result.filePaths.length === 0) return null
+    const fullPath = result.filePaths[0]
+    saveSettings({ ...settings, browseDirs: { ...settings.browseDirs, [kind]: path.dirname(fullPath) } })
+    return { fileName: modelFileFromPath(fullPath), fullPath }
+  })
+
+  // Duyệt thư mục datasheet: trả thư mục + danh sách ảnh trong đó
+  // (png/jpg/webp, sắp xếp tự nhiên) để UI lưu vào bản ghi nhân vật.
+  ipcMain.handle('characters:pick-datasheet', async () => {
+    const settings = loadSettings()
+    const startDir = settings.browseDirs?.datasheet ?? ''
+    const opts: Electron.OpenDialogOptions = {
+      title: 'Chọn thư mục chứa ảnh datasheet',
+      properties: ['openDirectory'],
+      defaultPath: startDir && fs.existsSync(startDir) ? startDir : undefined,
+    }
+    const result = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
+    if (result.canceled || result.filePaths.length === 0) return null
+    const folder = result.filePaths[0]
+    saveSettings({ ...settings, browseDirs: { ...settings.browseDirs, datasheet: folder } })
+    return { folder, files: listDatasheetImages(folder) }
+  })
+
   ipcMain.handle('project:set-character', async (_e, projectId: string, characterId: string | null) => {
     const st = loadProject(projectId)
     if (!st) return null
@@ -172,10 +228,8 @@ function registerIpc() {
   )
 
   ipcMain.handle('comfy:refmods', async () => {
-    const { getObjectInfo } = await import('./comfy')
-    const { refmodLoaderOptions } = await import('./refmod')
-    const info = await getObjectInfo(loadSettings().comfyUrl)
-    return refmodLoaderOptions(info)
+    const { listRefmodsWithRetry } = await import('./refmodList')
+    return listRefmodsWithRetry(loadSettings().comfyUrl)
   })
 
   ipcMain.handle(
