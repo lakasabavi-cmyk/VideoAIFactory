@@ -24,7 +24,10 @@ export interface AgentProvider {
    * không nguồn bị đánh dấu chưa kiểm chứng.
    */
   suggestIdeas(params: ProjectParams, trends?: TrendSlice | null): Promise<IdeaSuggestion[]>
-  analyzeIdea(ideaText: string, params: ProjectParams): Promise<{ analysis: string; risks: string[] }>
+  analyzeIdea(
+    ideaText: string,
+    params: ProjectParams,
+  ): Promise<{ analysis: string; risks: string[]; cameraLed?: boolean; motionNote?: string }>
   writeScript(ideaText: string, analysis: string, params: ProjectParams): Promise<ScriptDoc>
   /**
    * Step chuyển thể (một lượt gọi): kịch bản → shot kèm hướng quay, mô

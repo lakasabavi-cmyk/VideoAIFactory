@@ -1,8 +1,11 @@
 import {
+  CAMERA_LED_IDEA_GUIDANCE,
   CONVERSION_OUTPUT_SCHEMA,
   CONVERSION_RULES,
   DEFAULT_AGENT_PROMPTS,
   DEFAULT_MODEL_PROFILE,
+  H3_SIX_MODULE_GUIDANCE,
+  SCRIPT_CONTINUITY_GUIDANCE,
   fillPrompt,
   type AgentPrompts,
 } from '../../../src/lib/pipeline/agentPrompts'
@@ -135,7 +138,12 @@ export class GeminiAgent implements AgentProvider {
 
   /** Phiên bản lớp tĩnh (profile + rules + schema) — một thành phần của khóa đệm. */
   protected profileVersion(): string {
-    return staticProfileVersion([this.modelProfile(), CONVERSION_RULES, CONVERSION_OUTPUT_SCHEMA])
+    return staticProfileVersion([
+      this.modelProfile(),
+      CONVERSION_RULES,
+      H3_SIX_MODULE_GUIDANCE,
+      CONVERSION_OUTPUT_SCHEMA,
+    ])
   }
 
   bumpCacheSalt(): void {
@@ -308,14 +316,16 @@ export class GeminiAgent implements AgentProvider {
     const prompt = fromWarehouse
       ? [
           fillPrompt(this.promptFor('analyzeTrends'), fillVars),
+          CAMERA_LED_IDEA_GUIDANCE,
           `Trend warehouse slice (collected daily and scored by Python — these metrics are the evidence; do not invent trends outside this list):\n${formatTrendSliceForPrompt(trends!)}`,
           `Group policy: ${TREND_GROUP_POLICY[1]}; ${TREND_GROUP_POLICY[2]}; ${TREND_GROUP_POLICY[3]}.`,
           this.paramsText(params),
-          'Return ONLY JSON: {"product":"short product/topic intro","ideas":[{"trend":"exact trend topic from the slice","gap":"content gap assessment in Vietnamese","angle":"new angle in Vietnamese, not a copy of an existing video","idea":"idea content","message":"message"}]}',
+          'Return ONLY JSON: {"product":"short product/topic intro","ideas":[{"trend":"exact trend topic from the slice","gap":"content gap assessment in Vietnamese","angle":"new angle in Vietnamese, not a copy of an existing video","idea":"idea content","message":"message","cameraLed":true,"motionNote":"hard motion in Vietnamese when cameraLed is false, empty otherwise"}]}',
         ].join('\n\n')
       : [
           fillPrompt(this.promptFor('suggestIdeas'), fillVars),
-          'Return ONLY JSON: {"product":"short product/topic intro","ideas":[{"trend":"trend name","idea":"idea content","message":"message"}]}',
+          CAMERA_LED_IDEA_GUIDANCE,
+          'Return ONLY JSON: {"product":"short product/topic intro","ideas":[{"trend":"trend name","idea":"idea content","message":"message","cameraLed":true,"motionNote":"hard motion in Vietnamese when cameraLed is false, empty otherwise"}]}',
         ].join('\n\n')
     // Có ảnh tham chiếu thì gửi kèm ảnh để Agent nhìn thấy sản phẩm/nhân vật như trên web.
     const refPaths = (params.referenceImages ?? []).map((r) => r.file)
@@ -351,7 +361,7 @@ export class GeminiAgent implements AgentProvider {
       if (Array.isArray(raw)) return (raw as IdeaSuggestion[]).map(cleanIdea)
       const obj = raw as {
         product?: string
-        ideas?: { trend?: string; idea?: string; message?: string; gap?: string; angle?: string }[]
+        ideas?: { trend?: string; idea?: string; message?: string; gap?: string; angle?: string; cameraLed?: unknown; motionNote?: string }[]
       }
       return (obj.ideas ?? []).map((it, i) => {
         const trend = matchTrend(it.trend ?? '')
@@ -371,6 +381,10 @@ export class GeminiAgent implements AgentProvider {
           sourceTrend: trend?.topic,
           gapNote: it.gap,
           angle: it.angle,
+          // Máy-quay-dẫn-dắt: chỉ nhận boolean thật; thiếu/sai thì để
+          // trống (chưa chấm) thay vì đoán.
+          cameraLed: typeof it.cameraLed === 'boolean' ? it.cameraLed : undefined,
+          motionNote: it.motionNote?.trim() ? it.motionNote.trim() : undefined,
         })
       })
     }
@@ -397,12 +411,20 @@ export class GeminiAgent implements AgentProvider {
   async analyzeIdea(ideaText: string, params: ProjectParams) {
     const prompt = [
       this.promptFor('analyzeIdea'),
+      CAMERA_LED_IDEA_GUIDANCE,
       `Idea: ${ideaText}`,
       this.paramsText(params),
-      'Return ONLY JSON: {"analysis":"...","risks":["..."]}',
+      'Judge camera-led feasibility explicitly: can this idea be told by camera movement plus simple character actions with continuity logic? If it needs complex choreography, set cameraLed=false and name the hard motion in motionNote (lower feasibility, not a rejection).',
+      'Return ONLY JSON: {"analysis":"...","risks":["..."],"cameraLed":true,"motionNote":"hard motion in Vietnamese when cameraLed is false, empty otherwise"}',
     ].join('\n\n')
     const r = await this.call(prompt, false, { thinking: 'medium', step: 'step2-analyze' })
-    return extractJson<{ analysis: string; risks: string[] }>(r.text)
+    const out = extractJson<{ analysis: string; risks: string[]; cameraLed?: unknown; motionNote?: string }>(r.text)
+    return {
+      analysis: out.analysis,
+      risks: out.risks ?? [],
+      cameraLed: typeof out.cameraLed === 'boolean' ? out.cameraLed : undefined,
+      motionNote: out.motionNote?.trim() ? out.motionNote.trim() : undefined,
+    }
   }
 
   async writeScript(ideaText: string, analysis: string, params: ProjectParams): Promise<ScriptDoc> {
@@ -419,7 +441,8 @@ export class GeminiAgent implements AgentProvider {
       params.audioMode === 'thoai'
         ? 'Dialogue video: beats with speech get dialogue {speaker, line} in Vietnamese, one line fits one shot.'
         : 'Silent video: no character dialogue; audio describes music and sound effects.',
-      'Also score AI-video feasibility on 8 criteria (one main character; clear full body; simple camera; one hard thing per shot; motion teachable in words; low hand/prop risk; simple outfit/setting; rhythm fits shots under 5s), 0-2 points each.',
+      SCRIPT_CONTINUITY_GUIDANCE,
+      'Also score AI-video feasibility on 8 criteria (one main character; clear full body; camera-led storytelling — the camera moves more than the character and character actions stay simple; one hard thing per shot; motion teachable in words; low hand/prop risk; simple outfit/setting; rhythm fits shots under 5s), 0-2 points each. Concepts needing complex choreography score low on camera-led storytelling and motion teachable in words; use verdict can_motion_transfer for those instead of forcing them into text prompts.',
       'Return ONLY JSON: {"title":"project name","style":"style","soundDesign":"overall sound","logline":"story summary","beats":[{"id":"beat-1","title":"...","durationSec":4,"camera":"angle & movement","visual":"detailed visuals","audio":"sound & voice-over","action":"storyline","dialogue":{"speaker":"...","line":"..."}}],"feasibility":{"verdict":"lam_duoc|don_gian_hoa|can_motion_transfer|bo","score":0,"notes":["..."]}}',
     ].join('\n\n')
     const r = await this.call(prompt, false, { thinking: 'medium', step: 'step2-script' })
@@ -443,6 +466,7 @@ export class GeminiAgent implements AgentProvider {
       this.modelProfile(),
       `Task: Convert script into video prompts.\n${task}`,
       CONVERSION_RULES,
+      H3_SIX_MODULE_GUIDANCE,
       CONVERSION_OUTPUT_SCHEMA,
       this.paramsText(params),
       `Script: ${JSON.stringify(scriptSliceForConversion(script))}`,
@@ -461,6 +485,7 @@ export class GeminiAgent implements AgentProvider {
       composition?: string
       actionAxis?: string
       action?: string
+      motionClass?: string
       prompt?: string
       promptH3?: string
       negativeConstraints?: string
@@ -488,6 +513,9 @@ export class GeminiAgent implements AgentProvider {
           join: s.join === 'CONTINUE' || s.join === 'FL2VA_LOCK' ? s.join : 'NEW_ANGLE',
           sceneBlock: s.sceneBlock,
           action: s.action,
+          // motionClass truyền nguyên văn từ Agent; pipelineRunner ép về
+          // enum hợp lệ kèm cảnh báo (một điểm chuẩn hóa duy nhất).
+          motionClass: s.motionClass as Shot['motionClass'],
           camera: s.camera,
           lens: s.lens,
           lighting: s.lighting,

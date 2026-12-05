@@ -265,6 +265,22 @@ export function ResultPage({
                   >
                     <div className="text-sm font-semibold">{idea.title}</div>
                     <div className="text-xs text-slate-300">{idea.summary}</div>
+                    {idea.cameraLed !== undefined && (
+                      <div className="mt-1 flex flex-wrap items-center gap-2">
+                        <span
+                          className={
+                            idea.cameraLed
+                              ? 'rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-300'
+                              : 'rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-300'
+                          }
+                        >
+                          {idea.cameraLed ? t('Máy quay dẫn dắt') : t('Cần chuyển động phức tạp')}
+                        </span>
+                        {!idea.cameraLed && idea.motionNote && (
+                          <span className="text-[11px] text-amber-200/80">{idea.motionNote}</span>
+                        )}
+                      </div>
+                    )}
                     {idea.hook && (
                       <div className="mt-1 text-[11px] text-slate-400">
                         {t('Thông điệp')}: {idea.hook}
@@ -440,6 +456,17 @@ export function ResultPage({
                         {shot.id} · {shot.framesUsed} frame · {shot.join}
                         {shot.dialogue && ` · “${shot.dialogue.line}”`}
                       </span>
+                      {shot.motionClass && (
+                        <span
+                          className={
+                            shot.motionClass === 'complex'
+                              ? 'rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-xs font-medium text-amber-300'
+                              : 'rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-xs font-medium text-emerald-300'
+                          }
+                        >
+                          {shot.motionClass === 'complex' ? t('Chuyển động phức tạp') : t('Chuyển động nhẹ')}
+                        </span>
+                      )}
                       {take && (
                         <span className="text-xs font-medium text-emerald-300">
                           {take.score}/10 · seed {take.seed}

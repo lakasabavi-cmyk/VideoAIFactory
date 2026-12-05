@@ -46,6 +46,7 @@ export class StubAgent implements AgentProvider {
         sourceTrend: t.topic,
         gapNote: 'Agent mẫu: khoảng trống mẫu để test luồng kho trend.',
         angle: 'Agent mẫu: góc làm mới mẫu.',
+        cameraLed: true,
       }))
     }
     return [
@@ -58,6 +59,7 @@ export class StubAgent implements AgentProvider {
         characterHint: character,
         settingHint: setting,
         grounded: false,
+        cameraLed: true,
       },
       {
         id: 'idea-2',
@@ -68,6 +70,8 @@ export class StubAgent implements AgentProvider {
         characterHint: character,
         settingHint: setting,
         grounded: false,
+        cameraLed: false,
+        motionNote: 'Agent mẫu: thử thách cần động tác tay chính xác — khả thi thấp với prompt chữ.',
       },
       {
         id: 'idea-3',
@@ -78,14 +82,17 @@ export class StubAgent implements AgentProvider {
         characterHint: character,
         settingHint: setting,
         grounded: false,
+        cameraLed: true,
       },
     ]
   }
 
   async analyzeIdea(ideaText: string, params: ProjectParams) {
     return {
-      analysis: `Ý tưởng "${ideaText}" hợp kiểu ${params.videoKind}, thời lượng ${params.durationSec}s: hook rõ ở đầu, một nhân vật chính, bối cảnh đơn giản, động tác dạy bằng chữ được.`,
+      analysis: `Ý tưởng "${ideaText}" hợp kiểu ${params.videoKind}, thời lượng ${params.durationSec}s: hook rõ ở đầu, một nhân vật chính, bối cảnh đơn giản, máy quay dẫn dắt kể chuyện, nhân vật động tác đơn giản.`,
       risks: ['Động tác tay gần mặt dễ biến dạng ngón tay — giữ shot ngắn và thêm take dự phòng.'],
+      cameraLed: true,
+      motionNote: undefined,
     }
   }
 
@@ -215,6 +222,8 @@ export class StubAgent implements AgentProvider {
       const negative = 'extra people, readable text, distorted hands'
       return {
         ...s,
+        // Shot mẫu của stub đều là chuyển động nhẹ liên tục.
+        motionClass: s.motionClass ?? 'light',
         durationSec: Math.round((s.framesUsed / 24) * 100) / 100,
         promptH3: s.promptH3 ? `${s.promptH3} Avoid: ${negative}.` : s.promptH3,
         negativeConstraints: negative,

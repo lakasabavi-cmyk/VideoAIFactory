@@ -19,8 +19,11 @@ import {
   stopNow,
 } from '../../src/lib/pipeline/state'
 import {
+  coerceMotionClass,
   durationDeviationSec,
   MAX_DURATION_DEVIATION_SEC,
+  motionRouteNote,
+  sixModuleWarnings,
   validateShotPlan,
 } from '../../src/lib/pipeline/validate'
 import {
@@ -421,8 +424,17 @@ export class PipelineRunner {
     let cur = state
     if (cur.script) return cur
     cur = this.progress({ ...cur, stage: 'script' }, 'Viết kịch bản')
-    const { analysis } = await this.deps.agent.analyzeIdea(cur.idea.text, cur.params)
+    const analyzed = await this.deps.agent.analyzeIdea(cur.idea.text, cur.params)
     this.checkpoint(cur)
+    // Ý tưởng cần vũ đạo phức tạp: không loại, nhưng ghi nhật ký + đưa
+    // ghi chú vào phân tích để bước kịch bản đơn giản hóa chuyển động.
+    let analysis = analyzed.analysis
+    if (analyzed.cameraLed === false) {
+      const note = `Khả thi máy-quay-dẫn-dắt thấp: ý tưởng cần chuyển động phức tạp${analyzed.motionNote ? ` (${analyzed.motionNote})` : ''} — kịch bản cần đơn giản hóa động tác, để máy quay kể chuyện, hoặc các shot khó sẽ đi đường Motion sau này.`
+      log('info', note)
+      analysis = `${analysis}\n${note}`
+      cur = { ...cur, warnings: [...cur.warnings, note] }
+    }
 
     cur = this.setStepTool(cur, 'step2', this.agentToolLabel('step2-script'))
     let script = await this.deps.agent.writeScript(cur.idea.text, analysis, cur.params)
@@ -466,16 +478,29 @@ export class PipelineRunner {
     this.checkpoint(cur)
 
     // Chuẩn hóa: Agent có thể trả shot thiếu id (file keyframe thành kf_undefined)
-    // hoặc dialogue giữ chỗ "Không có thoại" ở video câm.
-    const normalizeShots = (list: Shot[]): Shot[] =>
-      list.map((s, i) => ({
-        ...s,
-        id: s.id && s.id !== 'undefined' ? s.id : `S${i + 1}`,
-        dialogue:
-          cur.params.audioMode === 'cam' || /không có thoại/i.test(s.dialogue?.line ?? '')
-            ? undefined
-            : s.dialogue,
-      }))
+    // hoặc dialogue giữ chỗ "Không có thoại" ở video câm. motionClass
+    // thiếu/sai thì ép về 'light' kèm cảnh báo + ghi nhật ký.
+    let motionWarnings: string[] = []
+    const normalizeShots = (list: Shot[]): Shot[] => {
+      motionWarnings = []
+      return list.map((s, i) => {
+        const id = s.id && s.id !== 'undefined' ? s.id : `S${i + 1}`
+        const mc = coerceMotionClass(id, s.motionClass)
+        if (mc.warning) {
+          motionWarnings.push(mc.warning)
+          log('warn', mc.warning)
+        }
+        return {
+          ...s,
+          id,
+          motionClass: mc.motionClass,
+          dialogue:
+            cur.params.audioMode === 'cam' || /không có thoại/i.test(s.dialogue?.line ?? '')
+              ? undefined
+              : s.dialogue,
+        }
+      })
+    }
     const buildShots = async (): Promise<Shot[]> => {
       // Một lượt gọi chuyển thể duy nhất (MODEL_PROFILE + lát cắt kịch bản):
       // ra shot kèm hướng quay, hành động, prompt H3 và ràng buộc phủ
@@ -519,6 +544,14 @@ export class PipelineRunner {
     const batches = splitBatches(shots)
     const shotStates: ProjectState['shotStates'] = { ...cur.shotStates }
     for (const s of shots) shotStates[s.id] ??= { shotId: s.id, status: 'pending', takes: [] }
+    // Shot chuyển động phức tạp: ghi nhật ký + cảnh báo ở cổng Step 3 —
+    // ứng viên đường Motion sau này, hiện máy quay + frame gánh shot.
+    const mNote = motionRouteNote(shots)
+    if (mNote) log('info', mNote)
+    // Cảnh báo cấu trúc 6 mô-đun: chỉ hiện ở cổng duyệt Step 3, không
+    // kích hoạt lượt Agent sửa lại (tránh đốt token vì nhãn cấu trúc).
+    const sixModule = sixModuleWarnings(shots, cur.params)
+    for (const w of sixModule) log('info', w)
     cur = {
       ...cur,
       shots,
@@ -526,7 +559,7 @@ export class PipelineRunner {
       shotStates,
       currentBatchIndex: 0,
       stage: 'datasheet',
-      warnings: [...cur.warnings, ...issues.map((i) => i.message)],
+      warnings: [...cur.warnings, ...motionWarnings, ...(mNote ? [mNote] : []), ...sixModule, ...issues.map((i) => i.message)],
     }
     this.emit(cur)
     // Step 3/4 rẽ nhánh theo kịch bản: có người/sinh vật cần nhất quán mới tạo dataset + LoRA RefMod.

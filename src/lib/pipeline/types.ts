@@ -69,6 +69,10 @@ export interface IdeaSuggestion {
   gapNote?: string
   /** Góc làm mới đề xuất (không nhái video gốc). */
   angle?: string
+  /** Máy-quay-dẫn-dắt được không: true = máy kể chuyện + động tác đơn giản; false = cần vũ đạo/động tác phức tạp (khả thi thấp, không loại). */
+  cameraLed?: boolean
+  /** Ghi chú chuyển động khó khi cameraLed = false. */
+  motionNote?: string
 }
 
 export interface ScriptBeat {
@@ -102,6 +106,14 @@ export interface ScriptDoc {
 }
 
 export type JoinKind = 'CONTINUE' | 'NEW_ANGLE' | 'FL2VA_LOCK'
+/**
+ * Lớp chuyển động của shot (Agent gắn ở Step 3): 'light' = chuyển động
+ * nhẹ liên tục mà prompt chữ điều khiển được (đi, bơi, đạp xe, quay đầu,
+ * cầm nắm, diễn mặt) — viết theo cấu trúc 6 mô-đun; 'complex' = nhảy/động tác
+ * phức tạp, tay ngón chính xác, nhiều bước — chữ không điều khiển nổi,
+ * để dành đường Motion sau này.
+ */
+export type MotionClass = 'light' | 'complex'
 export type ShotSize =
   | 'can_mat'
   | 'can_nguc'
@@ -134,6 +146,8 @@ export interface Shot {
   composition?: string
   actionAxis?: string
   promptH3?: string
+  /** Lớp chuyển động Agent gắn ở Step 3 (thiếu/sai thì app ép về 'light' kèm cảnh báo). */
+  motionClass?: MotionClass
   /** Ràng buộc phủ định của shot (đã kèm vào promptH3 dạng câu Avoid). */
   negativeConstraints?: string
 }

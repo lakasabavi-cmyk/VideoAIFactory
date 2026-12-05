@@ -65,12 +65,44 @@ export const CONVERSION_RULES = `Rules:
 - The end state of each shot must match the start of the next shot when they join with CONTINUE.
 - Each shot is one camera angle/pose; shot count is free, per-shot duration is free up to 8 seconds, and the total duration must stay within 2 seconds of the target.`
 
+/**
+ * Cấu trúc 6 mô-đun cho prompt H3 (Hung duyệt 05/12/2026, công thức
+ * 规格 + 素材分工 + 主体与动作 + 镜头语言 + 质感与情绪 + 声音 của đội
+ * làm漫剧 Trung Quốc): gộp mẫu 5 khối shot nhẹ trước đây vào sáu
+ * mô-đun theo thứ tự. Mô-đun chỉ khóa độ đầy đủ và thứ tự (thao tác),
+ * nội dung từng mô-đun là sáng tạo của Agent. Lớp tĩnh, đứng sau Rules.
+ * Mô-đun 2 khóa nhân vật bằng tag Subject + wardrobe của shot — nhận
+ * diện nằm ở RefMod, TUYỆT ĐỐI không tả mặt/tóc/nốt ruồi bằng chữ.
+ */
+export const H3_SIX_MODULE_GUIDANCE = `H3 prompt structure (6 modules, in this order):
+Write every shot's H3 prompt as continuous prose covering six modules in order. The modules lock completeness and order only — the content of each module is yours to create from the script.
+1. SPECS: open with the shot's duration and overall type (for example "4 seconds, live-action"). Aspect ratio follows the project parameters; do not restate it.
+2. MATERIAL ROLES: <Subject N> RefMod carries identity; the first frame carries the start state and scene; the last frame (FL2VA_LOCK only) carries the end state. The prompt text adds only what changes over time — never re-describe face, hair, mole, or what the frames already show. Subject lock: ONLY the <Subject N> tag plus this shot's wardrobe.
+3. SUBJECT + ACTION: exactly one main action, written as a visible process in one causal flow (breath, shoulders, eyes, head, then hand), never as an abstract conclusion. State the start pose and end pose.
+4. CAMERA: one camera idea per shot, written as movement type + amplitude + speed, attached to what it reveals. Camera-led by default: the camera does the storytelling while the character performs exactly one simple action. When the shot is 6 seconds or longer and the script beat allows, move near to far inside the shot: open closer on the face or upper body, then track or pull back to a wide shot by the end — face first, world after.
+5. TEXTURE + EMOTION: scene, light, texture and feeling in concrete visible terms.
+6. SOUND: always state sound. Silent projects: one short ambient sentence ending "no background music, no dialogue". Dialogue projects: ambient sound with the shot's spoken line handled through the dialogue field; no extra voices.
+Tag every shot with motionClass. "light" = continuous gentle motion a text prompt can direct: walking, swimming, riding, turning, holding or carrying, facial acting. "complex" = dance, fast or multi-step choreography, precise hand/finger work — text cannot direct these reliably. For "complex" shots keep the character's action minimal and let the camera plus the first/last frames carry the shot; never stack several hard moves into one shot.`
+
+/**
+ * Nguyên tắc máy-quay-dẫn-dắt cho Step 1 (Hung chốt 05/12/2026): chỉ làm
+ * video mà máy quay kể chuyện, nhân vật động tác đơn giản. Ý tưởng cần
+ * vũ đạo phức tạp không bị loại, chỉ đánh dấu khả thi thấp.
+ */
+export const CAMERA_LED_IDEA_GUIDANCE = `Camera-led feasibility (governing principle): this channel makes camera-led videos — simple character actions, and the camera movement (tracking, dolly, orbit, pull-back, near-to-far beats) tells the story. Prefer concepts whose storytelling is camera movement plus simple character actions (walking, turning, holding, facial acting) with clear continuity logic. Concepts needing complex choreography (dance routines, fast multi-step moves, precise hand work) are lower feasibility for text-prompt generation: do not reject them, mark them cameraLed=false with a short motionNote naming the hard motion, so the hard part can be simplified or routed elsewhere.`
+
+/**
+ * Logic liên tục cho bước kịch bản (Hung chốt 05/12/2026): vật/trạng
+ * thái chỉ xuất hiện sau hành động tạo ra nó; mỗi nhịp nêu ý đồ máy quay.
+ */
+export const SCRIPT_CONTINUITY_GUIDANCE = `Continuity logic (mandatory): an object or state appears only after the action that creates it — a gift appears after it is wrapped, food is plated before it is cut or eaten, the cat sleeps only after eating. Track what exists on screen beat by beat; never show a result before its cause. Every beat must state its camera idea (how the camera moves and what it reveals); the camera carries the storytelling while the character performs one simple action per beat.`
+
 /** Định dạng đầu ra chuyển thể (lớp tĩnh). Step 3 chỉ ra hướng quay +
  * hành động + prompt video — không mô tả khung mở đầu/kết thúc (tránh
  * đốt token hai lần): Step 7.0 suy first/last frame từ trạng thái đầu/
  * cuối của hành động cùng hướng quay, viết prompt tạo ảnh một batch. */
 export const CONVERSION_OUTPUT_SCHEMA =
-  'Return ONLY a JSON array of shots: [{"id":"S1","beatId":"beat-1","durationSec":3.0,"framesUsed":72,"join":"CONTINUE|NEW_ANGLE|FL2VA_LOCK","camera":"angle & movement","lens":"lens","lighting":"lighting","composition":"composition","actionAxis":"action axis","action":"what happens in the shot, stating the start pose and the end pose clearly","prompt":"English H3 video prompt for this shot","negativeConstraints":"short comma list of things to avoid","dialogue":{"speaker":"...","line":"..."}}] — framesUsed at 24fps, each shot at most 192 frames (8 seconds; per-shot duration is free under that ceiling), generation frames follow 17n+5 (56/73/90/107/124/141/158/175/192), shot count is free (one shot per camera angle/pose), total duration must stay within 2 seconds of the target duration. Do NOT describe the opening or closing frame and do NOT write image-generation prompts: first/last frame images are generated later from each shot\'s action start/end state and camera direction, so the action field must state its start and end pose clearly.'
+  'Return ONLY a JSON array of shots: [{"id":"S1","beatId":"beat-1","durationSec":3.0,"framesUsed":72,"join":"CONTINUE|NEW_ANGLE|FL2VA_LOCK","camera":"angle & movement","lens":"lens","lighting":"lighting","composition":"composition","actionAxis":"action axis","action":"what happens in the shot, stating the start pose and the end pose clearly","motionClass":"light|complex","prompt":"English H3 video prompt for this shot","negativeConstraints":"short comma list of things to avoid","dialogue":{"speaker":"...","line":"..."}}] — framesUsed at 24fps, each shot at most 192 frames (8 seconds; per-shot duration is free under that ceiling), generation frames follow 17n+5 (56/73/90/107/124/141/158/175/192), shot count is free (one shot per camera angle/pose), total duration must stay within 2 seconds of the target duration. Do NOT describe the opening or closing frame and do NOT write image-generation prompts: first/last frame images are generated later from each shot\'s action start/end state and camera direction, so the action field must state its start and end pose clearly.'
 
 export const AGENT_PROMPT_STEPS: { key: keyof AgentPrompts; label: string; hint: string }[] = [
   {

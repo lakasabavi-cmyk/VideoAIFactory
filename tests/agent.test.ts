@@ -283,12 +283,14 @@ test('gemini convertScript: chuẩn hóa frame theo durationSec và kèm Avoid t
       {
         id: 'S1', beatId: 'beat-1', durationSec: 3, join: 'NEW_ANGLE',
         action: 'Cô gái giơ tay chào mèo',
+        motionClass: 'light',
         prompt: 'A young woman waves at her cat in a sunlit living room, static camera.',
         negativeConstraints: 'extra people, readable text',
       },
       {
         id: 'S2', beatId: 'beat-2', framesUsed: 500, join: 'CONTINUE',
         action: 'Mèo giơ chân bắt chước',
+        motionClass: 'complex',
         prompt: 'The cat raises a paw, matching her wave. Avoid: distorted paws.',
         negativeConstraints: 'distorted paws',
       },
@@ -328,9 +330,85 @@ test('gemini convertScript: chuẩn hóa frame theo durationSec và kèm Avoid t
     // Prompt chuyển thể mở đầu bằng MODEL_PROFILE nguyên văn (tiền tố tĩnh).
     assert.match(bodies[0], /MODEL_PROFILE/)
     assert.match(bodies[0], /thinkingLevel":"MEDIUM"/)
+    // Cấu trúc 6 mô-đun + khóa nhận diện bằng tag Subject (không tả
+    // mặt/tóc/nốt ruồi) nằm trong prompt chuyển thể, sau hai câu
+    // chuyển thể của Hung; schema yêu cầu gắn motionClass.
+    assert.match(bodies[0], /H3 prompt structure \(6 modules, in this order\)/)
+    assert.match(bodies[0], /6\. SOUND: always state sound/)
+    assert.match(bodies[0], /never re-describe face, hair, mole/)
+    assert.match(bodies[0], /face first, world after/)
+    assert.match(bodies[0], /\\"motionClass\\":\\"light\|complex\\"/)
+    // motionClass Agent trả được giữ nguyên qua chuẩn hóa.
+    assert.equal(shots[0].motionClass, 'light')
+    assert.equal(shots[1].motionClass, 'complex')
   } finally {
     globalThis.fetch = orig
     await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('camera-led: Step 1 chấm khả thi máy-quay-dẫn-dắt, kịch bản có logic liên tục', async () => {
+  const bodies: string[] = []
+  const orig = globalThis.fetch
+  let call = 0
+  globalThis.fetch = (async (_url: string, init: { body: string }) => {
+    bodies.push(init.body)
+    call++
+    if (call === 1) {
+      // suggestIdeas (không kho trend): một ý tưởng máy-quay-dẫn-dắt,
+      // một ý tưởng cần vũ đạo phức tạp.
+      return okResponse(JSON.stringify({
+        product: 'Kênh AI',
+        ideas: [
+          { trend: 'Bơi cùng đàn cá', idea: 'Máy bám theo cô gái bơi qua rạn san hô', message: 'Đẹp như mơ', cameraLed: true, motionNote: '' },
+          { trend: 'Nhảy hiphop', idea: 'Nhảy hiphop 30 giây không cắt', message: 'Bốc lửa', cameraLed: false, motionNote: 'Vũ đạo hiphop liên tục, tay chân nhanh' },
+          { trend: 'Đi dạo phố', idea: 'Máy tracking theo nhân vật đi dạo', message: 'Thong thả', cameraLed: true, motionNote: '' },
+        ],
+      }))
+    }
+    if (call === 2) {
+      return okResponse(JSON.stringify({
+        analysis: 'Ý tưởng cần vũ đạo phức tạp.',
+        risks: ['Nhảy liên tục khó điều khiển bằng chữ'],
+        cameraLed: false,
+        motionNote: 'Vũ đạo hiphop liên tục',
+      }))
+    }
+    return okResponse(JSON.stringify({
+      title: 'Bơi cùng đàn cá',
+      style: 'Mơ mộng',
+      soundDesign: 'Nhạc nhẹ',
+      logline: 'Cô gái bơi qua rạn san hô',
+      beats: [{ id: 'beat-1', title: 'Bơi', durationSec: 6, camera: 'tracking sau lưng, gần rồi xa', visual: 'Rạn san hô', audio: 'Nhạc', action: 'Cô gái bơi về phía trước' }],
+      feasibility: { verdict: 'lam_duoc', score: 14, notes: [] },
+    }))
+  }) as never
+  try {
+    const agent = new GeminiAgent(cfg as never, { sleep: async () => {} })
+    const params = {
+      videoKind: 'short', durationSec: 16, content: 'video AI', genres: ['Đời thường'],
+      aspectRatio: '9:16', audioMode: 'cam',
+    } as never
+    const ideas = await agent.suggestIdeas(params)
+    assert.match(bodies[0], /Camera-led feasibility/)
+    assert.match(bodies[0], /do not reject them, mark them cameraLed=false/)
+    assert.equal(ideas[0].cameraLed, true)
+    assert.equal(ideas[1].cameraLed, false)
+    assert.match(ideas[1].motionNote ?? '', /hiphop/)
+
+    const analyzed = await agent.analyzeIdea('Nhảy hiphop 30 giây', params)
+    assert.match(bodies[1], /Judge camera-led feasibility explicitly/)
+    assert.equal(analyzed.cameraLed, false)
+    assert.match(analyzed.motionNote ?? '', /hiphop/)
+
+    await agent.writeScript('Bơi cùng đàn cá', 'phân tích', params)
+    assert.match(bodies[2], /Continuity logic \(mandatory\)/)
+    assert.match(bodies[2], /a gift appears after it is wrapped/)
+    assert.match(bodies[2], /Every beat must state its camera idea/)
+    assert.match(bodies[2], /camera-led storytelling — the camera moves more than the character/)
+    assert.match(bodies[2], /can_motion_transfer/)
+  } finally {
+    globalThis.fetch = orig
   }
 })
 

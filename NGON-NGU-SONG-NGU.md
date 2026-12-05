@@ -61,6 +61,10 @@ ghi GIỮ VI thì giữ tiếng Việt.
 | Đang gọi Agent... | Calling agent... |
 | Lỗi | Error |
 | Cảnh báo | Warnings |
+| Chuyển động nhẹ | Light motion |
+| Chuyển động phức tạp | Complex motion |
+| Máy quay dẫn dắt | Camera-led |
+| Cần chuyển động phức tạp | Needs complex motion |
 | Gói chữ Cổng A | Gate A text package |
 | Nhân vật | Character |
 | Bối cảnh | Setting |
