@@ -77,6 +77,7 @@ export interface VideoApi {
   motionStart(input: MotionTestInput, freshPrompts?: boolean): Promise<MotionTestState>
   motionStop(): Promise<MotionTestState>
   motionDelete(id: string): Promise<MotionTestState>
+  motionStitch(ids: string[]): Promise<MotionTestState>
   motionUpdatePrompt(id: string, prompt: string): Promise<MotionTestState>
   motionRerun(id: string, size: MotionSize, prompt?: string): Promise<MotionTestState>
   onMotionState(cb: (s: MotionTestState) => void): () => void

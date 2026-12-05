@@ -323,7 +323,7 @@ export class GeminiAgent implements AgentProvider {
       try {
         const url = `${this.cfg.apiUrl.replace(/\/$/, '')}/models/${model}:generateContent`
         const parts: unknown[] = [{ text: prompt }]
-        for (const u of youtubeUrls) parts.push({ fileData: { fileUri: u } })
+        for (const u of youtubeUrls) parts.push({ fileData: { fileUri: u }, videoMetadata: { fps: 2 } })
         const res = await fetch(url, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'x-goog-api-key': this.cfg.apiKey },
@@ -677,7 +677,11 @@ export class GeminiAgent implements AgentProvider {
       try {
         const url = `${this.cfg.apiUrl.replace(/\/$/, '')}/models/${model}:generateContent`
         const parts: unknown[] = [{ text: prompt }]
-        for (const m of media) parts.push({ inlineData: { mimeType: m.mime, data: m.dataBase64 } })
+        for (const m of media) {
+          const part: Record<string, unknown> = { inlineData: { mimeType: m.mime, data: m.dataBase64 } }
+          if (m.mime.startsWith('video/')) part.videoMetadata = { fps: 2 }
+          parts.push(part)
+        }
         const res = await fetch(url, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'x-goog-api-key': this.cfg.apiKey },
@@ -944,7 +948,7 @@ export class GeminiAgent implements AgentProvider {
       }
       const media = usable.map((r) => ({ mime: r.mime, dataBase64: readFileSync(r.file).toString('base64') }))
       const analysisPrompt = [
-        `Watch the attached ${usable.some((r) => r.kind === 'video') ? 'video' : 'images'} carefully and extract the REAL movements performed, for writing short movement-test video prompts on the topic "${input.topic}".`,
+        `Watch the attached ${usable.some((r) => r.kind === 'video') ? 'video' : 'images'} carefully and extract the REAL movements performed, for writing short movement-test video prompts on the topic "${input.topic}". The movements are fast: examine the video frame by frame at half-second intervals (every 0.5s) so no quick gesture is missed.`,
         'Describe only what is actually visible: each distinct movement with its name if it has one, the exact limb sequence (which arm/leg does what, in what order), timing and rhythm, direction of travel, and any signature finishing pose. Note the approximate start and end time of each movement in the video.',
         'Do NOT invent movements that are not in the reference. Do not describe faces, outfits or identity of the performer — movements only.',
         'Return ONLY JSON: {"movements":[{"name":"movement name or short label","sequence":"step-by-step limb sequence in English","timing":"rhythm and approximate timing","signature":"signature detail or finishing pose"}]}',
@@ -959,7 +963,7 @@ export class GeminiAgent implements AgentProvider {
     // Không tìm được video YouTube dùng được thì lùi về tra cứu web.
     const specified = input.movement.trim() && input.movement.trim() !== MOTION_RANDOM ? input.movement.trim() : ''
     const analysisPrompt = [
-      `Watch the attached YouTube Short carefully and extract the REAL movements performed, so we can create test videos like this reference. Topic: "${input.topic}"${specified ? `, specifically: ${specified}` : ''}.`,
+      `Watch the attached YouTube Short carefully and extract the REAL movements performed, so we can create test videos like this reference. Topic: "${input.topic}"${specified ? `, specifically: ${specified}` : ''}. The movements are fast: examine the video frame by frame at half-second intervals (every 0.5s) so no quick gesture is missed.`,
       'Describe only what is actually visible: each distinct movement with its real name if it has one, the exact limb sequence (which arm/leg does what, in what order), timing and rhythm, direction of travel, and any signature finishing pose. Note the approximate timestamp of each movement in the video.',
       'Do NOT invent movements that are not in the video. Do not describe faces, outfits or identity of the performer — movements only.',
       `List at least ${input.count} distinct movements. The source video can be any length — extract the movements themselves, do not filter by clip duration.`,

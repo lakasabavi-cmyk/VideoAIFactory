@@ -190,6 +190,10 @@ export interface MotionTestRecord {
   error: string
   /** Bản ghi gốc khi chạy lại độ phân giải cao. */
   parentId: string
+  /** 'test' = video test đơn; 'stitched' = video ghép từ thư viện. */
+  kind: 'test' | 'stitched'
+  /** Với video ghép: danh sách id clip nguồn theo thứ tự ghép. */
+  sourceIds: string[]
   startedAt: string
   finishedAt: string
   renderSec: number

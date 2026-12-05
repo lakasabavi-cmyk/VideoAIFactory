@@ -61,7 +61,9 @@ const CREATE_TABLE = `CREATE TABLE IF NOT EXISTS motion_tests (
   parent_id TEXT NOT NULL DEFAULT '',
   started_at TEXT NOT NULL DEFAULT '',
   finished_at TEXT NOT NULL DEFAULT '',
-  render_sec REAL NOT NULL DEFAULT 0
+  render_sec REAL NOT NULL DEFAULT 0,
+  kind TEXT NOT NULL DEFAULT 'test',
+  source_ids TEXT NOT NULL DEFAULT ''
 )`
 
 async function ensureDb(): Promise<SqlJsDatabase> {
@@ -78,6 +80,8 @@ async function ensureDb(): Promise<SqlJsDatabase> {
         'grounded INTEGER NOT NULL DEFAULT 0',
         "grounding_warning TEXT NOT NULL DEFAULT ''",
         "reference_names TEXT NOT NULL DEFAULT ''",
+        "kind TEXT NOT NULL DEFAULT 'test'",
+        "source_ids TEXT NOT NULL DEFAULT ''",
       ]) {
         try {
           loaded.run(`ALTER TABLE motion_tests ADD COLUMN ${col}`)
@@ -133,11 +137,16 @@ function rowToRecord(row: Record<string, unknown>): MotionTestRecord {
     startedAt: String(row.started_at ?? ''),
     finishedAt: String(row.finished_at ?? ''),
     renderSec: Number(row.render_sec ?? 0),
+    kind: String(row.kind ?? 'test') === 'stitched' ? 'stitched' : 'test',
+    sourceIds: String(row.source_ids ?? '')
+      .split(',')
+      .map((x) => x.trim())
+      .filter(Boolean),
   }
 }
 
 const COLUMNS =
-  'id, batch_id, created_at, character_id, character_name, refmod_file, prompt, agent_prompt, seed, aspect, duration_sec, width, height, topic, movement, camera_angle, camera_move, expression, setting, grounding_kind, grounded, grounding_warning, reference_names, video_file, status, error, parent_id, started_at, finished_at, render_sec'
+  'id, batch_id, created_at, character_id, character_name, refmod_file, prompt, agent_prompt, seed, aspect, duration_sec, width, height, topic, movement, camera_angle, camera_move, expression, setting, grounding_kind, grounded, grounding_warning, reference_names, video_file, status, error, parent_id, started_at, finished_at, render_sec, kind, source_ids'
 
 export async function insertMotionTest(rec: MotionTestRecord): Promise<MotionTestRecord> {
   const database = await ensureDb()
@@ -148,7 +157,7 @@ export async function insertMotionTest(rec: MotionTestRecord): Promise<MotionTes
       rec.prompt, rec.agentPrompt, rec.seed, rec.aspect, rec.durationSec, rec.width, rec.height,
       rec.topic, rec.movement, rec.cameraAngle, rec.cameraMove, rec.expression, rec.setting,
       rec.groundingKind, rec.grounded ? 1 : 0, rec.groundingWarning, rec.referenceNames, rec.videoFile, rec.status,
-      rec.error, rec.parentId, rec.startedAt, rec.finishedAt, rec.renderSec,
+      rec.error, rec.parentId, rec.startedAt, rec.finishedAt, rec.renderSec, rec.kind, rec.sourceIds.join(','),
     ],
   )
   persist()
@@ -165,6 +174,7 @@ const PATCH_COLUMNS: Record<string, string> = {
   renderSec: 'render_sec',
   width: 'width',
   height: 'height',
+  durationSec: 'duration_sec',
 }
 
 export async function updateMotionTest(

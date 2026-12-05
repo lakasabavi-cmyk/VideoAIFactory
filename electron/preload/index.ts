@@ -104,6 +104,8 @@ const api = {
     ipcRenderer.invoke('motion:stop'),
   motionDelete: (id: string): Promise<import('../../src/lib/pipeline/motionTest').MotionTestState> =>
     ipcRenderer.invoke('motion:delete', id),
+  motionStitch: (ids: string[]): Promise<import('../../src/lib/pipeline/motionTest').MotionTestState> =>
+    ipcRenderer.invoke('motion:stitch', ids),
   motionUpdatePrompt: (
     id: string,
     prompt: string,

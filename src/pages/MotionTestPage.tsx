@@ -68,12 +68,17 @@ function groundingLabel(kind: MotionGroundingKind, grounded: boolean): string {
 function MotionResultCard({
   rec,
   running,
+  pickOrder,
+  onTogglePick,
   onDelete,
   onSavePrompt,
   onRerun,
 }: {
   rec: MotionTestRecord
   running: boolean
+  /** Số thứ tự ghép (1-based) nếu clip đang được chọn ghép, 0 nếu không. */
+  pickOrder: number
+  onTogglePick: (id: string) => void
   onDelete: (id: string) => void
   onSavePrompt: (id: string, prompt: string) => void
   onRerun: (id: string, size: MotionSize, prompt: string) => void
@@ -98,20 +103,42 @@ function MotionResultCard({
         seed {rec.seed} · {rec.width}×{rec.height} · {rec.durationSec}s · {rec.characterName}
         {rec.renderSec > 0 ? ` · ${t('chạy')} ${rec.renderSec}s` : ''}
       </div>
+      <div className="mt-0.5 text-[11px] text-slate-500">
+        {t('Tạo lúc')} {new Date(rec.finishedAt || rec.createdAt).toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+      </div>
       {rec.status === 'done' && rec.videoFile && (
-        <video
-          className="mt-2 w-full rounded-lg bg-black"
-          src={motionMediaUrl(rec.videoFile)}
-          controls
-          loop
-          muted
-          playsInline
-        />
+        <div className="relative mt-2">
+          <video
+            className="w-full rounded-lg bg-black"
+            src={motionMediaUrl(rec.videoFile)}
+            controls
+            loop
+            muted
+            playsInline
+          />
+          {pickOrder > 0 && (
+            <span className="absolute left-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-sky-600 text-xs font-bold text-white shadow">
+              {pickOrder}
+            </span>
+          )}
+        </div>
       )}
       {rec.status === 'running' && <div className="mt-2 text-[11px] text-indigo-300">{t('Đang render trên ComfyUI…')}</div>}
       {rec.status === 'error' && rec.error && <div className="mt-1 text-[11px] leading-snug text-red-300">{rec.error}</div>}
 
       <div className="mt-2 flex flex-wrap items-center gap-1.5">
+        {rec.status === 'done' && rec.kind === 'test' && (
+          <button
+            className={
+              pickOrder > 0
+                ? 'rounded-md border border-sky-600 bg-sky-950/60 px-2 py-1 text-xs text-sky-200'
+                : btnGhost
+            }
+            onClick={() => onTogglePick(rec.id)}
+          >
+            {pickOrder > 0 ? `${t('Ghép')} #${pickOrder}` : t('Chọn ghép')}
+          </button>
+        )}
         <button className={btnGhost} onClick={() => setShowPrompt((v) => !v)}>
           {showPrompt ? t('Ẩn prompt') : t('Hiện prompt')}
         </button>
@@ -150,7 +177,7 @@ function MotionResultCard({
         </div>
       )}
 
-      {rec.status === 'done' && (
+      {rec.status === 'done' && rec.kind === 'test' && (
         <div className="mt-2 flex flex-wrap items-center gap-1.5">
           <select
             className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-100"
@@ -184,6 +211,21 @@ export function MotionTestPage() {
   const [gpu, setGpu] = useState<{ tempC: number; utilPercent: number } | null>(null)
   const [now, setNow] = useState(Date.now())
   const [startError, setStartError] = useState('')
+  const [stitchPick, setStitchPick] = useState<string[]>([])
+  const [stitching, setStitching] = useState(false)
+  const togglePick = (id: string) =>
+    setStitchPick((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : prev.length >= 10 ? prev : [...prev, id]))
+  const runStitch = async () => {
+    setStitching(true)
+    try {
+      await api.motionStitch(stitchPick)
+      setStitchPick([])
+    } catch (e) {
+      setStartError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setStitching(false)
+    }
+  }
 
   const [aspect, setAspect] = useState<AspectRatio>('9:16')
   const [sizeChoice, setSizeChoice] = useState<string>(sizeLabel(sizePresetsForAspect('9:16')[0]))
@@ -640,11 +682,28 @@ export function MotionTestPage() {
           </span>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
+          <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-slate-800 bg-slate-900/60 px-2.5 py-2">
+            <span className="text-[11px] text-slate-300">
+              {t('Ghép thư viện')}: {stitchPick.length}/10 {t('clip đã chọn')} · {t('tối thiểu 2, tối đa 10, fade 0,5 giây tại mối ghép')}
+            </span>
+            <button
+              className="rounded-md bg-sky-700 px-2.5 py-1 text-xs font-medium text-white disabled:opacity-40"
+              disabled={stitchPick.length < 2 || stitching || running}
+              onClick={() => void runStitch()}
+            >
+              {stitching ? t('Đang ghép…') : t('Ghép video')}
+            </button>
+            {stitchPick.length > 0 && (
+              <button className={btnGhost} onClick={() => setStitchPick([])}>
+                {t('Bỏ chọn')}
+              </button>
+            )}
+          </div>
           {batches.length === 0 && <div className="text-xs text-slate-500">{t('Video test sẽ hiện ở đây để xem thử.')}</div>}
           {batches.map((batch) => (
             <div key={batch.batchId} className="mb-4">
               <div className="mb-2 text-xs font-semibold text-slate-300">
-                Batch {batch.batchId} · {batch.items[0]?.topic} · {batch.items[0]?.characterName}
+                {batch.items[0]?.kind === 'stitched' ? t('Video ghép') : 'Batch'} {batch.batchId} · {batch.items[0]?.topic} · {batch.items[0]?.characterName}
                 <span className="ml-2 font-normal text-slate-400">
                   {groundingLabel(batch.items[0]?.groundingKind ?? 'none', batch.items[0]?.grounded ?? false)}
                   {batch.items[0]?.referenceNames ? ` · ${batch.items[0].referenceNames}` : ''}
@@ -661,6 +720,8 @@ export function MotionTestPage() {
                     key={rec.id}
                     rec={rec}
                     running={running}
+                    pickOrder={stitchPick.indexOf(rec.id) + 1}
+                    onTogglePick={togglePick}
                     onDelete={(id) => void api.motionDelete(id)}
                     onSavePrompt={(id, prompt) => void api.motionUpdatePrompt(id, prompt)}
                     onRerun={(id, size, prompt) => void api.motionRerun(id, size, prompt)}

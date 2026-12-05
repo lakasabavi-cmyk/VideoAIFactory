@@ -30,6 +30,7 @@ import {
   type HistoryEntry,
   type ObjectInfo,
 } from './comfy'
+import { resolveFfmpegBins, stitchWithFade } from './ffmpeg'
 import { log } from './logger'
 import {
   deleteMotionTestRow,
@@ -180,6 +181,8 @@ export class MotionTestRunner {
           status: 'pending',
           error: '',
           parentId: '',
+          kind: 'test',
+          sourceIds: [],
           startedAt: '',
           finishedAt: '',
           renderSec: 0,
@@ -245,6 +248,73 @@ export class MotionTestRunner {
       this.resting = null
       await this.emit()
     }
+    return this.state()
+  }
+
+  /** Ghép 2–10 clip thư viện theo thứ tự đã chọn, fade 0,5s tại mọi mối ghép. */
+  async stitch(ids: string[]): Promise<MotionTestState> {
+    if (this.running) throw new Error('Đang có batch test động tác chạy — chờ xong rồi ghép.')
+    const ordered = [...new Set(ids)]
+    if (ordered.length < 2 || ordered.length > 10) throw new Error('Chọn từ 2 đến 10 clip để ghép.')
+    const sources: MotionTestRecord[] = []
+    for (const id of ordered) {
+      const rec = await getMotionTest(id)
+      if (!rec || rec.status !== 'done' || !rec.videoFile) throw new Error('Có clip chưa hoàn thành trong danh sách ghép.')
+      sources.push(rec)
+    }
+    const batchId = `st-${Date.now().toString(36)}`
+    const first = sources[0]
+    const rec: MotionTestRecord = {
+      ...first,
+      id: `${batchId}-1`,
+      batchId,
+      createdAt: new Date().toISOString(),
+      topic: `Ghép ${sources.length} clip`,
+      movement: sources.map((r) => r.topic || r.movement).join(' → '),
+      prompt: sources.map((r, i) => `${i + 1}. ${r.prompt}`).join('\n'),
+      agentPrompt: '',
+      videoFile: '',
+      status: 'running',
+      error: '',
+      parentId: '',
+      startedAt: new Date().toISOString(),
+      finishedAt: '',
+      renderSec: 0,
+      kind: 'stitched',
+      sourceIds: ordered,
+    }
+    await insertMotionTest(rec)
+    await this.emit()
+    const t0 = Date.now()
+    try {
+      const outRel = path.join('stitched', `${rec.id}.mp4`)
+      const outFile = path.join(motionTestsDir(), outRel)
+      const bins = resolveFfmpegBins(this.deps.settings().ffmpegPath)
+      const result = await stitchWithFade(
+        bins,
+        sources.map((r) => path.join(motionTestsDir(), r.videoFile)),
+        outFile,
+        { fadeSec: 0.5 }
+      )
+      await updateMotionTest(rec.id, {
+        videoFile: outRel,
+        status: 'done',
+        durationSec: Math.round(result.durationSec * 100) / 100,
+        width: result.width,
+        height: result.height,
+        finishedAt: new Date().toISOString(),
+        renderSec: Math.round(((Date.now() - t0) / 1000) * 10) / 10,
+      })
+      log('info', `Ghép ${sources.length} clip xong: ${outRel} (${result.durationSec.toFixed(1)}s)`)
+    } catch (e) {
+      await updateMotionTest(rec.id, {
+        status: 'error',
+        error: String(e instanceof Error ? e.message : e).slice(0, 400),
+        finishedAt: new Date().toISOString(),
+        renderSec: Math.round(((Date.now() - t0) / 1000) * 10) / 10,
+      })
+    }
+    await this.emit()
     return this.state()
   }
 

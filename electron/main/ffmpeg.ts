@@ -450,6 +450,74 @@ export async function stitchSegments(
   return { totalFrames: probe.frames, adjustedLastBy: diff, paddedFrames }
 }
 
+export interface FadeStitchResult {
+  durationSec: number
+  width: number
+  height: number
+}
+
+/**
+ * Ghép 2–10 clip thư viện thành một video, chèn chuyển cảnh fade
+ * (mặc định 0,5 giây) tại mọi mối ghép. Clip khác kích thước được
+ * scale + pad về kích thước clip đầu; audio crossfade tương ứng
+ * (clip không có tiếng được đệm im lặng).
+ */
+export async function stitchWithFade(
+  bins: FfmpegBins,
+  clips: string[],
+  outFile: string,
+  opts: { fadeSec?: number; fps?: number } = {}
+): Promise<FadeStitchResult> {
+  const fade = opts.fadeSec ?? 0.5
+  const fps = opts.fps ?? 24
+  if (clips.length < 2) throw new Error('Cần ít nhất 2 clip để ghép')
+  fs.mkdirSync(path.dirname(outFile), { recursive: true })
+  const probes: VideoProbe[] = []
+  for (const c of clips) probes.push(await probeVideo(bins, c))
+  const W = probes[0].width
+  const H = probes[0].height
+  const durations = probes.map((p) => Math.max(0.2, p.durationSec))
+
+  const args: string[] = ['-y', '-v', 'error']
+  for (const c of clips) args.push('-i', c)
+  const filters: string[] = []
+  clips.forEach((_, i) => {
+    filters.push(
+      `[${i}:v]scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=${fps},format=yuv420p,setpts=PTS-STARTPTS[v${i}]`
+    )
+    if (probes[i].hasAudio) {
+      filters.push(`[${i}:a]aresample=48000,asetpts=PTS-STARTPTS[a${i}]`)
+    } else {
+      filters.push(`anullsrc=channel_layout=stereo:sample_rate=48000,atrim=duration=${durations[i].toFixed(3)}[a${i}]`)
+    }
+  })
+  let vCur = 'v0'
+  let aCur = 'a0'
+  let elapsed = durations[0]
+  for (let i = 1; i < clips.length; i++) {
+    const offset = Math.max(0, elapsed - fade)
+    const vNext = i === clips.length - 1 ? 'vout' : `vx${i}`
+    const aNext = i === clips.length - 1 ? 'aout' : `ax${i}`
+    filters.push(`[${vCur}][v${i}]xfade=transition=fade:duration=${fade}:offset=${offset.toFixed(3)}[${vNext}]`)
+    filters.push(`[${aCur}][a${i}]acrossfade=d=${fade}[${aNext}]`)
+    vCur = vNext
+    aCur = aNext
+    elapsed += durations[i] - fade
+  }
+  args.push('-filter_complex', filters.join(';'))
+  args.push('-map', '[vout]', '-map', '[aout]')
+  args.push(
+    '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '16',
+    '-pix_fmt', 'yuv420p', '-r', String(fps),
+    '-c:a', 'aac', '-b:a', '160k',
+    '-movflags', '+faststart',
+    outFile
+  )
+  await run(bins.ffmpeg, args)
+  const probe = await probeVideo(bins, outFile)
+  return { durationSec: probe.durationSec, width: probe.width, height: probe.height }
+}
+
 /** Segment đen dự phòng khi shot không có take nào (giữ đúng tổng frame). */
 export async function makeBlackSegment(
   bins: FfmpegBins,

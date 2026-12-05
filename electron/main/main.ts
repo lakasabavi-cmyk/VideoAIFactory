@@ -432,6 +432,7 @@ function registerIpc() {
   })
   ipcMain.handle('motion:stop', async () => getMotionRunner().stop())
   ipcMain.handle('motion:delete', async (_e, id: string) => getMotionRunner().deleteItem(id))
+  ipcMain.handle('motion:stitch', async (_e, ids: string[]) => getMotionRunner().stitch(ids))
   ipcMain.handle('motion:update-prompt', async (_e, id: string, prompt: string) => {
     return getMotionRunner().updatePrompt(id, prompt)
   })

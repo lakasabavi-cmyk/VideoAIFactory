@@ -255,6 +255,8 @@ function sampleRecord(id: string): MotionTestRecord {
     startedAt: '',
     finishedAt: '',
     renderSec: 0,
+    kind: 'test',
+    sourceIds: [],
   }
 }
 
@@ -410,4 +412,65 @@ test('motion: runner chạy batch thật qua mock ComfyUI, xóa và chạy lại
     await mock.close()
     await rm(root, { recursive: true, force: true })
   }
+})
+
+test('motion: ghép 3 clip thư viện có fade tại mối ghép, lưu SQL kind stitched', async (t) => {
+  const { execFileSync } = await import('node:child_process')
+  let ffmpeg = ''
+  try {
+    ffmpeg = execFileSync('which', ['ffmpeg'], { encoding: 'utf8' }).trim()
+  } catch {
+    t.skip('máy test không có ffmpeg')
+    return
+  }
+  const root = await mkdtemp(join(tmpdir(), 'vaf-motion-stitch-'))
+  initMotionTestStore(root)
+  initLogger(join(root, 'logs'))
+  const dir = motionTestsDir()
+  const { writeFileSync, mkdirSync } = await import('node:fs')
+  mkdirSync(join(dir, 'batch-x'), { recursive: true })
+  const ids: string[] = []
+  for (let i = 1; i <= 3; i++) {
+    const rel = join('batch-x', `clip${i}.mp4`)
+    execFileSync(ffmpeg, [
+      '-y', '-v', 'error',
+      '-f', 'lavfi', '-i', `color=c=${['red', 'green', 'blue'][i - 1]}:s=160x288:r=24:d=2`,
+      '-f', 'lavfi', '-i', 'anullsrc=channel_layout=stereo:sample_rate=48000',
+      '-t', '2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest',
+      join(dir, rel),
+    ])
+    const id = `batch-x-${i}`
+    ids.push(id)
+    await insertMotionTest({
+      id, batchId: 'batch-x', createdAt: new Date().toISOString(),
+      characterId: 'lakasa-nguyen', characterName: 'LakasaNguyen', refmodFile: 'lakasanguyen.safetensors',
+      prompt: `[Static shot] Subject 1 move ${i}.`, agentPrompt: '', seed: 100 + i,
+      aspect: '9:16', durationSec: 2, width: 160, height: 288,
+      topic: 'Nhảy kpop', movement: 'Ngẫu nhiên', cameraAngle: 'Ngẫu nhiên', cameraMove: 'Ngẫu nhiên',
+      expression: 'Nhí nhảnh', setting: 'phòng tập', groundingKind: 'research', grounded: true,
+      groundingWarning: '', referenceNames: '', videoFile: rel, status: 'done', error: '',
+      parentId: '', startedAt: '', finishedAt: '', renderSec: 1, kind: 'test', sourceIds: [],
+    })
+  }
+  const runner = new MotionTestRunner({
+    agent: new StubAgent(),
+    settings: () => ({
+      comfyUrl: 'http://127.0.0.1:8188', workflowPath: '', imageWorkflowPath: '', language: 'vi',
+      agent: { providerId: 'stub', apiKey: '', model: '', apiUrl: '' },
+      health: DEFAULT_HEALTH_RULES, ffmpegPath: ffmpeg,
+    }) as VideoAppSettings,
+    gpu: async () => null,
+    workflowsDir: join(root, 'workflows'),
+    onEvent: () => {},
+  })
+  const state = await runner.stitch(ids)
+  const stitched = state.items.find((i) => i.kind === 'stitched')
+  assert.ok(stitched, 'có bản ghi video ghép')
+  assert.equal(stitched?.status, 'done')
+  assert.deepEqual(stitched?.sourceIds, ids)
+  assert.ok(stitched?.videoFile && existsSync(join(dir, stitched.videoFile)), 'file ghép tồn tại')
+  // 3 clip 2s, 2 mối fade 0,5s → ~5s.
+  assert.ok(Math.abs((stitched?.durationSec ?? 0) - 5) < 0.3, `thời lượng ghép ~5s, nhận ${stitched?.durationSec}`)
+  await assert.rejects(() => runner.stitch([ids[0]]), /2 đến 10/)
+  await rm(root, { recursive: true, force: true })
 })
