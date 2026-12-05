@@ -525,7 +525,49 @@ app.whenReady().then(() => {
       if (!filePath.startsWith(root) || !fs.existsSync(filePath)) {
         return new Response('Not found', { status: 404 })
       }
-      return net.fetch(pathToFileURL(filePath).toString())
+      // Phục vụ Range để nút play/tua của thẻ video chạy được (net.fetch
+      // file:// bỏ qua Range khiến Chromium không phát được mp4).
+      const stat = fs.statSync(filePath)
+      const ext = path.extname(filePath).toLowerCase()
+      const contentType =
+        ext === '.mp4' ? 'video/mp4' : ext === '.webm' ? 'video/webm' : ext === '.mov' ? 'video/quicktime' : ext === '.png' ? 'image/png' : ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg' : 'application/octet-stream'
+      const range = request.headers.get('range')
+      const toWebStream = (nodeStream: fs.ReadStream) =>
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            nodeStream.on('data', (chunk) => controller.enqueue(new Uint8Array(chunk as Buffer)))
+            nodeStream.on('end', () => controller.close())
+            nodeStream.on('error', (err) => controller.error(err))
+          },
+          cancel() {
+            nodeStream.destroy()
+          },
+        })
+      if (range) {
+        const m = /bytes=(\d*)-(\d*)/.exec(range)
+        const start = m && m[1] ? Number(m[1]) : 0
+        const end = m && m[2] ? Math.min(Number(m[2]), stat.size - 1) : stat.size - 1
+        if (start > end || start >= stat.size) {
+          return new Response('Range Not Satisfiable', { status: 416, headers: { 'Content-Range': `bytes */${stat.size}` } })
+        }
+        return new Response(toWebStream(fs.createReadStream(filePath, { start, end })), {
+          status: 206,
+          headers: {
+            'Content-Type': contentType,
+            'Content-Length': String(end - start + 1),
+            'Content-Range': `bytes ${start}-${end}/${stat.size}`,
+            'Accept-Ranges': 'bytes',
+          },
+        })
+      }
+      return new Response(toWebStream(fs.createReadStream(filePath)), {
+        status: 200,
+        headers: {
+          'Content-Type': contentType,
+          'Content-Length': String(stat.size),
+          'Accept-Ranges': 'bytes',
+        },
+      })
     } catch {
       return new Response('Error', { status: 500 })
     }
