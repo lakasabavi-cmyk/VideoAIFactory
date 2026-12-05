@@ -139,6 +139,7 @@ export class MotionTestRunner {
           durationSec,
           count,
           referenceMedia: input.referenceMedia ?? [],
+          youtubeUrls: input.youtubeUrls ?? [],
         },
         { fresh: opts.freshPrompts },
       )

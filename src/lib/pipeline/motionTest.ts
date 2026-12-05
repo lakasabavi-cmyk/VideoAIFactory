@@ -135,6 +135,8 @@ export interface MotionTestInput {
   seed: number
   /** Video/ảnh tham chiếu động tác (rỗng = Agent tra cứu động tác thật). */
   referenceMedia?: MotionReferenceMedia[]
+  /** Link YouTube Shorts tham chiếu do người dùng gửi (ưu tiên cao nhất). */
+  youtubeUrls?: string[]
 }
 
 /** Phần đầu vào gửi Agent (Agent không biết nhân vật/seed/độ phân giải). */
@@ -149,6 +151,7 @@ export interface MotionTestAgentInput {
   durationSec: number
   count: number
   referenceMedia?: MotionReferenceMedia[]
+  youtubeUrls?: string[]
 }
 
 export type MotionTestStatus = 'pending' | 'running' | 'done' | 'error'

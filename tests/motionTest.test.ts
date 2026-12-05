@@ -85,7 +85,7 @@ test('motion: gemini tìm video YouTube, xem bóc động tác rồi mới viế
   const orig = globalThis.fetch
   globalThis.fetch = (async (_url: string, init: { body: string }) => {
     bodies.push(init.body)
-    const isFind = init.body.includes('google_search') && init.body.includes('site:youtube.com')
+    const isFind = init.body.includes('google_search') && init.body.includes('site:youtube.com/shorts')
     const isYouTubeWatch = init.body.includes('fileData')
     const movementsJson = JSON.stringify({
       movements: [
@@ -96,7 +96,7 @@ test('motion: gemini tìm video YouTube, xem bóc động tác rồi mới viế
       ],
     })
     const text = isFind
-      ? JSON.stringify({ videos: [{ url: 'https://www.youtube.com/watch?v=abc123XYZ_-', title: 'Kpop dance tutorial' }] })
+      ? JSON.stringify({ videos: [{ url: 'https://www.youtube.com/shorts/abc123XYZ_-', title: 'Kpop dance shorts' }] })
       : isYouTubeWatch
         ? movementsJson
         : JSON.stringify([
@@ -116,7 +116,7 @@ test('motion: gemini tìm video YouTube, xem bóc động tác rồi mới viế
               ? {
                   groundingMetadata: {
                     webSearchQueries: ['kpop dance tutorial youtube'],
-                    groundingChunks: [{ web: { uri: 'https://www.youtube.com/watch?v=abc123XYZ_-', title: 'Kpop dance tutorial' } }],
+                    groundingChunks: [{ web: { uri: 'https://www.youtube.com/shorts/abc123XYZ_-', title: 'Kpop dance shorts' } }],
                   },
                 }
               : {}),
@@ -136,7 +136,7 @@ test('motion: gemini tìm video YouTube, xem bóc động tác rồi mới viế
     assert.equal(first.groundingKind, 'research')
     assert.equal(first.grounded, true)
     // Lượt 1 tìm video YouTube có grounding, lượt 2 xem video bóc động tác, lượt 3 viết prompt.
-    assert.ok(bodies[0].includes('google_search') && bodies[0].includes('site:youtube.com'), 'lượt đầu tìm video YouTube')
+    assert.ok(bodies[0].includes('google_search') && bodies[0].includes('site:youtube.com/shorts'), 'lượt đầu tìm YouTube Shorts')
     assert.ok(!bodies[0].includes('3-second') && !bodies[0].includes('3 seconds'), 'lượt tìm không đưa thời lượng test vào')
     assert.ok(bodies[1].includes('fileData') && bodies[1].includes('abc123XYZ_-'), 'lượt hai xem video YouTube qua fileData')
     assert.ok(bodies[2].includes('body roll'), 'lượt viết prompt nhận động tác thật từ video')

@@ -201,6 +201,14 @@ export function MotionTestPage() {
   const [seed, setSeed] = useState(0)
   const [freshPrompts, setFreshPrompts] = useState(false)
   const [referenceMedia, setReferenceMedia] = useState<MotionReferenceMedia[]>([])
+  const [youtubeUrl, setYoutubeUrl] = useState('')
+  const [youtubeUrls, setYoutubeUrls] = useState<string[]>([])
+  const addYoutubeLink = () => {
+    const url = youtubeUrl.trim()
+    if (!/youtube\.com\/(shorts\/|watch\?v=)|youtu\.be\//i.test(url)) return
+    setYoutubeUrls((prev) => (prev.includes(url) ? prev : [...prev, url]))
+    setYoutubeUrl('')
+  }
   const [refError, setRefError] = useState('')
 
   const onReferenceFiles = async (files: FileList | null) => {
@@ -316,6 +324,7 @@ export function MotionTestPage() {
           count,
           seed,
           referenceMedia,
+          youtubeUrls,
         },
         freshPrompts,
       )
@@ -449,6 +458,36 @@ export function MotionTestPage() {
                 onChange={(e) => setMovementText(e.target.value)}
                 placeholder={t('vd: sóng tay, nhún vai theo nhịp')}
               />
+            )}
+          </div>
+          <div>
+            <label className={labelCls}>{t('Link YouTube Shorts tham chiếu')}</label>
+            <div className="flex gap-1.5">
+              <input
+                className={inputCls}
+                value={youtubeUrl}
+                onChange={(e) => setYoutubeUrl(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && addYoutubeLink()}
+                placeholder={t('Dán link Shorts mẫu, vd: https://www.youtube.com/shorts/...')}
+              />
+              <button type="button" className="shrink-0 rounded-lg bg-sky-700 px-3 py-1.5 text-xs font-medium text-white" onClick={addYoutubeLink}>
+                {t('Gửi link')}
+              </button>
+            </div>
+            <div className={hintCls}>
+              {t('Gửi link thay cho đính kèm video, đỡ mất công tải. Có link thì Agent xem video đó và tạo prompt giống video mẫu. Không có link thì Agent tự tìm Shorts cùng chủ đề.')}
+            </div>
+            {youtubeUrls.length > 0 && (
+              <div className="mt-1.5 space-y-1">
+                {youtubeUrls.map((u) => (
+                  <div key={u} className="flex items-center justify-between gap-2 rounded-md border border-slate-800 bg-slate-900/60 px-2 py-1 text-[11px] text-slate-300">
+                    <span className="truncate">YouTube · {u}</span>
+                    <button className={btnGhost} onClick={() => setYoutubeUrls((prev) => prev.filter((x) => x !== u))}>
+                      {t('Bỏ')}
+                    </button>
+                  </div>
+                ))}
+              </div>
             )}
           </div>
           <div>

@@ -959,33 +959,40 @@ export class GeminiAgent implements AgentProvider {
     // Không tìm được video YouTube dùng được thì lùi về tra cứu web.
     const specified = input.movement.trim() && input.movement.trim() !== MOTION_RANDOM ? input.movement.trim() : ''
     const analysisPrompt = [
-      `Watch the attached YouTube video(s) carefully and extract the REAL movements performed, for writing short movement-test video prompts on the topic "${input.topic}"${specified ? `, specifically: ${specified}` : ''}.`,
+      `Watch the attached YouTube Short carefully and extract the REAL movements performed, so we can create test videos like this reference. Topic: "${input.topic}"${specified ? `, specifically: ${specified}` : ''}.`,
       'Describe only what is actually visible: each distinct movement with its real name if it has one, the exact limb sequence (which arm/leg does what, in what order), timing and rhythm, direction of travel, and any signature finishing pose. Note the approximate timestamp of each movement in the video.',
       'Do NOT invent movements that are not in the video. Do not describe faces, outfits or identity of the performer — movements only.',
       `List at least ${input.count} distinct movements. The source video can be any length — extract the movements themselves, do not filter by clip duration.`,
       'Return ONLY JSON: {"movements":[{"name":"real movement name","sequence":"step-by-step limb sequence in English","timing":"rhythm and approximate timing","signature":"signature detail or finishing pose"}]}',
     ].join('\n\n')
-    const ytCacheKey = `motion-youtube|${input.topic}|${specified}|${input.count}`
+    const userYoutubeUrls = (input.youtubeUrls ?? []).map((u) => u.trim()).filter(Boolean)
+    const ytCacheKey = `motion-youtube|${userYoutubeUrls.length ? userYoutubeUrls.join(',') : `${input.topic}|${specified}`}|${input.count}`
     const ytCached = this.cacheLookup(ytCacheKey, 'motion-youtube', resolveStepModel('motion-youtube', this.cfg))
     if (ytCached) {
       return { text: ytCached.text, kind: 'research', grounded: true, warning: warnings.join(' ') || undefined }
     }
     let youtubeUrls: string[] = []
     let groundingFailReason = ''
-    try {
-      const findPrompt = [
-        `Use Google Search NOW to find real YouTube tutorial or performance videos that teach or clearly show movements for "${input.topic}"${specified ? `, specifically: ${specified}` : ''}. Search YouTube (site:youtube.com) for dance tutorials, movement breakdowns or clear full-body demonstrations of this style.`,
-        'Return ONLY JSON: {"videos":[{"url":"https://www.youtube.com/watch?v=...","title":"video title"}]} with 2-3 public videos whose movements are clearly visible full-body.',
-      ].join('\n\n')
-      const found = await this.call(findPrompt, true, { thinking: 'medium', step: 'motion-youtube-find' })
-      const fromChunks = (found.sourceUrls ?? []).filter((u) => /youtube\.com|youtu\.be/i.test(u))
-      const fromText = [...found.text.matchAll(/https?:\/\/(?:www\.)?(?:youtube\.com\/watch\?v=[\w-]+|youtu\.be\/[\w-]+)/g)].map((m) => m[0])
-      youtubeUrls = [...new Set([...fromChunks, ...fromText])].slice(0, 3)
-      log('info', `Tìm video YouTube động tác: grounded=${found.grounded} · ${youtubeUrls.length} link`)
-      if (youtubeUrls.length === 0) groundingFailReason = 'tra cứu không trả link YouTube nào'
-    } catch (e) {
-      groundingFailReason = String(e).slice(0, 160)
-      log('warn', `Tìm video YouTube động tác lỗi: ${groundingFailReason}`)
+    if (userYoutubeUrls.length > 0) {
+      // Người dùng gửi link mẫu: xem thẳng các video đó, không tìm kiếm.
+      youtubeUrls = userYoutubeUrls.slice(0, 3)
+      log('info', `Dùng ${youtubeUrls.length} link YouTube tham chiếu người dùng gửi`)
+    } else {
+      try {
+        const findPrompt = [
+          `Use Google Search NOW to find real YouTube SHORTS that clearly show movements for "${input.topic}"${specified ? `, specifically: ${specified}` : ''}. Search YouTube Shorts only (site:youtube.com/shorts) — short vertical videos under 60 seconds with clear full-body movements. Do NOT return long videos, tutorials longer than a minute, or livestreams.`,
+          'Return ONLY JSON: {"videos":[{"url":"https://www.youtube.com/shorts/...","title":"video title"}]} with 2-3 public Shorts whose movements are clearly visible full-body.',
+        ].join('\n\n')
+        const found = await this.call(findPrompt, true, { thinking: 'medium', step: 'motion-youtube-find' })
+        const fromChunks = (found.sourceUrls ?? []).filter((u) => /youtube\.com\/shorts\/|youtu\.be\//i.test(u))
+        const fromText = [...found.text.matchAll(/https?:\/\/(?:www\.)?(?:youtube\.com\/shorts\/[\w-]+|youtu\.be\/[\w-]+)/g)].map((m) => m[0])
+        youtubeUrls = [...new Set([...fromChunks, ...fromText])].slice(0, 3)
+        log('info', `Tìm YouTube Shorts động tác: grounded=${found.grounded} · ${youtubeUrls.length} link`)
+        if (youtubeUrls.length === 0) groundingFailReason = 'tra cứu không trả link Shorts nào'
+      } catch (e) {
+        groundingFailReason = String(e).slice(0, 160)
+        log('warn', `Tìm YouTube Shorts động tác lỗi: ${groundingFailReason}`)
+      }
     }
     if (youtubeUrls.length > 0) {
       try {
