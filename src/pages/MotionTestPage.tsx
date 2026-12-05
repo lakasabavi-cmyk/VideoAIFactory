@@ -336,6 +336,16 @@ export function MotionTestPage() {
   const characterNoRefmod = !!character && !character.refmod.trim()
   const running = state?.running ?? false
 
+  const [pageSize, setPageSize] = useState<number>(() => {
+    const saved = Number(localStorage.getItem('motion-page-size'))
+    return [10, 20, 30, 40, 50].includes(saved) ? saved : 20
+  })
+  const [page, setPage] = useState(1)
+  const changePageSize = (n: number) => {
+    setPageSize(n)
+    localStorage.setItem('motion-page-size', String(n))
+    setPage(1)
+  }
   const batches = useMemo(() => {
     const map = new Map<string, MotionTestRecord[]>()
     for (const rec of state?.items ?? []) {
@@ -349,6 +359,29 @@ export function MotionTestPage() {
       createdAt: items[0]?.createdAt ?? '',
     }))
   }, [state])
+  // Chia trang theo tổng số video: mỗi trang chứa tối đa pageSize video,
+  // batch dài bị cắt qua trang kế tiếp (tiêu đề batch lặp lại ở trang sau).
+  const { pageBatches, pageCount } = useMemo(() => {
+    const total = batches.reduce((a, b) => a + b.items.length, 0)
+    const count = Math.max(1, Math.ceil(total / pageSize))
+    const current = Math.min(page, count)
+    let skip = (current - 1) * pageSize
+    let take = pageSize
+    const out: typeof batches = []
+    for (const b of batches) {
+      if (take <= 0) break
+      if (skip >= b.items.length) {
+        skip -= b.items.length
+        continue
+      }
+      const slice = b.items.slice(skip, skip + take)
+      skip = 0
+      take -= slice.length
+      out.push({ ...b, items: slice })
+    }
+    return { pageBatches: out, pageCount: count }
+  }, [batches, page, pageSize])
+  const safePage = Math.min(page, pageCount)
 
   const start = async () => {
     setStartError('')
@@ -416,7 +449,7 @@ export function MotionTestPage() {
               </div>
             </div>
           )}
-          {batches.map((batch) => (
+          {pageBatches.map((batch) => (
             <div key={batch.batchId} className="mt-3">
               <div className="text-xs font-semibold text-slate-300">
                 Batch {batch.batchId} · {batch.items[0]?.topic || t('Test động tác')}
@@ -721,7 +754,7 @@ export function MotionTestPage() {
             )}
           </div>
           {batches.length === 0 && <div className="text-xs text-slate-500">{t('Video test sẽ hiện ở đây để xem thử.')}</div>}
-          {batches.map((batch) => (
+          {pageBatches.map((batch) => (
             <div key={batch.batchId} className="mb-4">
               <div className="mb-2 text-xs font-semibold text-slate-300">
                 {batch.items[0]?.kind === 'stitched' ? t('Video ghép') : 'Batch'} {batch.batchId} · {batch.items[0]?.topic} · {batch.items[0]?.characterName}
@@ -761,6 +794,31 @@ export function MotionTestPage() {
               </div>
             </div>
           ))}
+        </div>
+        <div className="flex flex-wrap items-center gap-2 border-t border-slate-800 px-3 py-2">
+          <label className="flex items-center gap-1.5 text-[11px] text-slate-400">
+            {t('Video mỗi trang')}
+            <select
+              className="rounded-md border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[11px] text-slate-200"
+              value={pageSize}
+              onChange={(e) => changePageSize(Number(e.target.value))}
+            >
+              {[10, 20, 30, 40, 50].map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button className={btnGhost} disabled={safePage <= 1} onClick={() => setPage(safePage - 1)}>
+            {t('Trang trước')}
+          </button>
+          <span className="text-[11px] text-slate-400">
+            {t('Trang')} {safePage}/{pageCount}
+          </span>
+          <button className={btnGhost} disabled={safePage >= pageCount} onClick={() => setPage(safePage + 1)}>
+            {t('Trang sau')}
+          </button>
         </div>
       </section>
     </div>
