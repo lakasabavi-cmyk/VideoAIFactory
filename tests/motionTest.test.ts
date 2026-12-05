@@ -66,7 +66,10 @@ test('motion: kích thước pixel nắn về bội số 32 và mức cao hơn �
 
 test('motion: stub trả đúng số prompt, khác nhau, không tả nhận diện', async () => {
   const agent = new StubAgent()
-  const prompts = await agent.writeMotionTestPrompts(agentInput)
+  const result = await agent.writeMotionTestPrompts(agentInput)
+  const prompts = result.prompts
+  assert.equal(result.groundingKind, 'research')
+  assert.equal(result.grounded, true)
   assert.equal(prompts.length, 4)
   assert.equal(new Set(prompts).size, 4)
   for (const p of prompts) {
@@ -75,19 +78,98 @@ test('motion: stub trả đúng số prompt, khác nhau, không tả nhận di�
   }
 })
 
-test('motion: gemini trả mảng chuỗi, đệm hash đầu vào, fresh bỏ đệm', async () => {
+test('motion: gemini tra cứu có grounding trước khi viết prompt, đệm theo đầu vào, fresh bỏ đệm', async () => {
   const root = await mkdtemp(join(tmpdir(), 'vaf-motion-agent-'))
   initAgentCache(join(root, 'agent-cache'))
-  let fetchCount = 0
+  const bodies: string[] = []
   const orig = globalThis.fetch
-  globalThis.fetch = (async () => {
-    fetchCount++
-    const text = JSON.stringify([
-      '[Static shot] Subject 1 performs a hip sway with a body roll. Full body shot in a bright bathroom, vertical 9:16.',
-      '[Static shot] Subject 1 does alternating finger points on the beat. Full body shot in a bright bathroom, vertical 9:16.',
-      '[Static shot] Subject 1 performs a shoulder shimmy flowing into a spin. Full body shot in a bright bathroom, vertical 9:16.',
-      '[Static shot] Subject 1 does a running-man step in place. Full body shot in a bright bathroom, vertical 9:16.',
-    ])
+  globalThis.fetch = (async (_url: string, init: { body: string }) => {
+    bodies.push(init.body)
+    const isResearch = init.body.includes('google_search')
+    const text = isResearch
+      ? JSON.stringify({
+          movements: [
+            { name: 'body roll', sequence: 'hips circle while chest rolls forward', timing: '2 beats', signature: 'chest pop finish' },
+            { name: 'point dance', sequence: 'alternate finger points left and right', timing: 'on the beat', signature: 'wink finish' },
+            { name: 'shoulder shimmy', sequence: 'shoulders alternate forward and back', timing: 'fast eighth notes', signature: 'spin finish' },
+            { name: 'running man', sequence: 'knees lift alternately with a bounce', timing: 'steady beat', signature: 'arm swing' },
+          ],
+        })
+      : JSON.stringify([
+          '[Static shot] Subject 1 performs a body roll, hips circling while the chest rolls forward, ending in a chest pop. Full body shot in a bright bathroom, vertical 9:16.',
+          '[Static shot] Subject 1 does a point dance, alternating finger points left and right on the beat, ending with a wink. Full body shot in a bright bathroom, vertical 9:16.',
+          '[Static shot] Subject 1 performs a shoulder shimmy flowing into a spin. Full body shot in a bright bathroom, vertical 9:16.',
+          '[Static shot] Subject 1 does a running man step in place, knees lifting alternately. Full body shot in a bright bathroom, vertical 9:16.',
+        ])
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        candidates: [
+          {
+            content: { parts: [{ text }] },
+            ...(isResearch ? { groundingMetadata: { webSearchQueries: ['kpop dance moves'] } } : {}),
+          },
+        ],
+      }),
+      text: async () => '',
+    }
+  }) as never
+  try {
+    const agent = new GeminiAgent(
+      { providerId: 'gemini', apiKey: 'test-key', model: 'gemini-3.8-flash', apiUrl: 'https://example.invalid/v1beta' } as never,
+      { sleep: async () => {} },
+    )
+    const first = await agent.writeMotionTestPrompts(agentInput)
+    assert.equal(first.prompts.length, 4)
+    assert.equal(first.groundingKind, 'research')
+    assert.equal(first.grounded, true)
+    // Lượt đầu phải là tra cứu có grounding, lượt sau mới viết prompt.
+    assert.ok(bodies[0].includes('google_search'), 'lượt gọi đầu tiên là tra cứu có grounding')
+    assert.ok(bodies[1].includes('body roll'), 'lượt viết prompt nhận danh sách động tác thật từ tra cứu')
+    const fetchAfterFirst = bodies.length
+    // Đầu vào giống hệt: dùng đệm, không gọi mạng thêm (0 token).
+    const second = await agent.writeMotionTestPrompts(agentInput)
+    assert.deepEqual(second.prompts, first.prompts)
+    assert.equal(bodies.length, fetchAfterFirst)
+    // Tạo prompt mới: bỏ đệm lượt viết prompt, gọi lại (tra cứu vẫn dùng đệm).
+    const third = await agent.writeMotionTestPrompts(agentInput, { fresh: true })
+    assert.equal(third.prompts.length, 4)
+    assert.equal(bodies.length, fetchAfterFirst + 1)
+  } finally {
+    globalThis.fetch = orig
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('motion: có video tham chiếu thì phân tích media trước, khóa đệm đổi theo băm tham chiếu', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'vaf-motion-ref-'))
+  initAgentCache(join(root, 'agent-cache'))
+  const { writeFileSync } = await import('node:fs')
+  const refFile = join(root, 'kpop-ref.mp4')
+  writeFileSync(refFile, Buffer.from('fake-video-bytes'))
+  const refFile2 = join(root, 'kpop-ref-2.mp4')
+  writeFileSync(refFile2, Buffer.from('fake-video-bytes-2'))
+  const bodies: string[] = []
+  const orig = globalThis.fetch
+  globalThis.fetch = (async (_url: string, init: { body: string }) => {
+    bodies.push(init.body)
+    const isMedia = init.body.includes('inlineData')
+    const text = isMedia
+      ? JSON.stringify({
+          movements: [
+            { name: 'arm wave', sequence: 'wave travels shoulder to fingertips', timing: '1 second', signature: 'finger flick' },
+            { name: 'hip sway', sequence: 'hips sway side to side with body roll', timing: '2 beats', signature: 'heart hands' },
+            { name: 'knee bounce', sequence: 'knees bounce alternately', timing: 'steady', signature: 'point finish' },
+            { name: 'spin', sequence: 'half spin landing facing camera', timing: '1 beat', signature: 'soft landing' },
+          ],
+        })
+      : JSON.stringify([
+          '[Static shot] Subject 1 performs an arm wave traveling from the shoulder to the fingertips. Full body shot in a bright bathroom, vertical 9:16.',
+          '[Static shot] Subject 1 does a hip sway with a body roll, ending with heart hands. Full body shot in a bright bathroom, vertical 9:16.',
+          '[Static shot] Subject 1 performs a knee bounce groove ending with a point. Full body shot in a bright bathroom, vertical 9:16.',
+          '[Static shot] Subject 1 does a half spin landing softly facing the camera. Full body shot in a bright bathroom, vertical 9:16.',
+        ])
     return {
       ok: true,
       status: 200,
@@ -100,17 +182,28 @@ test('motion: gemini trả mảng chuỗi, đệm hash đầu vào, fresh bỏ �
       { providerId: 'gemini', apiKey: 'test-key', model: 'gemini-3.8-flash', apiUrl: 'https://example.invalid/v1beta' } as never,
       { sleep: async () => {} },
     )
-    const first = await agent.writeMotionTestPrompts(agentInput)
-    assert.equal(first.length, 4)
-    assert.equal(fetchCount, 1)
-    // Đầu vào giống hệt: dùng đệm, không gọi mạng thêm (0 token).
-    const second = await agent.writeMotionTestPrompts(agentInput)
-    assert.deepEqual(second, first)
-    assert.equal(fetchCount, 1)
-    // Tạo prompt mới: bỏ đệm, gọi lại.
-    const third = await agent.writeMotionTestPrompts(agentInput, { fresh: true })
-    assert.equal(third.length, 4)
-    assert.equal(fetchCount, 2)
+    const ref = (file: string, hash: string) => ({
+      id: `mref-${hash}`,
+      name: 'kpop-ref.mp4',
+      kind: 'video' as const,
+      mime: 'video/mp4',
+      file,
+      sizeBytes: 16,
+      hash,
+    })
+    const first = await agent.writeMotionTestPrompts({ ...agentInput, referenceMedia: [ref(refFile, 'hash-a')] })
+    assert.equal(first.groundingKind, 'reference')
+    assert.equal(first.grounded, true)
+    assert.ok(bodies[0].includes('inlineData'), 'lượt đầu tiên phân tích media tham chiếu')
+    assert.ok(bodies[1].includes('arm wave'), 'lượt viết prompt nhận động tác bóc từ tham chiếu')
+    const afterFirst = bodies.length
+    // Cùng tham chiếu: đệm trúng, không gọi mạng thêm.
+    await agent.writeMotionTestPrompts({ ...agentInput, referenceMedia: [ref(refFile, 'hash-a')] })
+    assert.equal(bodies.length, afterFirst)
+    // Tham chiếu khác (băm khác): khóa đệm khác, phải phân tích + viết lại.
+    const other = await agent.writeMotionTestPrompts({ ...agentInput, referenceMedia: [ref(refFile2, 'hash-b')] })
+    assert.equal(other.groundingKind, 'reference')
+    assert.ok(bodies.length > afterFirst, 'băm tham chiếu khác phải làm khóa đệm khác')
   } finally {
     globalThis.fetch = orig
     await rm(root, { recursive: true, force: true })
@@ -138,6 +231,10 @@ function sampleRecord(id: string): MotionTestRecord {
     cameraMove: 'Đẩy tới',
     expression: 'Nhí nhảnh',
     setting: 'nhà tắm',
+    groundingKind: 'reference',
+    grounded: true,
+    groundingWarning: '',
+    referenceNames: 'kpop-ref.mp4',
     videoFile: '',
     status: 'pending',
     error: '',
@@ -155,6 +252,9 @@ test('motion: SQL lưu seed và kích thước pixel, xóa dòng khỏi SQL', as
     await insertMotionTest(sampleRecord('mtb-test-1'))
     const got = await getMotionTest('mtb-test-1')
     assert.equal(got?.seed, 424242)
+    assert.equal(got?.groundingKind, 'reference')
+    assert.equal(got?.grounded, true)
+    assert.equal(got?.referenceNames, 'kpop-ref.mp4')
     assert.equal(got?.width, 480)
     assert.equal(got?.height, 864)
     assert.equal((await listMotionTests()).length, 1)
@@ -251,6 +351,8 @@ test('motion: runner chạy batch thật qua mock ComfyUI, xóa và chạy lại
       assert.equal(rec.width, 480)
       assert.equal(rec.cameraAngle, 'Toàn thân')
       assert.equal(rec.cameraMove, 'Đẩy tới')
+      assert.equal(rec.groundingKind, 'research')
+      assert.equal(rec.grounded, true)
       assert.equal(rec.height, 864)
       assert.ok(rec.videoFile)
       assert.ok(existsSync(join(motionTestsDir(), rec.videoFile)), rec.videoFile)

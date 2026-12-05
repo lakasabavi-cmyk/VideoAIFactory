@@ -335,7 +335,7 @@ export class StubAgent implements AgentProvider {
   /** Đếm lượt gọi dịch (test khẳng định đường keyframe không gọi dịch). */
   translateCalls = 0
 
-  async writeMotionTestPrompts(input: MotionTestAgentInput): Promise<string[]> {
+  async writeMotionTestPrompts(input: MotionTestAgentInput): Promise<import('../../../src/lib/pipeline/motionTest').MotionPromptResult> {
     const movements = [
       'performs a smooth arm wave traveling from one shoulder through the elbow to the fingertips',
       'does a light side-to-side step with shoulders popping alternately on the beat',
@@ -371,7 +371,14 @@ export class StubAgent implements AgentProvider {
         `[${camMoveText}] Subject 1 ${move}. Topic: ${input.topic}. Expression: ${input.expression}. ${angleText} shot in ${input.setting}, soft even lighting, ${aspectText}, photorealistic, ${input.durationSec} seconds.`,
       )
     }
-    return out
+    // Agent mẫu: động tác lấy từ danh sách động tác thật có tên sẵn ở
+    // trên (grounded-style) — có tham chiếu thì ghi nguồn tham chiếu.
+    const hasRef = (input.referenceMedia ?? []).length > 0
+    return {
+      prompts: out,
+      groundingKind: hasRef ? 'reference' : 'research',
+      grounded: true,
+    }
   }
 
   async translatePrompt(text: string): Promise<string> {

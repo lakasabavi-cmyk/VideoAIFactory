@@ -397,6 +397,35 @@ function registerIpc() {
     return st
   })
 
+  // Tải video/ảnh tham chiếu động tác cho tab Test động tác: lưu vào
+  // staging, tính băm nội dung (khóa đệm Agent) và trả bản ghi tham chiếu.
+  ipcMain.handle('motion:upload-reference', async (_e, name: string, base64: string) => {
+    const ext = name.toLowerCase().split('.').pop() ?? ''
+    const videoExts: Record<string, string> = { mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime' }
+    const imageExts: Record<string, string> = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png' }
+    const mime = videoExts[ext] ?? imageExts[ext]
+    if (!mime) throw new Error('File tham chiếu động tác chỉ nhận video mp4/webm/mov hoặc ảnh jpg/png.')
+    const buf = Buffer.from(base64, 'base64')
+    if (buf.length > 20 * 1024 * 1024) {
+      throw new Error('File tham chiếu động tác quá lớn (trên 20MB). Hãy cắt ngắn video tham chiếu rồi tải lại.')
+    }
+    const dir = path.join(app.getPath('userData'), 'motion-ref-staging')
+    fs.mkdirSync(dir, { recursive: true })
+    const safe = name.replace(/[^\w.\-]+/g, '_')
+    const file = path.join(dir, `${Date.now()}-${safe}`)
+    fs.writeFileSync(file, buf)
+    const { createHash } = await import('node:crypto')
+    return {
+      id: `mref-${Date.now()}`,
+      name,
+      kind: videoExts[ext] ? 'video' : 'image',
+      mime,
+      file,
+      sizeBytes: buf.length,
+      hash: createHash('sha256').update(buf).digest('hex').slice(0, 16),
+    }
+  })
+
   ipcMain.handle('motion:list', async () => getMotionRunner().state())
   ipcMain.handle('motion:start', async (_e, input: MotionTestInput, freshPrompts?: boolean) => {
     return getMotionRunner().startBatch(input, { freshPrompts })

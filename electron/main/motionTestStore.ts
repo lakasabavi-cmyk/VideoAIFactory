@@ -5,7 +5,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import initSqlJs, { type SqlJsDatabase } from 'sql.js/dist/sql-wasm-inline.js'
-import type { MotionTestRecord, MotionTestStatus } from '../../src/lib/pipeline/motionTest'
+import type { MotionGroundingKind, MotionTestRecord, MotionTestStatus } from '../../src/lib/pipeline/motionTest'
 import { log } from './logger'
 
 let rootDir: string | null = null
@@ -51,6 +51,10 @@ const CREATE_TABLE = `CREATE TABLE IF NOT EXISTS motion_tests (
   camera_move TEXT NOT NULL DEFAULT '',
   expression TEXT NOT NULL,
   setting TEXT NOT NULL,
+  grounding_kind TEXT NOT NULL DEFAULT 'none',
+  grounded INTEGER NOT NULL DEFAULT 0,
+  grounding_warning TEXT NOT NULL DEFAULT '',
+  reference_names TEXT NOT NULL DEFAULT '',
   video_file TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT 'pending',
   error TEXT NOT NULL DEFAULT '',
@@ -68,6 +72,19 @@ async function ensureDb(): Promise<SqlJsDatabase> {
       const file = dbPath()
       const loaded = fs.existsSync(file) ? new SQL.Database(new Uint8Array(fs.readFileSync(file))) : new SQL.Database()
       loaded.run(CREATE_TABLE)
+      // Cột thêm sau (nguồn gốc động tác): DB cũ chưa có thì bổ sung.
+      for (const col of [
+        "grounding_kind TEXT NOT NULL DEFAULT 'none'",
+        'grounded INTEGER NOT NULL DEFAULT 0',
+        "grounding_warning TEXT NOT NULL DEFAULT ''",
+        "reference_names TEXT NOT NULL DEFAULT ''",
+      ]) {
+        try {
+          loaded.run(`ALTER TABLE motion_tests ADD COLUMN ${col}`)
+        } catch {
+          /* cột đã có */
+        }
+      }
       db = loaded
       persist()
       return loaded
@@ -105,6 +122,10 @@ function rowToRecord(row: Record<string, unknown>): MotionTestRecord {
     cameraMove: String(row.camera_move ?? ''),
     expression: String(row.expression ?? ''),
     setting: String(row.setting ?? ''),
+    groundingKind: (String(row.grounding_kind ?? 'none') as MotionGroundingKind) || 'none',
+    grounded: Number(row.grounded ?? 0) === 1,
+    groundingWarning: String(row.grounding_warning ?? ''),
+    referenceNames: String(row.reference_names ?? ''),
     videoFile: String(row.video_file ?? ''),
     status: (String(row.status ?? 'pending') as MotionTestStatus) || 'pending',
     error: String(row.error ?? ''),
@@ -116,7 +137,7 @@ function rowToRecord(row: Record<string, unknown>): MotionTestRecord {
 }
 
 const COLUMNS =
-  'id, batch_id, created_at, character_id, character_name, refmod_file, prompt, agent_prompt, seed, aspect, duration_sec, width, height, topic, movement, camera_angle, camera_move, expression, setting, video_file, status, error, parent_id, started_at, finished_at, render_sec'
+  'id, batch_id, created_at, character_id, character_name, refmod_file, prompt, agent_prompt, seed, aspect, duration_sec, width, height, topic, movement, camera_angle, camera_move, expression, setting, grounding_kind, grounded, grounding_warning, reference_names, video_file, status, error, parent_id, started_at, finished_at, render_sec'
 
 export async function insertMotionTest(rec: MotionTestRecord): Promise<MotionTestRecord> {
   const database = await ensureDb()
@@ -125,7 +146,8 @@ export async function insertMotionTest(rec: MotionTestRecord): Promise<MotionTes
     [
       rec.id, rec.batchId, rec.createdAt, rec.characterId, rec.characterName, rec.refmodFile,
       rec.prompt, rec.agentPrompt, rec.seed, rec.aspect, rec.durationSec, rec.width, rec.height,
-      rec.topic, rec.movement, rec.cameraAngle, rec.cameraMove, rec.expression, rec.setting, rec.videoFile, rec.status,
+      rec.topic, rec.movement, rec.cameraAngle, rec.cameraMove, rec.expression, rec.setting,
+      rec.groundingKind, rec.grounded ? 1 : 0, rec.groundingWarning, rec.referenceNames, rec.videoFile, rec.status,
       rec.error, rec.parentId, rec.startedAt, rec.finishedAt, rec.renderSec,
     ],
   )

@@ -5,7 +5,7 @@ import type {
   ReferenceImage,
 } from './pipeline/types'
 import type { CharacterRecord } from './pipeline/characters'
-import type { MotionSize, MotionTestInput, MotionTestState } from './pipeline/motionTest'
+import type { MotionReferenceMedia, MotionSize, MotionTestInput, MotionTestState } from './pipeline/motionTest'
 
 export interface SettingsDto {
   comfyUrl: string
@@ -72,6 +72,7 @@ export interface VideoApi {
   gpuStats(): Promise<{ tempC: number; utilPercent: number } | null>
   comfyStatus(): Promise<{ online: boolean; running: number; pending: number }>
   appVersion(): Promise<string>
+  motionUploadReference(name: string, base64: string): Promise<MotionReferenceMedia>
   motionList(): Promise<MotionTestState>
   motionStart(input: MotionTestInput, freshPrompts?: boolean): Promise<MotionTestState>
   motionStop(): Promise<MotionTestState>

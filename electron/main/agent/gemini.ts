@@ -21,6 +21,9 @@ import {
   cleanMotionPrompts,
   motionPromptIssues,
   MOTION_RANDOM,
+  type MotionGroundingKind,
+  type MotionPromptResult,
+  type MotionReferenceMedia,
   type MotionTestAgentInput,
 } from '../../../src/lib/pipeline/motionTest'
 import { parseVisionScore, type VisionScore } from '../../../src/lib/pipeline/qc'
@@ -828,13 +831,84 @@ export class GeminiAgent implements AgentProvider {
     }
   }
 
+  /**
+   * Động tác thật cho test: có video/ảnh tham chiếu thì phân tích media
+   * trước (Gemini xem cả video; OpenAI/Anthropic/Meta chỉ xem ảnh —
+   * video tham chiếu ở các provider đó lùi về tra cứu). Không có tham
+   * chiếu dùng được thì tra cứu có grounding. Trả khối mô tả động tác
+   * thật + nguồn gốc để lượt viết prompt bám theo, không bịa động tác.
+   */
+  private async motionGrounding(
+    input: MotionTestAgentInput,
+  ): Promise<{ text: string; kind: MotionGroundingKind; grounded: boolean; warning?: string }> {
+    const refs = input.referenceMedia ?? []
+    const supportsVideo = this.id === 'gemini'
+    const usable = refs.filter((r) => supportsVideo || r.kind === 'image')
+    const droppedVideo = refs.some((r) => r.kind === 'video') && !supportsVideo
+    const warnings: string[] = []
+    if (droppedVideo) {
+      warnings.push(
+        `Provider ${this.label} không xem được video tham chiếu — đã lùi về tra cứu động tác thật (ảnh tham chiếu vẫn được xem nếu có).`,
+      )
+    }
+    if (usable.length > 0) {
+      const totalBytes = usable.reduce((sum, r) => sum + (r.sizeBytes || 0), 0)
+      const MAX_INLINE_BYTES = 20 * 1024 * 1024
+      if (totalBytes > MAX_INLINE_BYTES) {
+        throw new Error(
+          `Video/ảnh tham chiếu động tác quá lớn (${Math.round(totalBytes / 1024 / 1024)}MB > 20MB giới hạn gửi kèm). Hãy cắt ngắn video tham chiếu hoặc giảm số ảnh rồi chạy lại.`,
+        )
+      }
+      const cacheKeyPrompt = `motion-reference-analysis|${usable.map((r) => r.hash).join(',')}|${input.topic}|${input.movement}`
+      const cached = this.cacheLookup(cacheKeyPrompt, 'motion-reference', resolveStepModel('motion-reference', this.cfg))
+      if (cached) {
+        return { text: cached.text, kind: 'reference', grounded: true, warning: warnings.join(' ') || undefined }
+      }
+      const media = usable.map((r) => ({ mime: r.mime, dataBase64: readFileSync(r.file).toString('base64') }))
+      const analysisPrompt = [
+        `Watch the attached ${usable.some((r) => r.kind === 'video') ? 'video' : 'images'} carefully and extract the REAL movements performed, for writing short movement-test video prompts on the topic "${input.topic}".`,
+        'Describe only what is actually visible: each distinct movement with its name if it has one, the exact limb sequence (which arm/leg does what, in what order), timing and rhythm, direction of travel, and any signature finishing pose. Note the approximate start and end time of each movement in the video.',
+        'Do NOT invent movements that are not in the reference. Do not describe faces, outfits or identity of the performer — movements only.',
+        'Return ONLY JSON: {"movements":[{"name":"movement name or short label","sequence":"step-by-step limb sequence in English","timing":"rhythm and approximate timing","signature":"signature detail or finishing pose"}]}',
+      ].join('\n\n')
+      const text = await this.callMedia(analysisPrompt, media, { thinking: 'low', step: 'motion-reference' })
+      this.cacheStore(cacheKeyPrompt, resolveStepModel('motion-reference', this.cfg), { text, grounded: true })
+      return { text, kind: 'reference', grounded: true, warning: warnings.join(' ') || undefined }
+    }
+    // Không có tham chiếu dùng được: tra cứu động tác thật có grounding.
+    const specified = input.movement.trim() && input.movement.trim() !== MOTION_RANDOM ? input.movement.trim() : ''
+    const researchPrompt = [
+      `Research real, named movements for "${input.topic}"${specified ? `, specifically: ${specified}` : ''}. Use web sources; do not rely on memory alone.`,
+      'For each movement give: its real name, how it is actually performed as a step-by-step limb sequence (which arm/leg does what, in what order), its rhythm/timing, and any signature finishing pose. Only include movements that genuinely belong to this topic/style and are documented in your sources — never invent a movement and label it as this style.',
+      `List at least ${input.count} distinct movements suitable for a ${input.durationSec}-second test clip.`,
+      'Return ONLY JSON: {"movements":[{"name":"real movement name","sequence":"step-by-step limb sequence in English","timing":"rhythm and approximate timing","signature":"signature detail or finishing pose"}]}',
+    ].join('\n\n')
+    let research: GeminiResult
+    try {
+      research = await this.call(researchPrompt, true, { thinking: 'low', step: 'motion-research' })
+    } catch (e) {
+      log('warn', `Tra cứu động tác thật không dùng được, lùi về không grounding: ${String(e).slice(0, 200)}`)
+      research = await this.call(researchPrompt, false, { thinking: 'low', step: 'motion-research', cacheable: false })
+    }
+    if (!research.grounded) {
+      warnings.push('Tra cứu không trả nguồn thật — động tác trong batch này chưa được kiểm chứng nguồn.')
+    }
+    return {
+      text: research.text,
+      kind: research.grounded ? 'research' : 'none',
+      grounded: research.grounded,
+      warning: warnings.join(' ') || undefined,
+    }
+  }
+
   async writeMotionTestPrompts(
     input: MotionTestAgentInput,
     opts: { fresh?: boolean } = {},
-  ): Promise<string[]> {
+  ): Promise<MotionPromptResult> {
+    const grounding = await this.motionGrounding(input)
     const movement =
       !input.movement.trim() || input.movement.trim() === MOTION_RANDOM
-        ? 'random — invent a different movement for every prompt'
+        ? 'random — choose different real movements from the grounded movement list below, one per prompt'
         : input.movement.trim()
     const cameraAngle =
       !input.cameraAngle.trim() || input.cameraAngle.trim() === MOTION_RANDOM
@@ -855,12 +929,15 @@ export class GeminiAgent implements AgentProvider {
         chuyenDongMay: cameraMove,
         thoiLuong: input.durationSec,
       }),
-      `aspect=${input.aspectRatio} | duration=${input.durationSec}s | count=${input.count} | cameraAngle=${cameraAngle} | cameraMove=${cameraMove}`,
+      `Grounded real movements (${grounding.kind === 'reference' ? 'extracted from the user reference media' : 'from web research'} — use ONLY these movements; describe the actual limb sequence from the list, adapted to fit ${input.durationSec} seconds; never invent a movement that is not in this list and never label an invented movement as "${input.topic}"):`,
+      grounding.text,
+      `aspect=${input.aspectRatio} | duration=${input.durationSec}s | count=${input.count} | cameraAngle=${cameraAngle} | cameraMove=${cameraMove} | grounding=${grounding.kind} | refs=${(input.referenceMedia ?? []).map((r) => r.hash).join(',')}`,
       `Return ONLY a JSON array of exactly ${input.count} strings, one prompt per string. No notes, no explanations.`,
     ].join('\n\n')
     // Model như cấu hình (Flash), thinking low: viết prompt động tác
     // ngắn nhẹ hơn viết kịch bản. Đệm theo hash đầu vào qua cơ chế đệm
-    // sẵn có; fresh=true bỏ tra đệm, vẫn lưu bản mới.
+    // sẵn có (khóa chứa băm file tham chiếu); fresh=true bỏ tra đệm,
+    // vẫn lưu bản mới.
     const callOpts: AgentCallOptions = { thinking: 'low', step: 'motion-test', forceFresh: opts.fresh }
     const first = await this.call(prompt, false, callOpts)
     let prompts = cleanMotionPrompts(extractJson<unknown>(first.text))
@@ -871,7 +948,7 @@ export class GeminiAgent implements AgentProvider {
         prompt,
         `Previous version issues: ${issues.join('; ')}`,
         `Previous: ${JSON.stringify(prompts)}`,
-        'Rewrite the full JSON array fixing every issue.',
+        'Rewrite the full JSON array fixing every issue. Keep using only the grounded movements above.',
       ].join('\n\n')
       const retry = await this.call(fixPrompt, false, { thinking: 'low', step: 'motion-test', cacheable: false })
       prompts = cleanMotionPrompts(extractJson<unknown>(retry.text))
@@ -880,7 +957,13 @@ export class GeminiAgent implements AgentProvider {
         throw new Error(`Agent không trả đủ prompt test động tác đạt yêu cầu: ${retryIssues.join('; ')}`)
       }
     }
-    return prompts
+    if (grounding.warning) log('warn', `Test động tác: ${grounding.warning}`)
+    return {
+      prompts,
+      groundingKind: grounding.kind,
+      grounded: grounding.grounded,
+      warning: grounding.warning,
+    }
   }
 
   async translatePrompt(text: string): Promise<string> {

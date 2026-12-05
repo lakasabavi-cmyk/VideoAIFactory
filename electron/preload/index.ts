@@ -91,6 +91,8 @@ const api = {
   comfyStatus: (): Promise<{ online: boolean; running: number; pending: number }> =>
     ipcRenderer.invoke('comfy:status'),
   appVersion: (): Promise<string> => ipcRenderer.invoke('app:version'),
+  motionUploadReference: (name: string, base64: string): Promise<import('../../src/lib/pipeline/motionTest').MotionReferenceMedia> =>
+    ipcRenderer.invoke('motion:upload-reference', name, base64),
   motionList: (): Promise<import('../../src/lib/pipeline/motionTest').MotionTestState> =>
     ipcRenderer.invoke('motion:list'),
   motionStart: (

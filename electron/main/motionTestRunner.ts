@@ -66,6 +66,7 @@ export class MotionTestRunner {
   private batchId = ''
   private agentRunning = false
   private agentStartedAt = ''
+  private agentWarning = ''
   private resting: MotionTestState['resting'] = null
   private error = ''
   private currentPromptId: string | null = null
@@ -96,6 +97,7 @@ export class MotionTestRunner {
       batchId: this.batchId,
       agentRunning: this.agentRunning,
       agentStartedAt: this.agentStartedAt,
+      agentWarning: this.agentWarning,
       resting: this.resting,
       error: this.error,
     }
@@ -122,9 +124,10 @@ export class MotionTestRunner {
     this.error = ''
     this.agentRunning = true
     this.agentStartedAt = new Date().toISOString()
+    this.agentWarning = ''
     await this.emit()
     try {
-      const prompts = await this.deps.agent.writeMotionTestPrompts(
+      const agentResult = await this.deps.agent.writeMotionTestPrompts(
         {
           topic: input.topic,
           movement: input.movement,
@@ -135,9 +138,13 @@ export class MotionTestRunner {
           aspectRatio: input.aspectRatio,
           durationSec,
           count,
+          referenceMedia: input.referenceMedia ?? [],
         },
         { fresh: opts.freshPrompts },
       )
+      const prompts = agentResult.prompts
+      this.agentWarning = agentResult.warning ?? ''
+      if (agentResult.warning) log('warn', `Test động tác: ${agentResult.warning}`)
       this.agentRunning = false
       const batchId = `mtb-${Date.now().toString(36)}`
       this.batchId = batchId
@@ -164,6 +171,10 @@ export class MotionTestRunner {
           cameraMove: input.cameraMove,
           expression: input.expression,
           setting: input.setting,
+          groundingKind: agentResult.groundingKind,
+          grounded: agentResult.grounded,
+          groundingWarning: agentResult.warning ?? '',
+          referenceNames: (input.referenceMedia ?? []).map((r) => r.name).join(', '),
           videoFile: '',
           status: 'pending',
           error: '',
@@ -175,7 +186,7 @@ export class MotionTestRunner {
         await insertMotionTest(rec)
         records.push(rec)
       }
-      log('info', `Test động tác: batch ${batchId} gồm ${records.length} video, seed ${input.seed}, nhân vật ${character.name}`)
+      log('info', `Test động tác: batch ${batchId} gồm ${records.length} video, seed ${input.seed}, nhân vật ${character.name}, nguồn động tác ${agentResult.groundingKind}`)
       await this.emit()
       for (const rec of records) {
         if (this.stopRequested) {

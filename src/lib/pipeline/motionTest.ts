@@ -91,6 +91,31 @@ export const MOTION_CAMERA_MOVES = [
   'Cầm tay nhẹ',
 ] as const
 
+export type MotionGroundingKind = 'reference' | 'research' | 'none'
+
+/** Video/ảnh tham chiếu động tác người dùng tải lên (file trong staging của app). */
+export interface MotionReferenceMedia {
+  id: string
+  name: string
+  kind: 'video' | 'image'
+  mime: string
+  /** Đường dẫn tuyệt đối tới file staging trên máy người dùng. */
+  file: string
+  sizeBytes: number
+  /** Băm nội dung file — thành phần khóa đệm để hai tham chiếu khác nhau không đụng nhau. */
+  hash: string
+}
+
+/** Kết quả Agent viết prompt test động tác kèm nguồn gốc động tác. */
+export interface MotionPromptResult {
+  prompts: string[]
+  groundingKind: MotionGroundingKind
+  /** Động tác có truy được về nguồn thật (tham chiếu hoặc tra cứu có nguồn) hay không. */
+  grounded: boolean
+  /** Cảnh báo hiển thị ở cột task (vd tra cứu không có nguồn, provider không xem được video). */
+  warning?: string
+}
+
 export interface MotionTestInput {
   aspectRatio: AspectRatio
   durationSec: number
@@ -108,6 +133,8 @@ export interface MotionTestInput {
   setting: string
   count: number
   seed: number
+  /** Video/ảnh tham chiếu động tác (rỗng = Agent tra cứu động tác thật). */
+  referenceMedia?: MotionReferenceMedia[]
 }
 
 /** Phần đầu vào gửi Agent (Agent không biết nhân vật/seed/độ phân giải). */
@@ -121,6 +148,7 @@ export interface MotionTestAgentInput {
   aspectRatio: AspectRatio
   durationSec: number
   count: number
+  referenceMedia?: MotionReferenceMedia[]
 }
 
 export type MotionTestStatus = 'pending' | 'running' | 'done' | 'error'
@@ -147,6 +175,12 @@ export interface MotionTestRecord {
   cameraMove: string
   expression: string
   setting: string
+  /** Nguồn gốc động tác của batch: tham chiếu / tra cứu / chưa kiểm chứng. */
+  groundingKind: MotionGroundingKind
+  grounded: boolean
+  groundingWarning: string
+  /** Tên file tham chiếu động tác đã dùng (nối bằng dấu phẩy, rỗng khi tra cứu). */
+  referenceNames: string
   /** Đường dẫn tương đối trong thư mục motion-tests (rỗng khi chưa có video). */
   videoFile: string
   status: MotionTestStatus
@@ -166,6 +200,8 @@ export interface MotionTestState {
   /** Agent đang viết prompt cho batch. */
   agentRunning: boolean
   agentStartedAt: string
+  /** Cảnh báo nguồn động tác của batch đang chạy (hiện ở cột task). */
+  agentWarning: string
   resting: { reason: string; tempC: number | null; untilBelowC: number } | null
   error: string
 }

@@ -11,6 +11,8 @@ import {
   sizeLabel,
   sizePresetsForAspect,
   snapSize,
+  type MotionGroundingKind,
+  type MotionReferenceMedia,
   type MotionSize,
   type MotionTestRecord,
   type MotionTestState,
@@ -55,6 +57,12 @@ function taskPercent(rec: MotionTestRecord, now: number): number {
   const elapsedSec = (now - Date.parse(rec.startedAt)) / 1000
   const expected = Math.max(30, rec.durationSec * 75)
   return Math.min(90, Math.max(1, Math.floor((elapsedSec / expected) * 90)))
+}
+
+function groundingLabel(kind: MotionGroundingKind, grounded: boolean): string {
+  if (kind === 'reference') return t('Động tác từ video/ảnh tham chiếu')
+  if (kind === 'research' && grounded) return t('Động tác từ tra cứu có nguồn')
+  return t('Động tác chưa kiểm chứng nguồn')
 }
 
 function MotionResultCard({
@@ -192,7 +200,36 @@ export function MotionTestPage() {
   const [count, setCount] = useState(5)
   const [seed, setSeed] = useState(0)
   const [freshPrompts, setFreshPrompts] = useState(false)
+  const [referenceMedia, setReferenceMedia] = useState<MotionReferenceMedia[]>([])
+  const [refError, setRefError] = useState('')
+
+  const onReferenceFiles = async (files: FileList | null) => {
+    if (!files || files.length === 0) return
+    setRefError('')
+    try {
+      for (const f of Array.from(files)) {
+        const base64 = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader()
+          reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '')
+          reader.onerror = () => reject(new Error(t('Không đọc được file tham chiếu.')))
+          reader.readAsDataURL(f)
+        })
+        const ref = await api.motionUploadReference(f.name, base64)
+        setReferenceMedia((prev) => [...prev, ref])
+      }
+    } catch (e) {
+      setRefError(e instanceof Error ? e.message : String(e))
+    }
+  }
   const [showAddRefmod, setShowAddRefmod] = useState(false)
+  const [videosPerRow, setVideosPerRow] = useState<number>(() => {
+    const saved = Number(localStorage.getItem('motion-videos-per-row'))
+    return saved >= 1 && saved <= 4 ? saved : 3
+  })
+  const changeVideosPerRow = (n: number) => {
+    setVideosPerRow(n)
+    localStorage.setItem('motion-videos-per-row', String(n))
+  }
   const [newCharName, setNewCharName] = useState('')
   const [newRefmodFile, setNewRefmodFile] = useState('')
 
@@ -278,6 +315,7 @@ export function MotionTestPage() {
           setting: setting.trim(),
           count,
           seed,
+          referenceMedia,
         },
         freshPrompts,
       )
@@ -306,6 +344,11 @@ export function MotionTestPage() {
                 {Math.min(90, Math.max(1, Math.floor((agentElapsed / 1000 / 30) * 90)))}% · {formatElapsed(agentElapsed)}
                 {agentLabel ? ` · ${agentLabel}` : ''}
               </div>
+            </div>
+          )}
+          {state?.agentWarning && (
+            <div className="mt-2 rounded-lg border border-amber-800 bg-amber-950/50 p-2 text-[11px] leading-snug text-amber-200">
+              {state.agentWarning}
             </div>
           )}
           {state?.resting && (
@@ -407,6 +450,34 @@ export function MotionTestPage() {
                 placeholder={t('vd: sóng tay, nhún vai theo nhịp')}
               />
             )}
+          </div>
+          <div>
+            <label className={labelCls}>{t('Video/ảnh tham chiếu động tác')}</label>
+            <input
+              className={inputCls}
+              type="file"
+              accept="video/mp4,video/webm,video/quicktime,.mov,image/jpeg,image/png"
+              multiple
+              onChange={(e) => void onReferenceFiles(e.target.files)}
+            />
+            <div className={hintCls}>
+              {t('Có tham chiếu thì Agent xem video/ảnh để lấy động tác thật. Không có thì Agent tra cứu động tác thật của chủ đề trước khi viết prompt — không tự bịa động tác.')}
+            </div>
+            {referenceMedia.length > 0 && (
+              <div className="mt-1.5 space-y-1">
+                {referenceMedia.map((r) => (
+                  <div key={r.id} className="flex items-center justify-between gap-2 rounded-md border border-slate-800 bg-slate-900/60 px-2 py-1 text-[11px] text-slate-300">
+                    <span className="truncate">
+                      {r.kind === 'video' ? t('Video') : t('Ảnh')} · {r.name} · {(r.sizeBytes / 1024 / 1024).toFixed(1)}MB
+                    </span>
+                    <button className={btnGhost} onClick={() => setReferenceMedia((prev) => prev.filter((x) => x.id !== r.id))}>
+                      {t('Bỏ')}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+            {refError && <div className="mt-1 text-[11px] leading-snug text-red-300">{refError}</div>}
           </div>
           <div>
             <label className={labelCls}>{t('Biểu cảm')}</label>
@@ -511,6 +582,20 @@ export function MotionTestPage() {
       <section className={`${panelCls} min-w-0 flex-1`}>
         <div className={panelHeadCls}>
           <h2 className={panelTitleCls}>{t('Kết quả test')}</h2>
+          <label className="flex items-center gap-1.5 text-[11px] text-slate-400">
+            {t('Video mỗi hàng')}
+            <select
+              className="rounded-md border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[11px] text-slate-200"
+              value={videosPerRow}
+              onChange={(e) => changeVideosPerRow(Number(e.target.value))}
+            >
+              {[1, 2, 3, 4].map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
+            </select>
+          </label>
           <span className="text-[11px] text-slate-400">
             {state ? `${state.items.filter((i) => i.status === 'done').length}/${state.items.length} ${t('video xong')}` : ''}
           </span>
@@ -521,8 +606,17 @@ export function MotionTestPage() {
             <div key={batch.batchId} className="mb-4">
               <div className="mb-2 text-xs font-semibold text-slate-300">
                 Batch {batch.batchId} · {batch.items[0]?.topic} · {batch.items[0]?.characterName}
+                <span className="ml-2 font-normal text-slate-400">
+                  {groundingLabel(batch.items[0]?.groundingKind ?? 'none', batch.items[0]?.grounded ?? false)}
+                  {batch.items[0]?.referenceNames ? ` · ${batch.items[0].referenceNames}` : ''}
+                </span>
               </div>
-              <div className="grid grid-cols-1 gap-2 xl:grid-cols-2">
+              {batch.items[0]?.groundingWarning && (
+                <div className="mb-2 rounded-lg border border-amber-800 bg-amber-950/50 p-2 text-[11px] leading-snug text-amber-200">
+                  {batch.items[0].groundingWarning}
+                </div>
+              )}
+              <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(${videosPerRow}, minmax(0, 1fr))` }}>
                 {batch.items.map((rec) => (
                   <MotionResultCard
                     key={rec.id}
