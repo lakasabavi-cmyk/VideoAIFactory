@@ -131,7 +131,9 @@ test('characterStore: seed lần đầu, upsert, đăng ký tài sản và đế
   try {
     initCharacterStore(root)
     const seeded = loadRegistry()
-    assert.equal(seeded.characters.length, 7)
+    assert.equal(seeded.characters.length, 8)
+    assert.equal(seeded.characters.find((c) => c.id === 'to-to')?.refmod, 'tien_to_to.safetensors')
+    assert.equal(seeded.characters.find((c) => c.id === 'lakasa-nguyen')?.refmod, 'lakasanguyen.safetensors')
     assert.ok(fs.existsSync(join(root, 'characters.json')))
 
     const id = newCharacterId('Nhân vật thử')

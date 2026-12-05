@@ -220,6 +220,17 @@ export function seedCharacterRegistry(): CharacterRegistry {
       },
       {
         ...base,
+        id: 'to-to',
+        name: 'Tố Tố',
+        gender: 'female',
+        age_range: '20-28',
+        role: 'Mẫu nữ',
+        persona: 'Trẻ trung, năng động',
+        appearance_tags: ['asian woman', 'long black hair', 'natural makeup', 'no mole'],
+        refmod: 'tien_to_to.safetensors',
+      },
+      {
+        ...base,
         id: 'thuy-thuy',
         name: 'Thúy Thúy',
         gender: 'female',

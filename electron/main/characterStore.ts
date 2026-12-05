@@ -68,6 +68,17 @@ export function loadRegistry(): CharacterRegistry {
   try {
     const raw = JSON.parse(fs.readFileSync(registryPath(), 'utf8')) as Partial<CharacterRegistry>
     const characters = (raw.characters ?? []).map(normalizeRecord).filter((c) => c.id)
+    // Bổ sung nhân vật seed còn thiếu (vd Tố Tố với RefMod tien_to_to) vào
+    // registry đã tồn tại, không ghi đè dữ liệu người dùng đã sửa.
+    const missing = seedCharacterRegistry().characters.filter(
+      (seed) => seed.refmod && !characters.some((c) => c.id === seed.id),
+    )
+    if (missing.length > 0) {
+      const merged = { version: 1 as const, characters: [...characters, ...missing] }
+      saveRegistry(merged)
+      log('info', `Đã bổ sung ${missing.length} nhân vật seed còn thiếu vào kho nhân vật`)
+      return merged
+    }
     return { version: 1, characters }
   } catch {
     const seeded = seedCharacterRegistry()

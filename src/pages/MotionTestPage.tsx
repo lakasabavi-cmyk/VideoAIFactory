@@ -192,6 +192,31 @@ export function MotionTestPage() {
   const [count, setCount] = useState(5)
   const [seed, setSeed] = useState(0)
   const [freshPrompts, setFreshPrompts] = useState(false)
+  const [showAddRefmod, setShowAddRefmod] = useState(false)
+  const [newCharName, setNewCharName] = useState('')
+  const [newRefmodFile, setNewRefmodFile] = useState('')
+
+  const addRefmodCharacter = async () => {
+    const name = newCharName.trim()
+    const refmod = newRefmodFile.trim()
+    if (!name || !refmod) return
+    const created = await api.addCharacter({
+      name,
+      refmod: refmod.endsWith('.safetensors') ? refmod : `${refmod}.safetensors`,
+      gender: 'female',
+      age_range: '20-35',
+      role: 'Mẫu nữ',
+      persona: '',
+      appearance_tags: [],
+      status: 'active',
+    })
+    const list = await api.listCharacters()
+    setCharacters(list)
+    setCharacterId(created.id)
+    setShowAddRefmod(false)
+    setNewCharName('')
+    setNewRefmodFile('')
+  }
 
   useEffect(() => {
     api.motionList().then(setState).catch(() => undefined)
@@ -345,6 +370,19 @@ export function MotionTestPage() {
                 </option>
               ))}
             </select>
+            <button type="button" className="mt-1 text-[11px] text-sky-300 underline" onClick={() => setShowAddRefmod(!showAddRefmod)}>
+              {t('Thêm RefMod mới')}
+            </button>
+            {showAddRefmod && (
+              <div className="mt-1 space-y-1.5 rounded-lg border border-slate-700 p-2">
+                <input className={inputCls} value={newCharName} onChange={(e) => setNewCharName(e.target.value)} placeholder={t('Tên nhân vật, vd: Tố Tố')} />
+                <input className={inputCls} value={newRefmodFile} onChange={(e) => setNewRefmodFile(e.target.value)} placeholder={t('Tên file RefMod, vd: tien_to_to.safetensors')} />
+                <button type="button" className="rounded-lg bg-sky-700 px-3 py-1.5 text-xs font-medium text-white" onClick={addRefmodCharacter}>
+                  {t('Thêm vào danh sách')}
+                </button>
+                <p className="text-[11px] opacity-70">{t('File RefMod phải nằm trong thư mục models/refmods của ComfyUI. Thêm xong là chọn chạy test ngay.')}</p>
+              </div>
+            )}
             {characterNoRefmod && (
               <div className="mt-1 rounded-lg border border-amber-800 bg-amber-950/50 p-2 text-[11px] leading-snug text-amber-200">
                 {t('Nhân vật này chưa có RefMod. Hãy tạo RefMod ở pipeline chính (Step 4–6: chân dung → datasheet → RefMod) rồi quay lại đây.')}
