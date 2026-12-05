@@ -90,6 +90,8 @@ export interface AgentCallUsage {
 export interface GeminiResult {
   text: string
   grounded: boolean
+  /** URL nguồn từ groundingChunks (để lấy link YouTube thật). */
+  sourceUrls?: string[]
   usage?: AgentCallUsage
 }
 
@@ -276,7 +278,25 @@ export class GeminiAgent implements AgentProvider {
         }
         this.recordUsage(step, model, usage, false)
         log('info', `Agent ${step} · model ${model} · vào ${usage.promptTokens} · ra ${usage.outputTokens} · thinking ${usage.thoughtsTokens} · cache ${usage.cachedTokens}`)
-        const result: GeminiResult = { text, grounded: Boolean(cand?.groundingMetadata), usage }
+        const gm = cand?.groundingMetadata as
+          | {
+              groundingChunks?: { web?: { uri?: string; title?: string } }[]
+              webSearchQueries?: string[]
+            }
+          | undefined
+        const sourceUrls = (gm?.groundingChunks ?? [])
+          .map((c) => c.web?.uri ?? '')
+          .filter(Boolean)
+        const grounded = Boolean(
+          gm && ((gm.groundingChunks?.length ?? 0) > 0 || (gm.webSearchQueries?.length ?? 0) > 0),
+        )
+        if (useGrounding) {
+          log(
+            'info',
+            `Grounding: metadata=${gm ? 'có' : 'không'} · chunks=${gm?.groundingChunks?.length ?? 0} · queries=${gm?.webSearchQueries?.length ?? 0} · grounded=${grounded}`,
+          )
+        }
+        const result: GeminiResult = { text, grounded, usage, sourceUrls }
         if (cacheable) this.cacheStore(prompt, primary, result)
         return result
       } catch (e) {
@@ -291,6 +311,64 @@ export class GeminiAgent implements AgentProvider {
     throw new Error(
       `Agent chưa trả lời được (đã thử ${attempts.length} lần cả model chính và dự phòng). ${lastErr?.message ?? ''} Kiểm tra API key trong Cài đặt → API Agent, hoặc chờ vài phút rồi thử lại.`,
     )
+  }
+
+  /** Gemini xem video YouTube công khai qua fileData và bóc động tác thật. */
+  protected async callYouTube(prompt: string, youtubeUrls: string[], callOpts: AgentCallOptions = {}): Promise<string> {
+    if (!this.cfg.apiKey) throw new Error('Chưa nhập API key của Agent trong Cài đặt.')
+    const step = callOpts.step ?? 'agent-youtube'
+    const models = modelFallbackChain(resolveStepModel(step, this.cfg))
+    let lastErr: Error | null = null
+    for (const model of models) {
+      try {
+        const url = `${this.cfg.apiUrl.replace(/\/$/, '')}/models/${model}:generateContent`
+        const parts: unknown[] = [{ text: prompt }]
+        for (const u of youtubeUrls) parts.push({ fileData: { fileUri: u } })
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': this.cfg.apiKey },
+          body: JSON.stringify({
+            contents: [{ parts }],
+            generationConfig: {
+              maxOutputTokens: MAX_OUTPUT_TOKENS,
+              ...(this.thinkingUnsupported
+                ? {}
+                : { thinkingConfig: { thinkingLevel: (callOpts.thinking ?? 'low').toUpperCase() } }),
+            },
+          }),
+          signal: AbortSignal.timeout(180_000),
+        })
+        if (!res.ok) {
+          const txt = await res.text().catch(() => '')
+          throw new Error(`Gemini HTTP ${res.status}: ${txt.slice(0, 300)}`)
+        }
+        const data = (await res.json()) as {
+          candidates?: { content?: { parts?: { text?: string }[] } }[]
+          usageMetadata?: {
+            promptTokenCount?: number
+            candidatesTokenCount?: number
+            thoughtsTokenCount?: number
+            cachedContentTokenCount?: number
+          }
+        }
+        const text = (data.candidates?.[0]?.content?.parts ?? []).map((p) => p.text ?? '').join('')
+        if (!text) throw new Error('Gemini trả về rỗng.')
+        this.recordUsage(step, model, {
+          promptTokens: data.usageMetadata?.promptTokenCount ?? 0,
+          outputTokens: data.usageMetadata?.candidatesTokenCount ?? 0,
+          thoughtsTokens: data.usageMetadata?.thoughtsTokenCount ?? 0,
+          cachedTokens: data.usageMetadata?.cachedContentTokenCount ?? 0,
+          model,
+        }, false)
+        return text
+      } catch (e) {
+        lastErr = e instanceof Error ? e : new Error(String(e))
+        const retryable = /HTTP (404|503|429)/.test(lastErr.message) || /timeout/i.test(lastErr.message)
+        log('warn', `Gemini YouTube model ${model} lỗi: ${lastErr.message.slice(0, 200)}`)
+        if (!retryable) break
+      }
+    }
+    throw lastErr ?? new Error('Gemini không phản hồi.')
   }
 
   private paramsText(params: ProjectParams): string {
@@ -875,23 +953,86 @@ export class GeminiAgent implements AgentProvider {
       this.cacheStore(cacheKeyPrompt, resolveStepModel('motion-reference', this.cfg), { text, grounded: true })
       return { text, kind: 'reference', grounded: true, warning: warnings.join(' ') || undefined }
     }
-    // Không có tham chiếu dùng được: tra cứu động tác thật có grounding.
+    // Không có tham chiếu dùng được: học động tác từ YouTube trước —
+    // tra cứu có grounding tìm video hướng dẫn động tác thật trên
+    // YouTube, rồi Gemini xem chính các video đó để bóc động tác.
+    // Không tìm được video YouTube dùng được thì lùi về tra cứu web.
     const specified = input.movement.trim() && input.movement.trim() !== MOTION_RANDOM ? input.movement.trim() : ''
+    const analysisPrompt = [
+      `Watch the attached YouTube video(s) carefully and extract the REAL movements performed, for writing short movement-test video prompts on the topic "${input.topic}"${specified ? `, specifically: ${specified}` : ''}.`,
+      'Describe only what is actually visible: each distinct movement with its real name if it has one, the exact limb sequence (which arm/leg does what, in what order), timing and rhythm, direction of travel, and any signature finishing pose. Note the approximate timestamp of each movement in the video.',
+      'Do NOT invent movements that are not in the video. Do not describe faces, outfits or identity of the performer — movements only.',
+      `List at least ${input.count} distinct movements. The source video can be any length — extract the movements themselves, do not filter by clip duration.`,
+      'Return ONLY JSON: {"movements":[{"name":"real movement name","sequence":"step-by-step limb sequence in English","timing":"rhythm and approximate timing","signature":"signature detail or finishing pose"}]}',
+    ].join('\n\n')
+    const ytCacheKey = `motion-youtube|${input.topic}|${specified}|${input.count}`
+    const ytCached = this.cacheLookup(ytCacheKey, 'motion-youtube', resolveStepModel('motion-youtube', this.cfg))
+    if (ytCached) {
+      return { text: ytCached.text, kind: 'research', grounded: true, warning: warnings.join(' ') || undefined }
+    }
+    let youtubeUrls: string[] = []
+    let groundingFailReason = ''
+    try {
+      const findPrompt = [
+        `Use Google Search NOW to find real YouTube tutorial or performance videos that teach or clearly show movements for "${input.topic}"${specified ? `, specifically: ${specified}` : ''}. Search YouTube (site:youtube.com) for dance tutorials, movement breakdowns or clear full-body demonstrations of this style.`,
+        'Return ONLY JSON: {"videos":[{"url":"https://www.youtube.com/watch?v=...","title":"video title"}]} with 2-3 public videos whose movements are clearly visible full-body.',
+      ].join('\n\n')
+      const found = await this.call(findPrompt, true, { thinking: 'medium', step: 'motion-youtube-find' })
+      const fromChunks = (found.sourceUrls ?? []).filter((u) => /youtube\.com|youtu\.be/i.test(u))
+      const fromText = [...found.text.matchAll(/https?:\/\/(?:www\.)?(?:youtube\.com\/watch\?v=[\w-]+|youtu\.be\/[\w-]+)/g)].map((m) => m[0])
+      youtubeUrls = [...new Set([...fromChunks, ...fromText])].slice(0, 3)
+      log('info', `Tìm video YouTube động tác: grounded=${found.grounded} · ${youtubeUrls.length} link`)
+      if (youtubeUrls.length === 0) groundingFailReason = 'tra cứu không trả link YouTube nào'
+    } catch (e) {
+      groundingFailReason = String(e).slice(0, 160)
+      log('warn', `Tìm video YouTube động tác lỗi: ${groundingFailReason}`)
+    }
+    if (youtubeUrls.length > 0) {
+      try {
+        const text = await this.callYouTube(analysisPrompt, youtubeUrls.slice(0, 2), {
+          thinking: 'low',
+          step: 'motion-youtube',
+        })
+        this.cacheStore(ytCacheKey, resolveStepModel('motion-youtube', this.cfg), { text, grounded: true })
+        return {
+          text,
+          kind: 'research',
+          grounded: true,
+          warning: warnings.join(' ') || undefined,
+        }
+      } catch (e) {
+        groundingFailReason = `Gemini xem video YouTube lỗi: ${String(e).slice(0, 140)}`
+        log('warn', groundingFailReason)
+      }
+    }
+    // Lùi về tra cứu web có grounding.
     const researchPrompt = [
-      `Research real, named movements for "${input.topic}"${specified ? `, specifically: ${specified}` : ''}. Use web sources; do not rely on memory alone.`,
+      `Use Google Search NOW to research real, named movements for "${input.topic}"${specified ? `, specifically: ${specified}` : ''}. You must actually search the web for current sources (tutorials, dance breakdowns, official guides) and base every movement on what the sources document. Do not answer from memory alone.`,
       'For each movement give: its real name, how it is actually performed as a step-by-step limb sequence (which arm/leg does what, in what order), its rhythm/timing, and any signature finishing pose. Only include movements that genuinely belong to this topic/style and are documented in your sources — never invent a movement and label it as this style.',
-      `List at least ${input.count} distinct movements suitable for a ${input.durationSec}-second test clip.`,
+      `List at least ${input.count} distinct movements. Sources can be any length — extract the movements themselves, do not filter by clip duration.`,
       'Return ONLY JSON: {"movements":[{"name":"real movement name","sequence":"step-by-step limb sequence in English","timing":"rhythm and approximate timing","signature":"signature detail or finishing pose"}]}',
     ].join('\n\n')
     let research: GeminiResult
     try {
-      research = await this.call(researchPrompt, true, { thinking: 'low', step: 'motion-research' })
+      research = await this.call(researchPrompt, true, { thinking: 'medium', step: 'motion-research' })
+      if (!research.grounded) {
+        log('warn', 'Tra cứu chưa có nguồn thật, thử lại grounded với yêu cầu tìm kiếm mạnh hơn.')
+        research = await this.call(
+          `${researchPrompt}\n\nIMPORTANT: Your previous answer had no web sources. Search the web now and ground every movement in the sources you find; name the source for each movement.`,
+          true,
+          { thinking: 'medium', step: 'motion-research', cacheable: false },
+        )
+        if (!research.grounded && !groundingFailReason) groundingFailReason = 'model không thực hiện tìm kiếm web trong cả hai lượt'
+      }
     } catch (e) {
-      log('warn', `Tra cứu động tác thật không dùng được, lùi về không grounding: ${String(e).slice(0, 200)}`)
-      research = await this.call(researchPrompt, false, { thinking: 'low', step: 'motion-research', cacheable: false })
+      if (!groundingFailReason) groundingFailReason = String(e).slice(0, 160)
+      log('warn', `Tra cứu động tác thật không dùng được, lùi về không grounding: ${groundingFailReason}`)
+      research = await this.call(researchPrompt, false, { thinking: 'medium', step: 'motion-research', cacheable: false })
     }
     if (!research.grounded) {
-      warnings.push('Tra cứu không trả nguồn thật — động tác trong batch này chưa được kiểm chứng nguồn.')
+      warnings.push(
+        `Tra cứu không trả nguồn thật — động tác trong batch này chưa được kiểm chứng nguồn.${groundingFailReason ? ` Lý do: ${groundingFailReason}` : ''} Hãy tải video tham chiếu động tác để lấy động tác thật chắc chắn hơn.`,
+      )
     }
     return {
       text: research.text,

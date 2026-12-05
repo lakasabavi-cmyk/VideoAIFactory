@@ -78,29 +78,33 @@ test('motion: stub trả đúng số prompt, khác nhau, không tả nhận di�
   }
 })
 
-test('motion: gemini tra cứu có grounding trước khi viết prompt, đệm theo đầu vào, fresh bỏ đệm', async () => {
+test('motion: gemini tìm video YouTube, xem bóc động tác rồi mới viết prompt, đệm theo đầu vào, fresh bỏ đệm', async () => {
   const root = await mkdtemp(join(tmpdir(), 'vaf-motion-agent-'))
   initAgentCache(join(root, 'agent-cache'))
   const bodies: string[] = []
   const orig = globalThis.fetch
   globalThis.fetch = (async (_url: string, init: { body: string }) => {
     bodies.push(init.body)
-    const isResearch = init.body.includes('google_search')
-    const text = isResearch
-      ? JSON.stringify({
-          movements: [
-            { name: 'body roll', sequence: 'hips circle while chest rolls forward', timing: '2 beats', signature: 'chest pop finish' },
-            { name: 'point dance', sequence: 'alternate finger points left and right', timing: 'on the beat', signature: 'wink finish' },
-            { name: 'shoulder shimmy', sequence: 'shoulders alternate forward and back', timing: 'fast eighth notes', signature: 'spin finish' },
-            { name: 'running man', sequence: 'knees lift alternately with a bounce', timing: 'steady beat', signature: 'arm swing' },
-          ],
-        })
-      : JSON.stringify([
-          '[Static shot] Subject 1 performs a body roll, hips circling while the chest rolls forward, ending in a chest pop. Full body shot in a bright bathroom, vertical 9:16.',
-          '[Static shot] Subject 1 does a point dance, alternating finger points left and right on the beat, ending with a wink. Full body shot in a bright bathroom, vertical 9:16.',
-          '[Static shot] Subject 1 performs a shoulder shimmy flowing into a spin. Full body shot in a bright bathroom, vertical 9:16.',
-          '[Static shot] Subject 1 does a running man step in place, knees lifting alternately. Full body shot in a bright bathroom, vertical 9:16.',
-        ])
+    const isFind = init.body.includes('google_search') && init.body.includes('site:youtube.com')
+    const isYouTubeWatch = init.body.includes('fileData')
+    const movementsJson = JSON.stringify({
+      movements: [
+        { name: 'body roll', sequence: 'hips circle while chest rolls forward', timing: '2 beats', signature: 'chest pop finish' },
+        { name: 'point dance', sequence: 'alternate finger points left and right', timing: 'on the beat', signature: 'wink finish' },
+        { name: 'shoulder shimmy', sequence: 'shoulders alternate forward and back', timing: 'fast eighth notes', signature: 'spin finish' },
+        { name: 'running man', sequence: 'knees lift alternately with a bounce', timing: 'steady beat', signature: 'arm swing' },
+      ],
+    })
+    const text = isFind
+      ? JSON.stringify({ videos: [{ url: 'https://www.youtube.com/watch?v=abc123XYZ_-', title: 'Kpop dance tutorial' }] })
+      : isYouTubeWatch
+        ? movementsJson
+        : JSON.stringify([
+            '[Static shot] Subject 1 performs a body roll, hips circling while the chest rolls forward, ending in a chest pop. Full body shot in a bright bathroom, vertical 9:16.',
+            '[Static shot] Subject 1 does a point dance, alternating finger points left and right on the beat, ending with a wink. Full body shot in a bright bathroom, vertical 9:16.',
+            '[Static shot] Subject 1 performs a shoulder shimmy flowing into a spin. Full body shot in a bright bathroom, vertical 9:16.',
+            '[Static shot] Subject 1 does a running man step in place, knees lifting alternately. Full body shot in a bright bathroom, vertical 9:16.',
+          ])
     return {
       ok: true,
       status: 200,
@@ -108,7 +112,14 @@ test('motion: gemini tra cứu có grounding trước khi viết prompt, đệm 
         candidates: [
           {
             content: { parts: [{ text }] },
-            ...(isResearch ? { groundingMetadata: { webSearchQueries: ['kpop dance moves'] } } : {}),
+            ...(isFind
+              ? {
+                  groundingMetadata: {
+                    webSearchQueries: ['kpop dance tutorial youtube'],
+                    groundingChunks: [{ web: { uri: 'https://www.youtube.com/watch?v=abc123XYZ_-', title: 'Kpop dance tutorial' } }],
+                  },
+                }
+              : {}),
           },
         ],
       }),
@@ -124,15 +135,17 @@ test('motion: gemini tra cứu có grounding trước khi viết prompt, đệm 
     assert.equal(first.prompts.length, 4)
     assert.equal(first.groundingKind, 'research')
     assert.equal(first.grounded, true)
-    // Lượt đầu phải là tra cứu có grounding, lượt sau mới viết prompt.
-    assert.ok(bodies[0].includes('google_search'), 'lượt gọi đầu tiên là tra cứu có grounding')
-    assert.ok(bodies[1].includes('body roll'), 'lượt viết prompt nhận danh sách động tác thật từ tra cứu')
+    // Lượt 1 tìm video YouTube có grounding, lượt 2 xem video bóc động tác, lượt 3 viết prompt.
+    assert.ok(bodies[0].includes('google_search') && bodies[0].includes('site:youtube.com'), 'lượt đầu tìm video YouTube')
+    assert.ok(!bodies[0].includes('3-second') && !bodies[0].includes('3 seconds'), 'lượt tìm không đưa thời lượng test vào')
+    assert.ok(bodies[1].includes('fileData') && bodies[1].includes('abc123XYZ_-'), 'lượt hai xem video YouTube qua fileData')
+    assert.ok(bodies[2].includes('body roll'), 'lượt viết prompt nhận động tác thật từ video')
     const fetchAfterFirst = bodies.length
     // Đầu vào giống hệt: dùng đệm, không gọi mạng thêm (0 token).
     const second = await agent.writeMotionTestPrompts(agentInput)
     assert.deepEqual(second.prompts, first.prompts)
     assert.equal(bodies.length, fetchAfterFirst)
-    // Tạo prompt mới: bỏ đệm lượt viết prompt, gọi lại (tra cứu vẫn dùng đệm).
+    // Tạo prompt mới: bỏ đệm lượt viết prompt, gọi lại (phân tích YouTube vẫn dùng đệm).
     const third = await agent.writeMotionTestPrompts(agentInput, { fresh: true })
     assert.equal(third.prompts.length, 4)
     assert.equal(bodies.length, fetchAfterFirst + 1)
