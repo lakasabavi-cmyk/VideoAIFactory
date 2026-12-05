@@ -153,6 +153,8 @@ export interface MotionTestInput {
   referenceMedia?: MotionReferenceMedia[]
   /** Link YouTube Shorts tham chiếu do người dùng gửi (ưu tiên cao nhất). */
   youtubeUrls?: string[]
+  /** false = Agent tự sáng tạo động tác, không tra cứu nguồn (tiết kiệm token). Mặc định true. */
+  useReferenceSource?: boolean
 }
 
 /** Phần đầu vào gửi Agent (Agent không biết nhân vật/seed/độ phân giải). */
@@ -168,6 +170,7 @@ export interface MotionTestAgentInput {
   count: number
   referenceMedia?: MotionReferenceMedia[]
   youtubeUrls?: string[]
+  useReferenceSource?: boolean
 }
 
 export type MotionTestStatus = 'pending' | 'running' | 'done' | 'error'

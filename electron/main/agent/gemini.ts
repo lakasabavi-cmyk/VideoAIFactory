@@ -923,6 +923,14 @@ export class GeminiAgent implements AgentProvider {
   private async motionGrounding(
     input: MotionTestAgentInput,
   ): Promise<{ text: string; kind: MotionGroundingKind; grounded: boolean; warning?: string }> {
+    if (input.useReferenceSource === false) {
+      return {
+        text: '',
+        kind: 'none',
+        grounded: false,
+        warning: 'Đã tắt nguồn tham chiếu: Agent tự sáng tạo động tác, không tra cứu Shorts (tiết kiệm token).',
+      }
+    }
     const refs = input.referenceMedia ?? []
     const supportsVideo = this.id === 'gemini'
     const usable = refs.filter((r) => supportsVideo || r.kind === 'image')
@@ -1058,9 +1066,12 @@ export class GeminiAgent implements AgentProvider {
     opts: { fresh?: boolean } = {},
   ): Promise<MotionPromptResult> {
     const grounding = await this.motionGrounding(input)
+    const sourceOff = input.useReferenceSource === false
     const movement =
       !input.movement.trim() || input.movement.trim() === MOTION_RANDOM
-        ? 'random — choose different real movements from the grounded movement list below, one per prompt'
+        ? sourceOff
+          ? 'random — invent a different plausible movement per prompt'
+          : 'random — choose different real movements from the grounded movement list below, one per prompt'
         : input.movement.trim()
     const cameraAngle =
       !input.cameraAngle.trim() || input.cameraAngle.trim() === MOTION_RANDOM
@@ -1081,8 +1092,12 @@ export class GeminiAgent implements AgentProvider {
         chuyenDongMay: cameraMove,
         thoiLuong: input.durationSec,
       }),
-      `Grounded real movements (${grounding.kind === 'reference' ? 'extracted from the user reference media' : 'from web research'} — use ONLY these movements; describe the actual limb sequence from the list, adapted to fit ${input.durationSec} seconds; never invent a movement that is not in this list and never label an invented movement as "${input.topic}"):`,
-      grounding.text,
+      ...(sourceOff
+        ? [`Reference source is OFF for this batch: invent the movements yourself. Each movement must be physically plausible, clearly described as a step-by-step limb sequence, and fit ${input.durationSec} seconds.`]
+        : [
+            `Grounded real movements (${grounding.kind === 'reference' ? 'extracted from the user reference media' : 'from web research'} — use ONLY these movements; describe the actual limb sequence from the list, adapted to fit ${input.durationSec} seconds; never invent a movement that is not in this list and never label an invented movement as "${input.topic}"):`,
+            grounding.text,
+          ]),
       `aspect=${input.aspectRatio} | duration=${input.durationSec}s | count=${input.count} | cameraAngle=${cameraAngle} | cameraMove=${cameraMove} | grounding=${grounding.kind} | refs=${(input.referenceMedia ?? []).map((r) => r.hash).join(',')}`,
       `Return ONLY a JSON array of exactly ${input.count} strings, one prompt per string. No notes, no explanations.`,
     ].join('\n\n')

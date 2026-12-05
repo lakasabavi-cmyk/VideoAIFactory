@@ -142,6 +142,7 @@ export class MotionTestRunner {
           count,
           referenceMedia: input.referenceMedia ?? [],
           youtubeUrls: input.youtubeUrls ?? [],
+          useReferenceSource: input.useReferenceSource !== false,
         },
         { fresh: opts.freshPrompts },
       )

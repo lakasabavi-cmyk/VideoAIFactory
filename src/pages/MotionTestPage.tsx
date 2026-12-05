@@ -245,6 +245,7 @@ export function MotionTestPage() {
   const [referenceMedia, setReferenceMedia] = useState<MotionReferenceMedia[]>([])
   const [youtubeUrl, setYoutubeUrl] = useState('')
   const [youtubeUrls, setYoutubeUrls] = useState<string[]>([])
+  const [useReferenceSource, setUseReferenceSource] = useState(true)
   const addYoutubeLink = () => {
     const url = youtubeUrl.trim()
     if (!/youtube\.com\/(shorts\/|watch\?v=)|youtu\.be\//i.test(url)) return
@@ -368,6 +369,7 @@ export function MotionTestPage() {
           seed,
           referenceMedia,
           youtubeUrls,
+          useReferenceSource,
         },
         freshPrompts,
       )
@@ -511,6 +513,10 @@ export function MotionTestPage() {
             )}
           </div>
           <div>
+            <label className="flex items-center gap-2 text-xs text-slate-300">
+              <input type="checkbox" checked={useReferenceSource} onChange={(e) => setUseReferenceSource(e.target.checked)} />
+              {t('Dùng nguồn tham chiếu Shorts (tắt = Agent tự sáng tạo động tác, tiết kiệm token)')}
+            </label>
             <label className={labelCls}>{t('Link YouTube Shorts tham chiếu')}</label>
             <div className="flex gap-1.5">
               <input
