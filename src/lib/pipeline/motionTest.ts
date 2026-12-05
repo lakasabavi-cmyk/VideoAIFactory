@@ -93,6 +93,22 @@ export const MOTION_CAMERA_MOVES = [
 
 export type MotionGroundingKind = 'reference' | 'research' | 'none'
 
+/** Từ khóa dáng người mẫu gắn vào prompt khi nhân vật là nữ — chống prior chân tay to của H3. */
+export const FEMALE_FASHION_BODY =
+  'elegant fashion-model proportions, long slender legs, slim graceful arms, soft graceful lines, delicate ankles'
+
+/**
+ * Gắn từ khóa dáng người mẫu vào prompt theo giới tính nhân vật.
+ * Nữ → thêm câu dáng người mẫu (danh từ dương, không lệnh cấm).
+ * Nam/sinh vật → giữ nguyên prompt.
+ */
+export function applyGenderBodyKeywords(prompt: string, gender: string): string {
+  if (gender !== 'female') return prompt
+  if (prompt.toLowerCase().includes('fashion-model proportions')) return prompt
+  const base = prompt.trim().replace(/\.?\s*$/, '.')
+  return `${base} Subject 1 has ${FEMALE_FASHION_BODY}.`
+}
+
 /** Video/ảnh tham chiếu động tác người dùng tải lên (file trong staging của app). */
 export interface MotionReferenceMedia {
   id: string

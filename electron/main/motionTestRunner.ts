@@ -8,6 +8,7 @@ import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { decideHealth } from '../../src/lib/pipeline/health'
 import {
+  applyGenderBodyKeywords,
   clampMotionCount,
   clampMotionDuration,
   megapixelsForSize,
@@ -152,7 +153,8 @@ export class MotionTestRunner {
       this.batchId = batchId
       const now = new Date().toISOString()
       const records: MotionTestRecord[] = []
-      for (const [i, prompt] of prompts.entries()) {
+      for (const [i, agentPrompt] of prompts.entries()) {
+        const prompt = applyGenderBodyKeywords(agentPrompt, character.gender)
         const rec: MotionTestRecord = {
           id: `${batchId}-${i + 1}`,
           batchId,
@@ -161,7 +163,7 @@ export class MotionTestRunner {
           characterName: character.name,
           refmodFile: character.refmod,
           prompt,
-          agentPrompt: prompt,
+          agentPrompt,
           seed: input.seed > 0 ? input.seed : Math.floor(Math.random() * 2_147_483_647),
           aspect: input.aspectRatio,
           durationSec,

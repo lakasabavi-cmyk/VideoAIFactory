@@ -474,3 +474,14 @@ test('motion: ghép 3 clip thư viện có fade tại mối ghép, lưu SQL kind
   await assert.rejects(() => runner.stitch([ids[0]]), /2 đến 10/)
   await rm(root, { recursive: true, force: true })
 })
+
+test('motion: nhân vật nữ được gắn từ khóa dáng người mẫu, nam giữ nguyên', async () => {
+  const { applyGenderBodyKeywords } = await import('../src/lib/pipeline/motionTest')
+  const base = '[Static shot] Subject 1 performs a body roll. Full body shot in a bright bathroom, vertical 9:16.'
+  const female = applyGenderBodyKeywords(base, 'female')
+  assert.ok(female.includes('elegant fashion-model proportions'))
+  assert.ok(female.includes('long slender legs'))
+  assert.equal(applyGenderBodyKeywords(female, 'female'), female, 'không gắn trùng hai lần')
+  assert.equal(applyGenderBodyKeywords(base, 'male'), base)
+  assert.equal(applyGenderBodyKeywords(base, 'creature'), base)
+})

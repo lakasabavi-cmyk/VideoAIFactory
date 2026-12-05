@@ -282,6 +282,7 @@ export function MotionTestPage() {
   }
   const [newCharName, setNewCharName] = useState('')
   const [newRefmodFile, setNewRefmodFile] = useState('')
+  const [newCharGender, setNewCharGender] = useState<'female' | 'male' | 'creature'>('female')
 
   const addRefmodCharacter = async () => {
     const name = newCharName.trim()
@@ -290,9 +291,9 @@ export function MotionTestPage() {
     const created = await api.addCharacter({
       name,
       refmod: refmod.endsWith('.safetensors') ? refmod : `${refmod}.safetensors`,
-      gender: 'female',
+      gender: newCharGender,
       age_range: '20-35',
-      role: 'Mẫu nữ',
+      role: newCharGender === 'female' ? 'Mẫu nữ' : newCharGender === 'male' ? 'Mẫu nam' : 'Sinh vật',
       persona: '',
       appearance_tags: [],
       status: 'active',
@@ -471,6 +472,13 @@ export function MotionTestPage() {
               <div className="mt-1 space-y-1.5 rounded-lg border border-slate-700 p-2">
                 <input className={inputCls} value={newCharName} onChange={(e) => setNewCharName(e.target.value)} placeholder={t('Tên nhân vật, vd: Tố Tố')} />
                 <input className={inputCls} value={newRefmodFile} onChange={(e) => setNewRefmodFile(e.target.value)} placeholder={t('Tên file RefMod, vd: tien_to_to.safetensors')} />
+                <label className={labelCls}>{t('Giới tính')}</label>
+                <select className={inputCls} value={newCharGender} onChange={(e) => setNewCharGender(e.target.value as 'female' | 'male' | 'creature')}>
+                  <option value="female">{t('Nữ')}</option>
+                  <option value="male">{t('Nam')}</option>
+                  <option value="creature">{t('Sinh vật')}</option>
+                </select>
+                <p className="text-[11px] opacity-70">{t('Nhân vật nữ được app tự gắn từ khóa dáng người mẫu vào prompt để chống chân tay to.')}</p>
                 <button type="button" className="rounded-lg bg-sky-700 px-3 py-1.5 text-xs font-medium text-white" onClick={addRefmodCharacter}>
                   {t('Thêm vào danh sách')}
                 </button>

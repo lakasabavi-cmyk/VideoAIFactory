@@ -458,9 +458,10 @@ export interface FadeStitchResult {
 
 /**
  * Ghép 2–10 clip thư viện thành một video, chèn chuyển cảnh fade
- * (mặc định 0,5 giây) tại mọi mối ghép. Clip khác kích thước được
- * scale + pad về kích thước clip đầu; audio crossfade tương ứng
- * (clip không có tiếng được đệm im lặng).
+ * (mặc định 0,5 giây) tại mọi mối ghép. Mọi clip được crop giữa
+ * khung về tỷ lệ chuẩn gần nhất với clip đầu rồi scale về cùng
+ * kích thước; audio crossfade tương ứng (clip không có tiếng được
+ * đệm im lặng).
  */
 export async function stitchWithFade(
   bins: FfmpegBins,
@@ -474,16 +475,34 @@ export async function stitchWithFade(
   fs.mkdirSync(path.dirname(outFile), { recursive: true })
   const probes: VideoProbe[] = []
   for (const c of clips) probes.push(await probeVideo(bins, c))
-  const W = probes[0].width
-  const H = probes[0].height
+  // Tỷ lệ chuẩn gần nhất với clip đầu; mọi clip được crop giữa khung về
+  // đúng tỷ lệ này (không đệm đen), rồi scale về kích thước chuẩn.
+  const STANDARD_ASPECTS: [number, number][] = [
+    [9, 16], [16, 9], [1, 1], [3, 4], [4, 3], [4, 5], [5, 4], [21, 9],
+  ]
+  const firstAspect = probes[0].width / probes[0].height
+  const [aw, ah] = STANDARD_ASPECTS.reduce((best, cur) =>
+    Math.abs(cur[0] / cur[1] - firstAspect) < Math.abs(best[0] / best[1] - firstAspect) ? cur : best
+  )
+  const aspect = aw / ah
+  const even = (n: number) => Math.max(2, Math.round(n / 2) * 2)
+  let W = even(probes[0].width)
+  let H = even(W / aspect)
+  if (H > probes[0].height) {
+    H = even(probes[0].height)
+    W = even(H * aspect)
+  }
   const durations = probes.map((p) => Math.max(0.2, p.durationSec))
 
   const args: string[] = ['-y', '-v', 'error']
   for (const c of clips) args.push('-i', c)
   const filters: string[] = []
   clips.forEach((_, i) => {
+    // Crop giữa khung về tỷ lệ chuẩn: cắt chiều thừa, giữ nguyên phần giữa.
+    const cw = even(Math.min(probes[i].width, probes[i].height * aspect))
+    const ch = even(Math.min(probes[i].height, probes[i].width / aspect))
     filters.push(
-      `[${i}:v]scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=${fps},format=yuv420p,setpts=PTS-STARTPTS[v${i}]`
+      `[${i}:v]crop=${cw}:${ch}:(iw-${cw})/2:(ih-${ch})/2,scale=${W}:${H},setsar=1,fps=${fps},format=yuv420p,setpts=PTS-STARTPTS[v${i}]`
     )
     if (probes[i].hasAudio) {
       filters.push(`[${i}:a]aresample=48000,asetpts=PTS-STARTPTS[a${i}]`)
