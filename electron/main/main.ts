@@ -24,6 +24,9 @@ import { getGpuStats } from './gpustats'
 import { setMainLang } from './i18n'
 import { initLogger, log } from './logger'
 import { PipelineRunner } from './pipelineRunner'
+import { MotionTestRunner } from './motionTestRunner'
+import { initMotionTestStore, motionTestsDir } from './motionTestStore'
+import type { MotionSize, MotionTestInput } from '../../src/lib/pipeline/motionTest'
 import { loadTrendSlice } from './trendSliceLoader'
 import {
   initProjectStore,
@@ -37,6 +40,7 @@ import { loadSettings, saveSettings, type VideoAppSettings } from './settings'
 
 let win: BrowserWindow | null = null
 let runner: PipelineRunner | null = null
+let motionRunner: MotionTestRunner | null = null
 let currentState: ProjectState | null = null
 /** Đo token Agent dùng chung: runner rút số liệu vào từng project. */
 const usageTracker = new AgentUsageTracker()
@@ -68,6 +72,22 @@ function getRunner(): PipelineRunner {
   return runner
 }
 
+function getMotionRunner(): MotionTestRunner {
+  if (!motionRunner) {
+    motionRunner = new MotionTestRunner({
+      agent: createAgent(loadSettings().agent, { usage: usageTracker }),
+      settings: () => loadSettings(),
+      gpu: async () => {
+        const g = await getGpuStats().catch(() => null)
+        return g ? { tempC: g.tempC, utilPercent: g.utilPercent } : null
+      },
+      workflowsDir: workflowsDir(),
+      onEvent: (state) => win?.webContents.send('motion:state', state),
+    })
+  }
+  return motionRunner
+}
+
 function newProjectId(): string {
   return `prj-${Date.now().toString(36)}`
 }
@@ -87,6 +107,7 @@ function registerIpc() {
     const saved = saveSettings(s)
     setMainLang(saved.language)
     runner = null // agent/cài đặt có thể đã đổi
+    motionRunner = null
     return saved
   })
   ipcMain.handle('app:version', () => app.getVersion())
@@ -376,6 +397,19 @@ function registerIpc() {
     return st
   })
 
+  ipcMain.handle('motion:list', async () => getMotionRunner().state())
+  ipcMain.handle('motion:start', async (_e, input: MotionTestInput, freshPrompts?: boolean) => {
+    return getMotionRunner().startBatch(input, { freshPrompts })
+  })
+  ipcMain.handle('motion:stop', async () => getMotionRunner().stop())
+  ipcMain.handle('motion:delete', async (_e, id: string) => getMotionRunner().deleteItem(id))
+  ipcMain.handle('motion:update-prompt', async (_e, id: string, prompt: string) => {
+    return getMotionRunner().updatePrompt(id, prompt)
+  })
+  ipcMain.handle('motion:rerun', async (_e, id: string, size: MotionSize, prompt?: string) => {
+    return getMotionRunner().rerunHighRes(id, size, prompt)
+  })
+
   ipcMain.handle('gpu:stats', async () => {
     const g = await getGpuStats().catch(() => null)
     return g ? { tempC: g.tempC, utilPercent: g.utilPercent } : null
@@ -442,6 +476,7 @@ app.whenReady().then(() => {
   setMainLang(settings.language)
   initProjectStore(settings.projectsDir?.trim() || path.join(app.getPath('userData'), 'projects'))
   initCharacterStore(app.getPath('userData'))
+  initMotionTestStore(app.getPath('userData'))
   initAgentCache(path.join(app.getPath('userData'), 'agent-cache'))
   log('info', `LAFDEV AI VIDEO TOOL ${app.getVersion()} khởi động`)
 
@@ -450,7 +485,11 @@ app.whenReady().then(() => {
       const url = new URL(request.url)
       const projectId = url.hostname
       const rel = decodeURIComponent(url.pathname.replace(/^\//, ''))
-      const root = path.resolve(projectsRoot(), projectId)
+      // Tab Test động tác: media://motion-tests/<batchId>/<id>.mp4
+      const root =
+        projectId === 'motion-tests'
+          ? path.resolve(motionTestsDir())
+          : path.resolve(projectsRoot(), projectId)
       const filePath = path.resolve(root, rel)
       if (!filePath.startsWith(root) || !fs.existsSync(filePath)) {
         return new Response('Not found', { status: 404 })

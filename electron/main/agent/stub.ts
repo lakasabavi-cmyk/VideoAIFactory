@@ -13,6 +13,7 @@ import type {
 } from '../../../src/lib/pipeline/characters'
 import type { TrendSlice } from '../../../src/lib/pipeline/trendSlice'
 import type { AgentProvider } from './types'
+import { MOTION_RANDOM, type MotionTestAgentInput } from '../../../src/lib/pipeline/motionTest'
 
 const STUB_PASS: VisionScore = { score: 8.5, pass: true, reasons: ['Agent mẫu: chấm đạt cố định để test luồng.'] }
 
@@ -333,6 +334,45 @@ export class StubAgent implements AgentProvider {
 
   /** Đếm lượt gọi dịch (test khẳng định đường keyframe không gọi dịch). */
   translateCalls = 0
+
+  async writeMotionTestPrompts(input: MotionTestAgentInput): Promise<string[]> {
+    const movements = [
+      'performs a smooth arm wave traveling from one shoulder through the elbow to the fingertips',
+      'does a light side-to-side step with shoulders popping alternately on the beat',
+      'performs a hip sway with a slow body roll, arms flowing up overhead',
+      'does a running-man step in place, knees lifting alternately with a light bounce',
+      'performs alternating finger points left and right on the beat, ending with a playful wink',
+      'does a shoulder shimmy that flows into a gentle spin in place',
+      'performs a chest pop sequence with arms framing the face at the end',
+      'does a bouncy two-step with a cheerful head tilt toward the camera',
+      'performs a wrist-roll gesture flowing into an open-palm push toward the camera',
+      'does a knee-bounce groove with arms swinging opposite like a runner',
+      'performs a slow torso wave ending with both hands forming a heart shape',
+      'does a playful hop-step with a quick shoulder roll and a smile at the camera',
+      'performs an arm-cross and uncross sequence synced with a hip sway',
+      'does a gentle heel-toe step while the shoulders roll back in sequence',
+      'performs a finger-heart gesture, then opens both arms wide',
+      'does a light jump with a half turn, landing softly facing the camera',
+      'performs a wave of the whole upper body from hips to head, one segment at a time',
+      'does alternating elbow pops with a steady bounce in the knees',
+      'performs a slow arm sweep across the body ending in a pointed finger at the camera',
+      'does a cheerful clap sequence with a side step between claps',
+    ]
+    const specified = input.movement.trim() && input.movement.trim() !== MOTION_RANDOM ? input.movement.trim() : ''
+    const aspectText = input.aspectRatio === '9:16' ? 'vertical 9:16' : input.aspectRatio === '16:9' ? 'horizontal 16:9' : 'square 1:1'
+    const angleText = input.cameraAngle?.trim() && input.cameraAngle.trim() !== MOTION_RANDOM ? input.cameraAngle.trim() : 'full body'
+    const camMoveText = input.cameraMove?.trim() && input.cameraMove.trim() !== MOTION_RANDOM ? input.cameraMove.trim() : 'static camera'
+    const out: string[] = []
+    for (let i = 0; i < input.count; i++) {
+      const move = specified
+        ? `${specified} (variation ${i + 1}: ${movements[i % movements.length]})`
+        : movements[i % movements.length]
+      out.push(
+        `[${camMoveText}] Subject 1 ${move}. Topic: ${input.topic}. Expression: ${input.expression}. ${angleText} shot in ${input.setting}, soft even lighting, ${aspectText}, photorealistic, ${input.durationSec} seconds.`,
+      )
+    }
+    return out
+  }
 
   async translatePrompt(text: string): Promise<string> {
     this.translateCalls++

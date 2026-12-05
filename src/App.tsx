@@ -1,15 +1,16 @@
 import { useEffect, useState } from 'react'
-import { Bot, Clapperboard, Home, Settings as SettingsIcon } from 'lucide-react'
+import { Bot, Clapperboard, Home, PersonStanding, Settings as SettingsIcon } from 'lucide-react'
 import { api } from './lib/api'
 import { setLang, t } from './lib/i18n'
 import { IdeaPage } from './pages/IdeaPage'
 import { ProgressPage } from './pages/ProgressPage'
 import { ResultPage } from './pages/ResultPage'
 import { SettingsPage } from './pages/SettingsPage'
+import { MotionTestPage } from './pages/MotionTestPage'
 import type { IdeaSuggestion, ProjectParams } from './lib/pipeline/types'
 import { agentToolLabelForStep } from './lib/pipeline/stepModels'
 
-type Page = 'workshop' | 'settings'
+type Page = 'workshop' | 'motion' | 'settings'
 
 export default function App() {
   const [page, setPage] = useState<Page>('workshop')
@@ -77,6 +78,14 @@ export default function App() {
             }`}
           >
             <Clapperboard size={15} /> {t('Xưởng tạo video')}
+          </button>
+          <button
+            onClick={() => setPage('motion')}
+            className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium ${
+              page === 'motion' ? 'bg-indigo-600 text-white' : 'text-slate-300 hover:bg-slate-800'
+            }`}
+          >
+            <PersonStanding size={15} /> {t('Test động tác')}
           </button>
         </nav>
 
@@ -158,6 +167,9 @@ export default function App() {
               }}
             />
           </div>
+        </div>
+        <div className={`h-full ${page === 'motion' ? '' : 'hidden'}`}>
+          <MotionTestPage />
         </div>
         <div className={`h-full overflow-y-auto ${page === 'settings' ? '' : 'hidden'}`}>
           <SettingsPage />

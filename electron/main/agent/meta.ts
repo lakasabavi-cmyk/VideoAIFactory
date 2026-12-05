@@ -88,7 +88,7 @@ export class MetaAgent extends GeminiAgent {
   ): Promise<GeminiResult> {
     const step = callOpts.step ?? 'agent'
     const primary = this.cfg.model || META_FALLBACK_MODEL
-    if (callOpts.cacheable !== false) {
+    if (callOpts.cacheable !== false && !callOpts.forceFresh) {
       const hit = this.cacheLookup(prompt, step, primary)
       if (hit) return hit
     }

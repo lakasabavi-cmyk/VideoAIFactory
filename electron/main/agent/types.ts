@@ -8,6 +8,7 @@ import type {
   Shot,
 } from '../../../src/lib/pipeline/types'
 import type { CharacterRecord, CharacterRequirement } from '../../../src/lib/pipeline/characters'
+import type { MotionTestAgentInput } from '../../../src/lib/pipeline/motionTest'
 import type { TrendSlice } from '../../../src/lib/pipeline/trendSlice'
 
 export type { VisionScore }
@@ -95,6 +96,14 @@ export interface AgentProvider {
     brief: CharacterBrief | null,
     slotsByShot?: Record<string, KeyframeSlotInfo>,
   ): Promise<Record<string, { first: string; last?: string }>>
+  /**
+   * Tab Test động tác: viết đúng `count` prompt H3 t2av khác nhau cho
+   * các động tác ngắn. Trả mảng chuỗi prompt thuần (không ghi chú —
+   * tiết kiệm token). Nhân vật gọi là subject 1, không tả nhận diện.
+   * Lượt gọi dùng model như cấu hình, thinking low; kết quả đệm theo
+   * đầu vào, opts.fresh=true thì bỏ đệm lấy prompt mới.
+   */
+  writeMotionTestPrompts(input: MotionTestAgentInput, opts?: { fresh?: boolean }): Promise<string[]>
   /** Dịch một prompt tiếng Việt sang tiếng Anh giàu chi tiết vật lý cho H3. */
   translatePrompt(text: string): Promise<string>
   /** Đổi muối đệm kết quả: lượt gọi sau lấy nội dung mới thay vì bản đệm. */

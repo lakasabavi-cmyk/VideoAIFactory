@@ -96,7 +96,7 @@ export class AnthropicAgent extends GeminiAgent {
   ): Promise<GeminiResult> {
     const step = callOpts.step ?? 'agent'
     const primary = this.cfg.model || 'claude-sonnet-5.5'
-    if (callOpts.cacheable !== false) {
+    if (callOpts.cacheable !== false && !callOpts.forceFresh) {
       const hit = this.cacheLookup(prompt, step, primary)
       if (hit) return hit
     }

@@ -17,6 +17,12 @@ import {
 import { MAX_FRAMES_PER_SHOT } from '../../../src/lib/pipeline/estimate'
 import { cleanIdea, ideaIssues } from '../../../src/lib/pipeline/ideas'
 import { isPovShotText } from '../../../src/lib/pipeline/keywords'
+import {
+  cleanMotionPrompts,
+  motionPromptIssues,
+  MOTION_RANDOM,
+  type MotionTestAgentInput,
+} from '../../../src/lib/pipeline/motionTest'
 import { parseVisionScore, type VisionScore } from '../../../src/lib/pipeline/qc'
 import { scriptSliceForCharacter, scriptSliceForConversion } from '../../../src/lib/pipeline/scriptSlice'
 import {
@@ -91,6 +97,8 @@ export interface AgentCallOptions {
   step?: string
   /** Cho phép lấy kết quả từ đệm (mặc định bật; gợi ý ý tưởng tắt để luôn ra ý mới). */
   cacheable?: boolean
+  /** Bỏ qua tra đệm nhưng vẫn lưu kết quả mới vào đệm (nút "tạo prompt mới"). */
+  forceFresh?: boolean
 }
 
 function imageMime(filePath: string): string {
@@ -199,7 +207,7 @@ export class GeminiAgent implements AgentProvider {
     // 3.8 Flash, máy móc = 3.5 Flash-Lite; Cài đặt ghi đè được.
     const primary = resolveStepModel(step, this.cfg)
     const cacheable = callOpts.cacheable !== false
-    if (cacheable) {
+    if (cacheable && !callOpts.forceFresh) {
       const hit = this.cacheLookup(prompt, step, primary)
       if (hit) return hit
     }
@@ -818,6 +826,61 @@ export class GeminiAgent implements AgentProvider {
         ? parsed.accessories.map(String).filter((a) => a.trim().length > 0)
         : [],
     }
+  }
+
+  async writeMotionTestPrompts(
+    input: MotionTestAgentInput,
+    opts: { fresh?: boolean } = {},
+  ): Promise<string[]> {
+    const movement =
+      !input.movement.trim() || input.movement.trim() === MOTION_RANDOM
+        ? 'random — invent a different movement for every prompt'
+        : input.movement.trim()
+    const cameraAngle =
+      !input.cameraAngle.trim() || input.cameraAngle.trim() === MOTION_RANDOM
+        ? 'random — vary the camera angle across prompts'
+        : input.cameraAngle.trim()
+    const cameraMove =
+      !input.cameraMove.trim() || input.cameraMove.trim() === MOTION_RANDOM
+        ? 'random — vary the camera movement across prompts'
+        : input.cameraMove.trim()
+    const prompt = [
+      fillPrompt(this.promptFor('motionTestPrompts'), {
+        soLuong: input.count,
+        chuDe: input.topic,
+        boiCanh: input.setting,
+        bieuCam: input.expression,
+        dongTac: movement,
+        gocMay: cameraAngle,
+        chuyenDongMay: cameraMove,
+        thoiLuong: input.durationSec,
+      }),
+      `aspect=${input.aspectRatio} | duration=${input.durationSec}s | count=${input.count} | cameraAngle=${cameraAngle} | cameraMove=${cameraMove}`,
+      `Return ONLY a JSON array of exactly ${input.count} strings, one prompt per string. No notes, no explanations.`,
+    ].join('\n\n')
+    // Model như cấu hình (Flash), thinking low: viết prompt động tác
+    // ngắn nhẹ hơn viết kịch bản. Đệm theo hash đầu vào qua cơ chế đệm
+    // sẵn có; fresh=true bỏ tra đệm, vẫn lưu bản mới.
+    const callOpts: AgentCallOptions = { thinking: 'low', step: 'motion-test', forceFresh: opts.fresh }
+    const first = await this.call(prompt, false, callOpts)
+    let prompts = cleanMotionPrompts(extractJson<unknown>(first.text))
+    const issues = motionPromptIssues(prompts, input.count)
+    if (issues.length > 0) {
+      log('warn', `Prompt test động tác chưa đạt (${issues.join('; ')}), gọi lại một vòng.`)
+      const fixPrompt = [
+        prompt,
+        `Previous version issues: ${issues.join('; ')}`,
+        `Previous: ${JSON.stringify(prompts)}`,
+        'Rewrite the full JSON array fixing every issue.',
+      ].join('\n\n')
+      const retry = await this.call(fixPrompt, false, { thinking: 'low', step: 'motion-test', cacheable: false })
+      prompts = cleanMotionPrompts(extractJson<unknown>(retry.text))
+      const retryIssues = motionPromptIssues(prompts, input.count)
+      if (retryIssues.length > 0) {
+        throw new Error(`Agent không trả đủ prompt test động tác đạt yêu cầu: ${retryIssues.join('; ')}`)
+      }
+    }
+    return prompts
   }
 
   async translatePrompt(text: string): Promise<string> {

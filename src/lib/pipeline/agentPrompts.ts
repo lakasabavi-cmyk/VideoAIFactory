@@ -15,6 +15,7 @@ export interface AgentPrompts {
   writeKeyframePrompts: string
   characterRequirement: string
   rankCharacters: string
+  motionTestPrompts: string
 }
 
 export const DEFAULT_AGENT_PROMPTS: AgentPrompts = {
@@ -38,6 +39,8 @@ export const DEFAULT_AGENT_PROMPTS: AgentPrompts = {
     'Read the video script and state the main character requirement: gender, age range, role and persona of the recurring person or creature. If the script has no recurring person or creature, say so.',
   rankCharacters:
     'Rank the candidate characters below by fit for the character requirement: persona and role fit first, existing assets second. Pick exactly one best character.',
+  motionTestPrompts:
+    'Write {soLuong} different MiniMax H3 text-to-video prompts testing short movements on the topic "{chuDe}" in the setting "{boiCanh}", expression: {bieuCam}. Movement: {dongTac}. Camera angle: {gocMay}. Camera movement: {chuyenDongMay}. Each prompt is one distinct movement that fits in {thoiLuong} seconds and carries exactly one hard thing. Call the character subject 1. Never describe the face, hair, mole or outfit — identity comes from a reference model, not from text. State the camera angle and exactly one camera movement in every prompt, varying both across prompts. Never use close-up or face-only shots — this is movement testing, the body and the movement must stay fully readable in frame.',
 }
 
 /**
@@ -149,6 +152,11 @@ export const AGENT_PROMPT_STEPS: { key: keyof AgentPrompts; label: string; hint:
     key: 'characterRequirement',
     label: 'Step 3 · Trích yêu cầu nhân vật',
     hint: 'Agent đọc kịch bản, khai giới tính/lứa tuổi/vai trò/phong thái để app lọc registry nhân vật của kênh.',
+  },
+  {
+    key: 'motionTestPrompts',
+    label: 'Test động tác · Viết prompt động tác',
+    hint: '{soLuong} {chuDe} {boiCanh} {bieuCam} {dongTac} {thoiLuong} tự thay từ form tab Test động tác. Agent trả mảng JSON chuỗi prompt, app gắn RefMod nhân vật rồi chạy. Lượt gọi dùng model Flash như cấu hình, thinking low, kết quả đệm theo đầu vào (bấm "Tạo prompt mới" để bỏ đệm).',
   },
   {
     key: 'rankCharacters',

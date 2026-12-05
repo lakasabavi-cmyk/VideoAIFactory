@@ -91,6 +91,33 @@ const api = {
   comfyStatus: (): Promise<{ online: boolean; running: number; pending: number }> =>
     ipcRenderer.invoke('comfy:status'),
   appVersion: (): Promise<string> => ipcRenderer.invoke('app:version'),
+  motionList: (): Promise<import('../../src/lib/pipeline/motionTest').MotionTestState> =>
+    ipcRenderer.invoke('motion:list'),
+  motionStart: (
+    input: import('../../src/lib/pipeline/motionTest').MotionTestInput,
+    freshPrompts?: boolean,
+  ): Promise<import('../../src/lib/pipeline/motionTest').MotionTestState> =>
+    ipcRenderer.invoke('motion:start', input, freshPrompts),
+  motionStop: (): Promise<import('../../src/lib/pipeline/motionTest').MotionTestState> =>
+    ipcRenderer.invoke('motion:stop'),
+  motionDelete: (id: string): Promise<import('../../src/lib/pipeline/motionTest').MotionTestState> =>
+    ipcRenderer.invoke('motion:delete', id),
+  motionUpdatePrompt: (
+    id: string,
+    prompt: string,
+  ): Promise<import('../../src/lib/pipeline/motionTest').MotionTestState> =>
+    ipcRenderer.invoke('motion:update-prompt', id, prompt),
+  motionRerun: (
+    id: string,
+    size: import('../../src/lib/pipeline/motionTest').MotionSize,
+    prompt?: string,
+  ): Promise<import('../../src/lib/pipeline/motionTest').MotionTestState> =>
+    ipcRenderer.invoke('motion:rerun', id, size, prompt),
+  onMotionState: (cb: (s: import('../../src/lib/pipeline/motionTest').MotionTestState) => void) => {
+    const handler = (_e: unknown, s: import('../../src/lib/pipeline/motionTest').MotionTestState) => cb(s)
+    ipcRenderer.on('motion:state', handler)
+    return () => ipcRenderer.removeListener('motion:state', handler)
+  },
 }
 
 contextBridge.exposeInMainWorld('videoApi', api)

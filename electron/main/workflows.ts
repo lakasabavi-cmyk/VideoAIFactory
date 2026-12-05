@@ -112,7 +112,18 @@ export function aspectOptionFor(
 
 export interface VideoShotJob {
   promptH3: string
-  firstFrameName: string
+  /** Tên file first frame đã upload. Bỏ trống khi textToVideo. */
+  firstFrameName?: string
+  /**
+   * Sinh video từ chữ thuần (tab Test động tác): gỡ first_frame khỏi
+   * node I2V, nhận diện chỉ từ RefMod. FaceFix dùng facefixFrameName
+   * (ảnh chính diện nhân vật); không có ảnh đó thì stage 2 tự tắt.
+   */
+  textToVideo?: boolean
+  /** Ảnh nhận diện cho chuỗi FaceFix khi không có first frame. */
+  facefixFrameName?: string
+  /** Megapixels cho ResolutionSelector (tab Test động tác chọn độ phân giải). */
+  megapixels?: number
   lastFrameName?: string
   /** Bỏ trống khi video không dùng LoRA RefMod (Step 4 bypass). */
   refmodFile?: string
@@ -171,7 +182,7 @@ export function prepareVideoGraph(
   // Stage 2 (upscale): file lưu đang bypass cả chuỗi stage 2, mà đầu ra
   // VIDEO của subgraph (nuôi chuỗi FaceFix) chỉ sống khi stage 2 bật.
   // Bật stage 2 = đúng thao tác người dùng làm trong UI để chạy FaceFix.
-  const useStage2 = job.stage2Upscale && !job.testClip
+  const useStage2 = job.stage2Upscale && !job.testClip && (!job.textToVideo || !!job.facefixFrameName)
   if (useStage2) {
     for (const n of def.nodes) {
       if (n.mode === 4 && STAGE2_TYPES.has(n.type)) n.mode = 0
@@ -204,16 +215,27 @@ export function prepareVideoGraph(
   }
 
   // First frame: LoadImage "First frame" -> subgraph first_frame + FaceFix identity.
+  // textToVideo: mute node first frame, không nối first_frame (sinh từ chữ thuần).
   const firstImg = rootNode(graph, 'LoadImage', 'First frame')
-  if (!firstImg) throw new Error('Workflow video thiếu node LoadImage First frame')
-  firstImg.widgets_values = [job.firstFrameName, 'image']
-  firstImg.mode = 0
-  addRootLink(graph, firstImg.id, 0, instId, 'first_frame', 'IMAGE')
-  // Facefix frame: ảnh nhận diện cho chuỗi FaceFix = chính first frame của shot.
+  if (!job.textToVideo) {
+    if (!firstImg) throw new Error('Workflow video thiếu node LoadImage First frame')
+    firstImg.widgets_values = [job.firstFrameName ?? '', 'image']
+    firstImg.mode = 0
+    addRootLink(graph, firstImg.id, 0, instId, 'first_frame', 'IMAGE')
+  } else if (firstImg) {
+    firstImg.mode = 2
+  }
+  // Facefix frame: ảnh nhận diện cho chuỗi FaceFix = first frame của shot,
+  // hoặc ảnh chính diện nhân vật khi chạy text-to-video.
   const facefixImg = rootNode(graph, 'LoadImage', 'Facefix frame')
   if (facefixImg) {
-    facefixImg.widgets_values = [job.firstFrameName, 'image']
-    facefixImg.mode = 0
+    const facefixName = job.facefixFrameName ?? (job.textToVideo ? undefined : job.firstFrameName)
+    if (facefixName) {
+      facefixImg.widgets_values = [facefixName, 'image']
+      facefixImg.mode = 0
+    } else {
+      facefixImg.mode = 2
+    }
   }
 
   // Last frame: chỉ nối khi shot khóa last frame (FL2VA_LOCK); không khóa
@@ -236,6 +258,10 @@ export function prepareVideoGraph(
     if (n.type !== 'ResolutionSelector') continue
     const w = [...(n.widgets_values ?? [])]
     w[0] = aspect
+    if (job.megapixels) {
+      const mpIdx = widgetIndexFor(objectInfo, 'ResolutionSelector', 'megapixels')
+      if (mpIdx >= 0) w[mpIdx] = job.megapixels
+    }
     n.widgets_values = w
   }
 
@@ -304,7 +330,7 @@ export function prepareVideoApi(
 ): PreparedVideo {
   const api: ApiPrompt = JSON.parse(JSON.stringify(template)) as ApiPrompt
   const genFrames = genFramesFor(job.framesUsed)
-  const useStage2 = job.stage2Upscale && !job.testClip
+  const useStage2 = job.stage2Upscale && !job.testClip && (!job.textToVideo || !!job.facefixFrameName)
   const entries = Object.entries(api)
   const byType = (type: string) => entries.filter(([, n]) => n.class_type === type)
   const titleOf = (n: ApiPrompt[string]) => (n._meta?.title ?? '').toLowerCase()
@@ -349,11 +375,18 @@ export function prepareVideoApi(
     for (const id of [...applyIds, ...loaderIds]) delete api[id]
   }
 
-  const firstImg = entries.find(([, n]) => n.class_type === 'LoadImage' && titleOf(n).includes('first frame'))
-  if (!firstImg) throw new Error('Workflow video thiếu node LoadImage First frame')
-  firstImg[1].inputs.image = job.firstFrameName
+  if (job.textToVideo) {
+    // Sinh từ chữ thuần: gỡ first_frame khỏi node I2V (input tùy chọn),
+    // node LoadImage first frame thành node chết và bị prune cắt đi.
+    for (const [, n] of byType('MiniMaxH3ImageToVideo')) delete n.inputs.first_frame
+  } else {
+    const firstImg = entries.find(([, n]) => n.class_type === 'LoadImage' && titleOf(n).includes('first frame'))
+    if (!firstImg) throw new Error('Workflow video thiếu node LoadImage First frame')
+    firstImg[1].inputs.image = job.firstFrameName ?? ''
+  }
   const facefixImg = entries.find(([, n]) => n.class_type === 'LoadImage' && titleOf(n).includes('facefix'))
-  if (facefixImg) facefixImg[1].inputs.image = job.firstFrameName
+  const facefixName = job.facefixFrameName ?? (job.textToVideo ? undefined : job.firstFrameName)
+  if (facefixImg && facefixName) facefixImg[1].inputs.image = facefixName
 
   if (job.lastFrameName) {
     const i2v = byType('MiniMaxH3ImageToVideo')[0]
@@ -366,7 +399,10 @@ export function prepareVideoApi(
   }
 
   const aspect = aspectOptionFor(objectInfo, job.aspectRatio)
-  for (const [, n] of byType('ResolutionSelector')) n.inputs.aspect_ratio = aspect
+  for (const [, n] of byType('ResolutionSelector')) {
+    n.inputs.aspect_ratio = aspect
+    if (job.megapixels) n.inputs.megapixels = job.megapixels
+  }
 
   let faceFixedExecId: string | undefined
   let originalExecId: string | undefined

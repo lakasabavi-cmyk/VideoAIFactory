@@ -5,6 +5,7 @@ import type {
   ReferenceImage,
 } from './pipeline/types'
 import type { CharacterRecord } from './pipeline/characters'
+import type { MotionSize, MotionTestInput, MotionTestState } from './pipeline/motionTest'
 
 export interface SettingsDto {
   comfyUrl: string
@@ -71,6 +72,13 @@ export interface VideoApi {
   gpuStats(): Promise<{ tempC: number; utilPercent: number } | null>
   comfyStatus(): Promise<{ online: boolean; running: number; pending: number }>
   appVersion(): Promise<string>
+  motionList(): Promise<MotionTestState>
+  motionStart(input: MotionTestInput, freshPrompts?: boolean): Promise<MotionTestState>
+  motionStop(): Promise<MotionTestState>
+  motionDelete(id: string): Promise<MotionTestState>
+  motionUpdatePrompt(id: string, prompt: string): Promise<MotionTestState>
+  motionRerun(id: string, size: MotionSize, prompt?: string): Promise<MotionTestState>
+  onMotionState(cb: (s: MotionTestState) => void): () => void
 }
 
 declare global {
@@ -84,4 +92,9 @@ export const api: VideoApi = window.videoApi
 /** URL media:// cho file trong thư mục project (video master, ảnh). */
 export function mediaUrl(projectId: string, relFile: string): string {
   return `media://${projectId}/${relFile.split('/').map(encodeURIComponent).join('/')}`
+}
+
+/** URL media:// cho video tab Test động tác. */
+export function motionMediaUrl(relFile: string): string {
+  return mediaUrl('motion-tests', relFile)
 }
