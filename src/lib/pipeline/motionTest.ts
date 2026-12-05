@@ -102,6 +102,17 @@ export const FEMALE_FASHION_BODY =
  * Nữ → thêm câu dáng người mẫu (danh từ dương, không lệnh cấm).
  * Nam/sinh vật → giữ nguyên prompt.
  */
+/**
+ * Gắn trang phục người dùng chỉ định vào prompt. Rỗng/"none" thì giữ
+ * nguyên — model tự chọn trang phục trong RefMod hoặc tự tạo.
+ */
+export function applyOutfit(prompt: string, outfit: string): string {
+  const o = outfit.trim()
+  if (!o || o.toLowerCase() === 'none') return prompt
+  const base = prompt.trim().replace(/\.?\s*$/, '.')
+  return `${base} Subject 1 wears ${o}.`
+}
+
 export function applyGenderBodyKeywords(prompt: string, gender: string): string {
   if (gender !== 'female') return prompt
   if (prompt.toLowerCase().includes('fashion-model proportions')) return prompt
@@ -147,6 +158,8 @@ export interface MotionTestInput {
   expression: string
   characterId: string
   setting: string
+  /** Trang phục chỉ định; rỗng = model tự chọn theo RefMod hoặc tự tạo. */
+  outfit: string
   count: number
   seed: number
   /** Video/ảnh tham chiếu động tác (rỗng = Agent tra cứu động tác thật). */
@@ -213,6 +226,8 @@ export interface MotionTestRecord {
   kind: 'test' | 'stitched'
   /** Với video ghép: danh sách id clip nguồn theo thứ tự ghép. */
   sourceIds: string[]
+  /** Trang phục chỉ định của batch (rỗng = model tự chọn). */
+  outfit: string
   /** Token Agent của cả batch (mọi record trong batch mang cùng số tổng). */
   tokenIn: number
   tokenOut: number

@@ -239,6 +239,7 @@ export function MotionTestPage() {
   const [expressionCustom, setExpressionCustom] = useState('')
   const [characterId, setCharacterId] = useState('lakasa-nguyen')
   const [setting, setSetting] = useState('')
+  const [outfit, setOutfit] = useState('')
   const [count, setCount] = useState(5)
   const [seed, setSeed] = useState(0)
   const [freshPrompts, setFreshPrompts] = useState(false)
@@ -365,6 +366,7 @@ export function MotionTestPage() {
           expression: expression === '__custom' ? expressionCustom.trim() : expression,
           characterId,
           setting: setting.trim(),
+          outfit: outfit.trim(),
           count,
           seed,
           referenceMedia,
@@ -587,6 +589,11 @@ export function MotionTestPage() {
             {expression === '__custom' && (
               <input className={`${inputCls} mt-2`} value={expressionCustom} onChange={(e) => setExpressionCustom(e.target.value)} />
             )}
+          </div>
+          <div>
+            <label className={labelCls}>{t('Trang phục')}</label>
+            <input className={inputCls} value={outfit} onChange={(e) => setOutfit(e.target.value)} placeholder={t('vd: váy ngắn màu đỏ, giày cao gót trắng')} />
+            <div className={hintCls}>{t('Để trống hoặc gõ none thì model tự chọn trang phục trong RefMod hoặc tự tạo. Gõ trang phục thì app gắn vào mọi prompt của batch.')}</div>
           </div>
           <div>
             <label className={labelCls}>{t('Bối cảnh')}</label>

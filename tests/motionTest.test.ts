@@ -261,6 +261,7 @@ function sampleRecord(id: string): MotionTestRecord {
     tokenOut: 0,
     tokenThinking: 0,
     tokenCalls: 0,
+    outfit: '',
   }
 }
 
@@ -358,6 +359,7 @@ test('motion: runner chạy batch thật qua mock ComfyUI, xóa và chạy lại
     expression: 'Nhí nhảnh',
     characterId: 'lakasa-nguyen',
     setting: 'nhà tắm sáng sủa',
+    outfit: '',
     count: 2,
     seed: 0,
   }
@@ -454,7 +456,7 @@ test('motion: ghép 3 clip thư viện có fade tại mối ghép, lưu SQL kind
       expression: 'Nhí nhảnh', setting: 'phòng tập', groundingKind: 'research', grounded: true,
       groundingWarning: '', referenceNames: '', videoFile: rel, status: 'done', error: '',
       parentId: '', startedAt: '', finishedAt: '', renderSec: 1, kind: 'test', sourceIds: [],
-      tokenIn: 0, tokenOut: 0, tokenThinking: 0, tokenCalls: 0,
+      tokenIn: 0, tokenOut: 0, tokenThinking: 0, tokenCalls: 0, outfit: '',
     })
   }
   const runner = new MotionTestRunner({
@@ -489,4 +491,14 @@ test('motion: nhân vật nữ được gắn từ khóa dáng người mẫu, n
   assert.equal(applyGenderBodyKeywords(female, 'female'), female, 'không gắn trùng hai lần')
   assert.equal(applyGenderBodyKeywords(base, 'male'), base)
   assert.equal(applyGenderBodyKeywords(base, 'creature'), base)
+})
+
+test('motion: trang phục chỉ định được gắn vào prompt, none/rỗng thì model tự chọn', async () => {
+  const { applyOutfit } = await import('../src/lib/pipeline/motionTest')
+  const base = '[Static shot] Subject 1 performs a body roll.'
+  assert.equal(applyOutfit(base, ''), base)
+  assert.equal(applyOutfit(base, 'none'), base)
+  assert.equal(applyOutfit(base, ' None '), base)
+  const dressed = applyOutfit(base, 'a short red dress and white high heels')
+  assert.ok(dressed.includes('Subject 1 wears a short red dress and white high heels.'))
 })

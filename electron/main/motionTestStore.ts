@@ -67,7 +67,8 @@ const CREATE_TABLE = `CREATE TABLE IF NOT EXISTS motion_tests (
   token_in INTEGER NOT NULL DEFAULT 0,
   token_out INTEGER NOT NULL DEFAULT 0,
   token_thinking INTEGER NOT NULL DEFAULT 0,
-  token_calls INTEGER NOT NULL DEFAULT 0
+  token_calls INTEGER NOT NULL DEFAULT 0,
+  outfit TEXT NOT NULL DEFAULT ''
 )`
 
 async function ensureDb(): Promise<SqlJsDatabase> {
@@ -90,6 +91,7 @@ async function ensureDb(): Promise<SqlJsDatabase> {
         'token_out INTEGER NOT NULL DEFAULT 0',
         'token_thinking INTEGER NOT NULL DEFAULT 0',
         'token_calls INTEGER NOT NULL DEFAULT 0',
+        "outfit TEXT NOT NULL DEFAULT ''",
       ]) {
         try {
           loaded.run(`ALTER TABLE motion_tests ADD COLUMN ${col}`)
@@ -154,11 +156,12 @@ function rowToRecord(row: Record<string, unknown>): MotionTestRecord {
     tokenOut: Number(row.token_out ?? 0),
     tokenThinking: Number(row.token_thinking ?? 0),
     tokenCalls: Number(row.token_calls ?? 0),
+    outfit: String(row.outfit ?? ''),
   }
 }
 
 const COLUMNS =
-  'id, batch_id, created_at, character_id, character_name, refmod_file, prompt, agent_prompt, seed, aspect, duration_sec, width, height, topic, movement, camera_angle, camera_move, expression, setting, grounding_kind, grounded, grounding_warning, reference_names, video_file, status, error, parent_id, started_at, finished_at, render_sec, kind, source_ids, token_in, token_out, token_thinking, token_calls'
+  'id, batch_id, created_at, character_id, character_name, refmod_file, prompt, agent_prompt, seed, aspect, duration_sec, width, height, topic, movement, camera_angle, camera_move, expression, setting, grounding_kind, grounded, grounding_warning, reference_names, video_file, status, error, parent_id, started_at, finished_at, render_sec, kind, source_ids, token_in, token_out, token_thinking, token_calls, outfit'
 
 export async function insertMotionTest(rec: MotionTestRecord): Promise<MotionTestRecord> {
   const database = await ensureDb()
@@ -170,7 +173,7 @@ export async function insertMotionTest(rec: MotionTestRecord): Promise<MotionTes
       rec.topic, rec.movement, rec.cameraAngle, rec.cameraMove, rec.expression, rec.setting,
       rec.groundingKind, rec.grounded ? 1 : 0, rec.groundingWarning, rec.referenceNames, rec.videoFile, rec.status,
       rec.error, rec.parentId, rec.startedAt, rec.finishedAt, rec.renderSec, rec.kind, rec.sourceIds.join(','),
-      rec.tokenIn, rec.tokenOut, rec.tokenThinking, rec.tokenCalls,
+      rec.tokenIn, rec.tokenOut, rec.tokenThinking, rec.tokenCalls, rec.outfit,
     ],
   )
   persist()
