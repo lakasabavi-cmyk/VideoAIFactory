@@ -722,6 +722,16 @@ export function MotionTestPage() {
                   {groundingLabel(batch.items[0]?.groundingKind ?? 'none', batch.items[0]?.grounded ?? false)}
                   {batch.items[0]?.referenceNames ? ` · ${batch.items[0].referenceNames}` : ''}
                 </span>
+                {(batch.items[0]?.tokenCalls ?? 0) > 0 && (
+                  <span className="ml-2 font-normal text-slate-400">
+                    Token: {t('vào')} {(batch.items[0]?.tokenIn ?? 0).toLocaleString('vi-VN')} · {t('ra')}{' '}
+                    {(batch.items[0]?.tokenOut ?? 0).toLocaleString('vi-VN')}
+                    {(batch.items[0]?.tokenThinking ?? 0) > 0
+                      ? ` (thinking ${(batch.items[0]?.tokenThinking ?? 0).toLocaleString('vi-VN')})`
+                      : ''}{' '}
+                    · {batch.items[0]?.tokenCalls} {t('lượt gọi')}
+                  </span>
+                )}
               </div>
               {batch.items[0]?.groundingWarning && (
                 <div className="mb-2 rounded-lg border border-amber-800 bg-amber-950/50 p-2 text-[11px] leading-snug text-amber-200">

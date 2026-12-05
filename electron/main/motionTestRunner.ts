@@ -20,6 +20,7 @@ import {
 } from '../../src/lib/pipeline/motionTest'
 import type { AspectRatio } from '../../src/lib/pipeline/types'
 import type { AgentProvider } from './agent/types'
+import type { AgentUsageTracker } from './agentUsage'
 import { findCharacter } from './characterStore'
 import {
   collectOutputFiles,
@@ -47,6 +48,7 @@ import type { RawGraph } from './graphExpand'
 
 export interface MotionTestRunnerDeps {
   agent: AgentProvider
+  usage?: AgentUsageTracker
   settings: () => VideoAppSettings
   gpu: () => Promise<{ tempC: number; utilPercent: number } | null>
   workflowsDir: string
@@ -128,6 +130,7 @@ export class MotionTestRunner {
     this.agentStartedAt = new Date().toISOString()
     this.agentWarning = ''
     await this.emit()
+    this.deps.usage?.drain()
     try {
       const agentResult = await this.deps.agent.writeMotionTestPrompts(
         {
@@ -147,6 +150,16 @@ export class MotionTestRunner {
         { fresh: opts.freshPrompts },
       )
       const prompts = agentResult.prompts
+      const batchUsage = (this.deps.usage?.drain() ?? []).reduce(
+        (acc, u) => ({
+          tokenIn: acc.tokenIn + u.promptTokens,
+          tokenOut: acc.tokenOut + u.outputTokens,
+          tokenThinking: acc.tokenThinking + u.thoughtsTokens,
+          tokenCalls: acc.tokenCalls + 1,
+        }),
+        { tokenIn: 0, tokenOut: 0, tokenThinking: 0, tokenCalls: 0 },
+      )
+      log('info', `Token batch test động tác: vào ${batchUsage.tokenIn} · ra ${batchUsage.tokenOut} · thinking ${batchUsage.tokenThinking} · ${batchUsage.tokenCalls} lượt gọi`)
       this.agentWarning = agentResult.warning ?? ''
       if (agentResult.warning) log('warn', `Test động tác: ${agentResult.warning}`)
       this.agentRunning = false
@@ -186,6 +199,7 @@ export class MotionTestRunner {
           parentId: '',
           kind: 'test',
           sourceIds: [],
+          ...batchUsage,
           startedAt: '',
           finishedAt: '',
           renderSec: 0,

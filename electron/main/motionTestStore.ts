@@ -63,7 +63,11 @@ const CREATE_TABLE = `CREATE TABLE IF NOT EXISTS motion_tests (
   finished_at TEXT NOT NULL DEFAULT '',
   render_sec REAL NOT NULL DEFAULT 0,
   kind TEXT NOT NULL DEFAULT 'test',
-  source_ids TEXT NOT NULL DEFAULT ''
+  source_ids TEXT NOT NULL DEFAULT '',
+  token_in INTEGER NOT NULL DEFAULT 0,
+  token_out INTEGER NOT NULL DEFAULT 0,
+  token_thinking INTEGER NOT NULL DEFAULT 0,
+  token_calls INTEGER NOT NULL DEFAULT 0
 )`
 
 async function ensureDb(): Promise<SqlJsDatabase> {
@@ -82,6 +86,10 @@ async function ensureDb(): Promise<SqlJsDatabase> {
         "reference_names TEXT NOT NULL DEFAULT ''",
         "kind TEXT NOT NULL DEFAULT 'test'",
         "source_ids TEXT NOT NULL DEFAULT ''",
+        'token_in INTEGER NOT NULL DEFAULT 0',
+        'token_out INTEGER NOT NULL DEFAULT 0',
+        'token_thinking INTEGER NOT NULL DEFAULT 0',
+        'token_calls INTEGER NOT NULL DEFAULT 0',
       ]) {
         try {
           loaded.run(`ALTER TABLE motion_tests ADD COLUMN ${col}`)
@@ -142,11 +150,15 @@ function rowToRecord(row: Record<string, unknown>): MotionTestRecord {
       .split(',')
       .map((x) => x.trim())
       .filter(Boolean),
+    tokenIn: Number(row.token_in ?? 0),
+    tokenOut: Number(row.token_out ?? 0),
+    tokenThinking: Number(row.token_thinking ?? 0),
+    tokenCalls: Number(row.token_calls ?? 0),
   }
 }
 
 const COLUMNS =
-  'id, batch_id, created_at, character_id, character_name, refmod_file, prompt, agent_prompt, seed, aspect, duration_sec, width, height, topic, movement, camera_angle, camera_move, expression, setting, grounding_kind, grounded, grounding_warning, reference_names, video_file, status, error, parent_id, started_at, finished_at, render_sec, kind, source_ids'
+  'id, batch_id, created_at, character_id, character_name, refmod_file, prompt, agent_prompt, seed, aspect, duration_sec, width, height, topic, movement, camera_angle, camera_move, expression, setting, grounding_kind, grounded, grounding_warning, reference_names, video_file, status, error, parent_id, started_at, finished_at, render_sec, kind, source_ids, token_in, token_out, token_thinking, token_calls'
 
 export async function insertMotionTest(rec: MotionTestRecord): Promise<MotionTestRecord> {
   const database = await ensureDb()
@@ -158,6 +170,7 @@ export async function insertMotionTest(rec: MotionTestRecord): Promise<MotionTes
       rec.topic, rec.movement, rec.cameraAngle, rec.cameraMove, rec.expression, rec.setting,
       rec.groundingKind, rec.grounded ? 1 : 0, rec.groundingWarning, rec.referenceNames, rec.videoFile, rec.status,
       rec.error, rec.parentId, rec.startedAt, rec.finishedAt, rec.renderSec, rec.kind, rec.sourceIds.join(','),
+      rec.tokenIn, rec.tokenOut, rec.tokenThinking, rec.tokenCalls,
     ],
   )
   persist()

@@ -76,6 +76,7 @@ function getMotionRunner(): MotionTestRunner {
   if (!motionRunner) {
     motionRunner = new MotionTestRunner({
       agent: createAgent(loadSettings().agent, { usage: usageTracker }),
+      usage: usageTracker,
       settings: () => loadSettings(),
       gpu: async () => {
         const g = await getGpuStats().catch(() => null)

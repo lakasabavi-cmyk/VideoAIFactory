@@ -257,6 +257,10 @@ function sampleRecord(id: string): MotionTestRecord {
     renderSec: 0,
     kind: 'test',
     sourceIds: [],
+    tokenIn: 0,
+    tokenOut: 0,
+    tokenThinking: 0,
+    tokenCalls: 0,
   }
 }
 
@@ -450,6 +454,7 @@ test('motion: ghép 3 clip thư viện có fade tại mối ghép, lưu SQL kind
       expression: 'Nhí nhảnh', setting: 'phòng tập', groundingKind: 'research', grounded: true,
       groundingWarning: '', referenceNames: '', videoFile: rel, status: 'done', error: '',
       parentId: '', startedAt: '', finishedAt: '', renderSec: 1, kind: 'test', sourceIds: [],
+      tokenIn: 0, tokenOut: 0, tokenThinking: 0, tokenCalls: 0,
     })
   }
   const runner = new MotionTestRunner({

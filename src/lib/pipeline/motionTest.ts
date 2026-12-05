@@ -213,6 +213,11 @@ export interface MotionTestRecord {
   kind: 'test' | 'stitched'
   /** Với video ghép: danh sách id clip nguồn theo thứ tự ghép. */
   sourceIds: string[]
+  /** Token Agent của cả batch (mọi record trong batch mang cùng số tổng). */
+  tokenIn: number
+  tokenOut: number
+  tokenThinking: number
+  tokenCalls: number
   startedAt: string
   finishedAt: string
   renderSec: number
